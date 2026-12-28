@@ -9,13 +9,16 @@
 
 use super::{Event, Playback, Track};
 use gpui_kit::Window;
-use mixdio_core::settings::RepeatMode;
+use mixdio_core::{
+    settings::RepeatMode,
+    signal::{Sender, Signal},
+};
 use std::{
     collections::HashMap,
     ops::BitOr,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver},
     },
     time::Instant,
 };
@@ -105,11 +108,11 @@ fn lock(state: &Shared) -> MutexGuard<'_, State> {
 
 pub struct Controls {
     state: Shared,
-    changes: Sender<Changes>,
+    changes: mpsc::Sender<Changes>,
 }
 
-pub fn open(_: &Window) -> (Option<Controls>, Receiver<Event>) {
-    let (events, event_rx) = mpsc::channel();
+pub fn open(_: &Window, signal: &Signal) -> (Option<Controls>, Receiver<Event>) {
+    let (events, event_rx) = signal.channel();
     let (changes, change_rx) = mpsc::channel();
     let state = Arc::new(Mutex::new(State {
         track: None,

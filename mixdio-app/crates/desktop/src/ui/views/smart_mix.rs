@@ -165,6 +165,7 @@ impl MusicApp {
                         palette.pill
                     })
                     .hover(|h| h.bg(palette.card_high))
+                    .active(|h| h.bg(palette.pressed))
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if active {

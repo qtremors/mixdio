@@ -3,7 +3,7 @@
 
 //! Listening history: totals, activity over time, and favorite music for a period.
 
-use super::*;
+use super::{controls::segments, *};
 use gpui_kit::component::tooltip::Tooltip;
 use mixdio_core::listening::{Period, Ranked, Report, time_label};
 
@@ -75,7 +75,7 @@ impl MusicApp {
                         "Play some music and your listening will appear here. It never leaves this computer.",
                     )
                 };
-                content.child(self.render_empty(title, detail, IconName::Headphones, false, cx))
+                content.child(self.render_empty(title, detail, IconName::Headphones, None, cx))
             } else {
                 content
                     .child(self.render_listening_totals(&report, cx))
@@ -97,31 +97,19 @@ impl MusicApp {
     }
 
     fn render_period_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
-        let palette = self.studio_palette();
-        let mut tabs = div()
-            .p(px(3.))
-            .rounded_full()
-            .bg(palette.pill)
-            .flex()
-            .items_center()
-            .gap_1();
-        for period in Period::ALL {
-            let selected = self.listening_period == period;
-            tabs = tabs.child(
-                Button::new(period.label())
-                    .small()
-                    .rounded_full()
-                    .label(period.label())
-                    .selected(selected)
-                    .when(selected, |b| b.primary())
-                    .when(!selected, |b| b.ghost())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.listening_period = period;
-                        this.refresh_report();
-                        cx.notify();
-                    })),
-            );
-        }
+        let tabs = segments(
+            "listening-period",
+            &Period::ALL.map(Period::label),
+            Period::ALL
+                .iter()
+                .position(|period| *period == self.listening_period),
+            |this, index, _, _| {
+                this.listening_period = Period::ALL[index];
+                this.refresh_report();
+            },
+            self.studio_palette(),
+            cx,
+        );
         div().flex().child(tabs).into_any_element()
     }
 
@@ -360,6 +348,7 @@ impl MusicApp {
                     .justify_center()
                     .rounded_t(px(4.))
                     .hover(|d| d.bg(palette.card_high))
+                    .active(|d| d.bg(palette.pressed))
                     .aria_label(tooltip.clone())
                     .child(
                         div()
@@ -591,6 +580,7 @@ impl MusicApp {
             })
             .cursor_pointer()
             .hover(|d| d.bg(palette.card_high))
+            .active(|d| d.bg(palette.pressed))
             .focus_visible(|d| d.bg(palette.card_high))
             .on_action(
                 cx.listener(move |this, _: &ActivateCollection, window, cx| {

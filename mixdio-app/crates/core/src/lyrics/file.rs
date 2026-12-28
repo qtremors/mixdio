@@ -2,8 +2,12 @@
 // Copyright (C) 2025-2026 Tremors and contributors
 
 //! Conflict-aware local lyric documents. Audio files are never modified here.
+use crate::text;
 use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
+
+const MAX_BYTES: u64 = 2_000_000;
+
 #[derive(Clone, Debug)]
 pub struct Document {
     pub song_id: i64,
@@ -11,11 +15,12 @@ pub struct Document {
     pub text: String,
     original: Option<Vec<u8>>,
 }
-const SIDECAR_EXTENSIONS: &[&str] = &["lrc", "LRC", "ttml", "TTML", "txt", "TXT"];
+/// Extensions of lyric files, best first.
+pub(crate) const EXTENSIONS: &[&str] = &["lrc", "LRC", "ttml", "TTML", "txt", "TXT"];
 
 pub(crate) fn find_sidecar(song_path: &Path) -> Option<PathBuf> {
     let mut first_existing = None;
-    for ext in SIDECAR_EXTENSIONS {
+    for ext in EXTENSIONS {
         let candidate = song_path.with_extension(ext);
         let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
             continue;
@@ -28,13 +33,20 @@ pub(crate) fn find_sidecar(song_path: &Path) -> Option<PathBuf> {
         }
         // Prefer the first non-empty sidecar (matching scanner.rs), so an empty .lrc does not
         // hide a populated .ttml or .txt sidecar.
-        if let Ok(text) = std::fs::read_to_string(&candidate)
-            && !text.trim().is_empty()
+        if meta.len() <= MAX_BYTES
+            && std::fs::read(&candidate).is_ok_and(|bytes| !text::decode(&bytes).trim().is_empty())
         {
             return Some(candidate);
         }
     }
     first_existing
+}
+
+/// The text of the lyric file beside a track, unless it has none.
+pub(crate) fn read_beside(song_path: &Path) -> Option<String> {
+    let bytes = std::fs::read(find_sidecar(song_path)?).ok()?;
+    let text = text::decode(&bytes);
+    (bytes.len() as u64 <= MAX_BYTES && !text.trim().is_empty()).then_some(text)
 }
 
 fn existing(path: &Path) -> Result<Option<Vec<u8>>> {
@@ -53,8 +65,11 @@ fn existing(path: &Path) -> Result<Option<Vec<u8>>> {
         Err(e) => return Err(e.into()),
     };
     let mut bytes = Vec::new();
-    file.take(2_000_001).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 2_000_000, "Lyrics exceed the 2 MB limit");
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_BYTES,
+        "Lyrics exceed the 2 MB limit"
+    );
     Ok(Some(bytes))
 }
 
@@ -82,9 +97,7 @@ pub fn read(song: &crate::model::Song) -> Result<Document> {
     let original = existing(&path)?;
     let text = original
         .as_ref()
-        .map(|b| String::from_utf8(b.clone()))
-        .transpose()
-        .context("Lyrics must be UTF-8")?
+        .map(|bytes| text::decode(bytes))
         .unwrap_or_else(|| song.details.lyrics.clone());
     Ok(Document {
         song_id: song.id,
@@ -100,7 +113,7 @@ pub fn save(document: &Document) -> Result<()> {
         "Choose a lyric sidecar file"
     );
     ensure!(
-        document.text.len() <= 2_000_000,
+        document.text.len() as u64 <= MAX_BYTES,
         "Lyrics exceed the 2 MB limit"
     );
     let is_ttml_ext = document

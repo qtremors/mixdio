@@ -201,10 +201,10 @@ impl Song {
 
     /// Whether this track is credited to an artist, directly or through its album.
     pub fn has_artist(&self, artist: &str) -> bool {
-        let lower = artist.to_lowercase();
+        let lower = crate::text::fold(artist);
         (artist == "Unknown Artist"
-            || crate::text::contains_lowercase(&self.artist, &lower)
-            || crate::text::contains_lowercase(&self.album_artist, &lower))
+            || crate::text::contains_folded(&self.artist, &lower)
+            || crate::text::contains_folded(&self.album_artist, &lower))
             && self
                 .split_artists()
                 .iter()

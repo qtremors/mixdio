@@ -125,46 +125,8 @@ pub fn save(document: &MetadataDocument) -> Result<()> {
             tag.push_picture(picture.clone());
         }
     }
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    // Copy through the open temp handle rather than std::fs::copy(path, temp.path()), which
-    // triggers ERROR_SHARING_VIOLATION on Windows because NamedTempFile keeps its handle open.
-    {
-        let mut source = std::fs::File::open(path).context("Cannot open music file for editing")?;
-        std::io::copy(&mut source, temporary.as_file_mut())
-            .context("Cannot create a working copy of the music file")?;
-        if let Ok(meta) = source.metadata() {
-            let _ = temporary.as_file().set_permissions(meta.permissions());
-        }
-    }
-    temporary.as_file_mut().seek(SeekFrom::Start(0))?;
     let expected_empty = tag.is_empty();
-    tag.save_to(temporary.as_file_mut(), WriteOptions::default())
-        .context("Metadata could not be written; original file was kept")?;
-    if expected_empty {
-        if file.file_type() == lofty::file::FileType::Wav && file.tag(TagType::RiffInfo).is_some() {
-            temporary.as_file_mut().seek(SeekFrom::Start(0))?;
-            let _ = TagType::RiffInfo.remove_from(temporary.as_file_mut(), WriteOptions::default());
-        } else if document.tag_type == TagType::Id3v2 && file.tag(TagType::Id3v1).is_some() {
-            temporary.as_file_mut().seek(SeekFrom::Start(0))?;
-            let _ = TagType::Id3v1.remove_from(temporary.as_file_mut(), WriteOptions::default());
-        }
-    }
-    temporary.as_file_mut().seek(SeekFrom::Start(0))?;
-    let verified = lofty::read_from(temporary.as_file_mut())
-        .context("Edited file did not pass validation; original file was kept")?;
-    ensure!(
-        verified.file_type() == file.file_type(),
-        "Edited file changed format; original file was kept"
-    );
-    ensure!(
-        verified.properties().sample_rate() == file.properties().sample_rate()
-            && verified.properties().channels() == file.properties().channels(),
-        "Edited audio properties changed; original file was kept"
-    );
+    let (temporary, verified) = write_copy(path, &file, &tag)?;
     // Lofty removes empty ID3v2 / MP4 ilst tags from disk when all fields and pictures are cleared.
     let written = match verified.tag(document.tag_type) {
         Some(written) => Some(written),
@@ -237,8 +199,69 @@ pub fn save(document: &MetadataDocument) -> Result<()> {
             "Artwork could not be stored by this format; original file was kept"
         );
     }
+    replace(path, temporary, document.stamp)
+}
+
+/// Write tags into a copy beside the music file, and read it back to check that the audio is intact.
+fn write_copy(
+    path: &std::path::Path,
+    file: &TaggedFile,
+    tag: &Tag,
+) -> Result<(tempfile::NamedTempFile, TaggedFile)> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    // Copy through the open temp handle rather than std::fs::copy(path, temp.path()), which
+    // triggers ERROR_SHARING_VIOLATION on Windows because NamedTempFile keeps its handle open.
+    {
+        let mut source = std::fs::File::open(path).context("Cannot open music file for editing")?;
+        std::io::copy(&mut source, temporary.as_file_mut())
+            .context("Cannot create a working copy of the music file")?;
+        if let Ok(meta) = source.metadata() {
+            let _ = temporary.as_file().set_permissions(meta.permissions());
+        }
+    }
+    temporary.as_file_mut().seek(SeekFrom::Start(0))?;
+    tag.save_to(temporary.as_file_mut(), WriteOptions::default())
+        .context("Metadata could not be written; original file was kept")?;
+    if tag.is_empty() {
+        let older = if file.file_type() == lofty::file::FileType::Wav {
+            Some(TagType::RiffInfo)
+        } else if tag.tag_type() == TagType::Id3v2 {
+            Some(TagType::Id3v1)
+        } else {
+            None
+        };
+        if let Some(older) = older.filter(|older| file.tag(*older).is_some()) {
+            temporary.as_file_mut().seek(SeekFrom::Start(0))?;
+            let _ = older.remove_from(temporary.as_file_mut(), WriteOptions::default());
+        }
+    }
+    temporary.as_file_mut().seek(SeekFrom::Start(0))?;
+    let verified = lofty::read_from(temporary.as_file_mut())
+        .context("Edited file did not pass validation; original file was kept")?;
     ensure!(
-        fingerprint(path) == document.stamp,
+        verified.file_type() == file.file_type(),
+        "Edited file changed format; original file was kept"
+    );
+    ensure!(
+        verified.properties().sample_rate() == file.properties().sample_rate()
+            && verified.properties().channels() == file.properties().channels(),
+        "Edited audio properties changed; original file was kept"
+    );
+    Ok((temporary, verified))
+}
+
+/// Put a checked copy in the place of the music file, unless something else changed that meanwhile.
+fn replace(
+    path: &std::path::Path,
+    temporary: tempfile::NamedTempFile,
+    stamp: (u64, u64, u64),
+) -> Result<()> {
+    ensure!(
+        fingerprint(path) == stamp,
         "File changed while saving; original file was kept"
     );
     temporary.as_file().sync_all()?;
@@ -263,6 +286,7 @@ pub fn apply_batch_patch(
         !std::fs::metadata(path)?.permissions().readonly(),
         "The music file is read-only"
     );
+    let stamp = fingerprint(path);
     let file = lofty::read_from_path(path)?;
     let mut tag = editing_tag(&file);
     let tag_type = tag.tag_type();
@@ -304,26 +328,28 @@ pub fn apply_batch_patch(
         tag.push_picture(picture);
     }
 
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-    {
-        let mut source = std::fs::File::open(path).context("Cannot open music file for editing")?;
-        std::io::copy(&mut source, temporary.as_file_mut())
-            .context("Cannot create a working copy of the music file")?;
-        if let Ok(meta) = source.metadata() {
-            let _ = temporary.as_file().set_permissions(meta.permissions());
+    let (temporary, verified) = write_copy(path, &file, &tag)?;
+    let written = verified.tag(tag_type);
+    ensure!(
+        written.is_some() || tag.is_empty(),
+        "Edited tags could not be read back; original file was kept"
+    );
+    // Numbers may gain or lose zeros in front, and a total without its number is stored beside a 0.
+    let plain = |text: &str| match text.trim().parse::<u64>() {
+        Ok(0) => None,
+        Ok(number) => Some(number.to_string()),
+        Err(_) => Some(text.to_owned()),
+    };
+    for (key, value, _) in updates {
+        if value.is_none() || key.map_key(tag_type).is_none() {
+            continue;
         }
+        let stored = written.and_then(|written| written.get_string(key));
+        ensure!(
+            stored.and_then(plain) == tag.get_string(key).and_then(plain),
+            "{} did not round trip in this file format; original file was kept",
+            label(key)
+        );
     }
-    temporary.as_file_mut().seek(SeekFrom::Start(0))?;
-    tag.save_to(temporary.as_file_mut(), WriteOptions::default())
-        .context("Batch metadata could not be written; original file was kept")?;
-    temporary.as_file().sync_all()?;
-    temporary
-        .persist(path)
-        .map_err(|e| e.error)
-        .context("Cannot replace music file; original file was kept")?;
-    Ok(())
+    replace(path, temporary, stamp)
 }

@@ -4,15 +4,17 @@
 pub mod decoder;
 pub mod dsd;
 pub mod effects;
-#[cfg(any(windows, target_os = "linux"))]
 #[cfg(windows)]
 mod exclusive;
 pub mod output;
 pub mod replaygain;
 pub mod resampler;
 #[cfg(any(windows, target_os = "linux"))]
+mod ring;
+#[cfg(any(windows, target_os = "linux"))]
 mod worker;
 
+use crate::signal::{self, Signal};
 use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver, Sender},
@@ -53,7 +55,7 @@ pub struct SignalPath {
 }
 
 impl SignalPath {
-    /// Compact badge text for the bottom dock (e.g. `FLAC · 24/96`, `DSD64`, `OPUS · 48k`).
+    /// Compact badge text for the bottom dock (e.g. `FLAC 24/96`, `DSD64`, `OPUS 48k`).
     pub fn short_badge(&self) -> String {
         if self.source_codec.is_empty() {
             return String::new();
@@ -71,9 +73,9 @@ impl SignalPath {
             format!("{:.1}k", self.source_sample_rate as f64 / 1000.0)
         };
         if let Some(bits) = self.source_bit_depth {
-            format!("{} · {bits}/{rate_str}", self.source_codec)
+            format!("{} {bits}/{rate_str}", self.source_codec)
         } else {
-            format!("{} · {rate_str}", self.source_codec)
+            format!("{} {rate_str}", self.source_codec)
         }
     }
 
@@ -159,9 +161,11 @@ pub struct AudioHandle {
     pub events: Receiver<AudioEvent>,
 }
 
-pub fn spawn() -> AudioHandle {
+/// Start the audio thread. It raises `signal` for everything but the position, which moves all the
+/// time.
+pub fn spawn(signal: &Signal) -> AudioHandle {
     let (commands, rx) = mpsc::channel();
-    let (tx, events) = mpsc::channel();
+    let (tx, events) = signal.channel();
     std::thread::Builder::new()
         .name("mixdio-audio".into())
         .spawn(move || worker(rx, tx))
@@ -170,12 +174,12 @@ pub fn spawn() -> AudioHandle {
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn worker(rx: Receiver<AudioCommand>, tx: Sender<AudioEvent>) {
+fn worker(rx: Receiver<AudioCommand>, tx: signal::Sender<AudioEvent>) {
     worker::run(rx, tx);
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn worker(rx: Receiver<AudioCommand>, tx: Sender<AudioEvent>) {
+fn worker(rx: Receiver<AudioCommand>, tx: signal::Sender<AudioEvent>) {
     while let Ok(command) = rx.recv() {
         if let AudioCommand::Release(ack) | AudioCommand::ReleaseForEdit { ack, .. } = &command {
             let _ = ack.send(());

@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2025-2026 Tremors and contributors
+
+//! Dialogs that ask before something is lost.
+
+use super::*;
+
+impl MusicApp {
+    fn forget_drafts(&mut self) {
+        self.metadata = None;
+        self.lyric_editor = None;
+        self.batch_editor = None;
+    }
+
+    pub(super) fn clear_listening_dialog(&self, cx: &mut Context<Self>) -> Dialog {
+        Dialog::question(
+            "Clear listening history?",
+            "This forgets every play, including play counts and recently played tracks. Favorites and playlists stay. It cannot be undone.",
+            cx,
+        )
+        .action(confirm(
+            "Clear history",
+            true,
+            |this, window, cx| {
+                this.send_library(LibraryCommand::ClearListening);
+                this.status = "Listening history cleared.".into();
+                this.close_overlay(window, cx);
+            },
+            cx,
+        ))
+    }
+
+    pub(super) fn close_unsaved_dialog(&self, cx: &mut Context<Self>) -> Dialog {
+        Dialog::question(
+            "Close without saving?",
+            "Your edits have not been saved.",
+            cx,
+        )
+        .action(confirm(
+            "Discard edits and close",
+            true,
+            |this, window, _| {
+                this.forget_drafts();
+                window.remove_window();
+            },
+            cx,
+        ))
+    }
+
+    /// Leave an editor, for a page or for the one before.
+    pub(super) fn discard_edits_dialog(
+        &self,
+        page: Page,
+        back: bool,
+        cx: &mut Context<Self>,
+    ) -> Dialog {
+        Dialog::question(
+            "Discard unsaved changes?",
+            "Your edits have not been saved.",
+            cx,
+        )
+        .action(confirm(
+            "Discard changes",
+            true,
+            move |this, window, cx| {
+                this.forget_drafts();
+                this.close_overlay(window, cx);
+                if back {
+                    this.go_back(window, cx);
+                } else {
+                    this.navigate(page.clone(), window, cx);
+                }
+            },
+            cx,
+        ))
+    }
+
+    pub(super) fn relocate_folder_dialog(&self, cx: &mut Context<Self>) -> Dialog {
+        let empty = self.relocate_path.read(cx).value().trim().is_empty();
+        Dialog::new()
+            .child(dialog_title("Relocate music folder"))
+            .child(hint(
+                "Choose the new location for this folder. Tracks found at matching relative paths keep their playlists and favorites.",
+                cx,
+            ))
+            .child(inputs::field(&self.relocate_path))
+            .action(
+                confirm(
+                    "Save and scan",
+                    false,
+                    |this, window, cx| this.submit_relocate_folder(window, cx),
+                    cx,
+                )
+                .disabled(self.scanning || empty),
+            )
+    }
+
+    pub(super) fn reset_dialog(&self, all: bool, cx: &mut Context<Self>) -> Dialog {
+        Dialog::question(
+            "Reset your library?",
+            if all {
+                "Playlists, favorites, play counts, and the list of music folders will be removed. Your music files remain untouched."
+            } else {
+                "Playlists, favorites and play counts will be removed. Your music files remain untouched."
+            },
+            cx,
+        )
+        .action(confirm(
+            "Reset library",
+            true,
+            move |this, window, cx| {
+                this.queue.clear();
+                this.stop();
+                this.send_library(LibraryCommand::Reset(all));
+                this.close_overlay(window, cx);
+            },
+            cx,
+        ))
+    }
+
+    pub(super) fn delete_playlist_dialog(&self, id: i64, cx: &mut Context<Self>) -> Dialog {
+        let name = self
+            .snapshot
+            .playlists
+            .iter()
+            .find(|playlist| playlist.id == id)
+            .map_or("this playlist", |playlist| playlist.name.as_str());
+        Dialog::question(
+            format!("Delete {name}?"),
+            "This removes the playlist, and can be undone. Your music files remain untouched.",
+            cx,
+        )
+        .action(confirm(
+            "Delete playlist",
+            true,
+            move |this, window, cx| {
+                this.delete_playlist(id);
+                this.close_overlay(window, cx);
+            },
+            cx,
+        ))
+    }
+
+    pub(super) fn remove_folder_dialog(&self, root: PathBuf, cx: &mut Context<Self>) -> Dialog {
+        let path = root.display().to_string();
+        Dialog::new()
+            .child(dialog_title("Remove this music folder?"))
+            .child(hint(path, cx).font_family(cx.theme().mono_font_family.clone()))
+            .child(dialog_text(
+                "Tracks unique to this folder will leave your library and playlists. Files on disk remain untouched.",
+                cx,
+            ))
+            .action(confirm(
+                "Remove folder",
+                true,
+                move |this, window, cx| {
+                    this.send_library(LibraryCommand::RemoveFolder(root.clone()));
+                    this.close_overlay(window, cx);
+                },
+                cx,
+            ))
+    }
+}

@@ -5,6 +5,7 @@
 use crate::{
     file_io,
     library::Library,
+    picture,
     settings::{AppPaths, Preferences},
 };
 use anyhow::{Context, Result, ensure};
@@ -414,27 +415,17 @@ pub fn restore(library: &mut Library, paths: &AppPaths, restore: &Restore) -> Re
     let mut image_bytes = 0usize;
     // Validate and thumbnail every image before changing either files or the database. Never use archive filenames.
     for art in &restore.backup.artwork {
-        let mut reader =
-            image::ImageReader::new(std::io::Cursor::new(&art.bytes)).with_guessed_format()?;
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(4096);
-        limits.max_image_height = Some(4096);
-        limits.max_alloc = Some(64 * 1024 * 1024);
-        reader.limits(limits);
-        let image = reader.decode().context("Invalid backup artwork")?;
-        let mut png = std::io::Cursor::new(Vec::new());
-        image
-            .thumbnail(512, 512)
-            .write_to(&mut png, image::ImageFormat::Png)?;
-        image_bytes = image_bytes.saturating_add(png.get_ref().len());
+        let image = picture::decode(&art.bytes).context("Invalid backup artwork")?;
+        let png = picture::encode_png(&image.thumbnail(512, 512))?;
+        image_bytes = image_bytes.saturating_add(png.len());
         ensure!(
             image_bytes as u64 <= MAX_BYTES,
             "Restored artwork exceeds the 32 MiB limit"
         );
         let mut hash = std::collections::hash_map::DefaultHasher::new();
-        png.get_ref().hash(&mut hash);
+        png.hash(&mut hash);
         let path = paths.covers.join(format!("{:016x}.png", hash.finish()));
-        images.push((art, path, png.into_inner()));
+        images.push((art, path, png));
     }
     if !images.is_empty() {
         std::fs::create_dir_all(&paths.covers)?;
@@ -484,16 +475,32 @@ pub fn restore(library: &mut Library, paths: &AppPaths, restore: &Restore) -> Re
     }
     let mut playlists = Vec::new();
     for pl in &restore.backup.playlists {
+        let songs: Vec<i64> = pl
+            .tracks
+            .iter()
+            .filter_map(|path| by_path.get(&restore.path(path)).copied())
+            .collect();
+        // Restoring again, or beside playlists that are still there, adds no copies.
+        let present = snapshot.playlists.iter().find(|present| {
+            present.name == pl.name.trim()
+                && present
+                    .entries
+                    .iter()
+                    .map(|entry| entry.song_id)
+                    .eq(songs.iter().copied())
+        });
+        if let Some(present) = present {
+            playlists.push(present.id);
+            continue;
+        }
         tx.execute("INSERT INTO playlists(name) VALUES(?)", [pl.name.trim()])?;
         let id = tx.last_insert_rowid();
         playlists.push(id);
-        for (position, path) in pl.tracks.iter().enumerate() {
-            if let Some(song) = by_path.get(&restore.path(path)) {
-                tx.execute(
-                    "INSERT INTO playlist_entries(playlist_id,song_id,position) VALUES(?,?,?)",
-                    params![id, song, position as i64],
-                )?;
-            }
+        for (position, song) in songs.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO playlist_entries(playlist_id,song_id,position) VALUES(?,?,?)",
+                params![id, song, position as i64],
+            )?;
         }
     }
     for (art, path, _) in images {

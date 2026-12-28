@@ -4281,7 +4281,7 @@ dependencies = [
 
 [[package]]
 name = "mixdio"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -4299,7 +4299,7 @@ dependencies = [
 
 [[package]]
 name = "mixdio-core"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "ape-decoder",
@@ -5892,15 +5892,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "realfft"
-version = "3.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "538895ccf2006b473aafbe8d72770e21038961ab67aae34f3c577485fc703a7d"
-dependencies = [
- "rustfft",
-]
-
-[[package]]
 name = "reborrow"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6120,10 +6111,8 @@ checksum = "bea0c5a5abf647b38a9b1965cc00189af6a9988721a04e87a71c1721ea2ebff1"
 dependencies = [
  "audioadapter",
  "audioadapter-buffers",
- "num-complex",
  "num-integer",
  "num-traits",
- "realfft",
  "visibility",
  "windowfunctions",
 ]

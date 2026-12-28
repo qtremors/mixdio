@@ -137,6 +137,7 @@ impl MusicApp {
             .aria_label(label)
             .cursor_pointer()
             .hover(|d| d.bg(palette.card_high))
+            .active(|d| d.bg(palette.pressed))
             .focus_visible(|d| d.border_color(cx.theme().primary))
             .child(Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground))
             .on_action(

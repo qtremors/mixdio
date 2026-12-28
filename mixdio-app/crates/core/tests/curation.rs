@@ -94,6 +94,8 @@ fn backup_remaps_paths_preserves_duplicate_order_and_merges_curation() {
             .play_count,
         1
     );
+    // Restoring twice leaves one of each playlist.
+    assert_eq!(target.full_snapshot().unwrap().playlists.len(), 2);
 }
 #[test]
 fn invalid_archive_and_zero_matches_leave_library_intact() {
@@ -296,7 +298,7 @@ fn backup_handles_missing_cover_cross_os_paths_and_legacy_byte_arrays() {
         let m3u = temp.path().join("colon.m3u8");
         mixdio_core::playlist_file::write(&m3u, &[song], true).unwrap();
         let imported = mixdio_core::playlist_file::read(&m3u).unwrap();
-        assert_eq!(imported.paths.len(), 1);
+        assert_eq!(imported.entries.len(), 1);
         assert!(imported.warnings.is_empty(), "{:?}", imported.warnings);
     }
 }

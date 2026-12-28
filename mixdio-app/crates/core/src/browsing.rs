@@ -5,7 +5,7 @@ use crate::{
     model::{Snapshot, Song, count_label},
     queue::Queue,
     settings::Preferences,
-    text::{Words, contains_lowercase, natural_key},
+    text::{Words, contains_folded, fold, natural_key},
     views::{GroupLabel, PageView, SortKey, ViewKind, sort_collections, sort_songs},
 };
 use std::hash::{Hash as _, Hasher as _};
@@ -16,16 +16,16 @@ use std::{
 };
 
 pub fn search_rank(song: &Song, query: &str) -> u8 {
-    rank(song, &query.trim().to_lowercase())
+    rank(song, &fold(query.trim()))
 }
 
 fn rank(song: &Song, query: &str) -> u8 {
-    let title = song.title.to_lowercase();
+    let title = fold(&song.title);
     if title == query {
         0
     } else if title.starts_with(query) {
         1
-    } else if song.artist.to_lowercase() == query || song.album.to_lowercase() == query {
+    } else if fold(&song.artist) == query || fold(&song.album) == query {
         2
     } else if title.contains(query) {
         3
@@ -209,7 +209,7 @@ pub fn build_rows(
         || ViewKind::Songs.default_view(),
         |kind| preferences.view(kind),
     );
-    let q = query.trim().to_lowercase();
+    let q = fold(query.trim());
     let words = Words::new(query);
     let by_id = || -> HashMap<i64, &Arc<Song>> { songs.iter().map(|s| (s.id, s)).collect() };
     match page {
@@ -221,10 +221,7 @@ pub fn build_rows(
                     .unwrap_or(root.as_os_str())
                     .to_string_lossy()
                     .into_owned();
-                if !q.is_empty()
-                    && !title.to_lowercase().contains(&q)
-                    && !root.to_string_lossy().to_lowercase().contains(&q)
-                {
+                if !contains_folded(&title, &q) && !contains_folded(&root.to_string_lossy(), &q) {
                     continue;
                 }
                 let mut tally = Tally::default();
@@ -268,7 +265,7 @@ pub fn build_rows(
                     q.is_empty()
                         || path
                             .file_name()
-                            .is_some_and(|name| name.to_string_lossy().to_lowercase().contains(&q))
+                            .is_some_and(|name| contains_folded(&name.to_string_lossy(), &q))
                 })
                 .map(|(path, tally)| Row::Group {
                     title: path
@@ -303,7 +300,7 @@ pub fn build_rows(
                 }
             }
             for (artist, tally) in groups {
-                if !contains_lowercase(&artist, &q) {
+                if !contains_folded(&artist, &q) {
                     continue;
                 }
                 rows.push(Row::Group {
@@ -336,7 +333,7 @@ pub fn build_rows(
                 }
             }
             for (genre, tally) in groups {
-                if !contains_lowercase(&genre, &q) {
+                if !contains_folded(&genre, &q) {
                     continue;
                 }
                 rows.push(Row::Group {
@@ -352,7 +349,7 @@ pub fn build_rows(
         Page::Playlists => {
             let by_id = by_id();
             for pl in &snapshot.playlists {
-                if !q.is_empty() && !pl.name.to_lowercase().contains(&q) {
+                if !contains_folded(&pl.name, &q) {
                     continue;
                 }
                 let mut tally = Tally::default();
@@ -413,14 +410,14 @@ pub fn build_rows(
                 if let Some(tally) = albums
                     .entry((&song.album, &song.album_artist))
                     .or_insert_with(|| {
-                        contains_lowercase(&format!("{} {}", song.album, song.album_artist), &q)
+                        contains_folded(&format!("{} {}", song.album, song.album_artist), &q)
                             .then(Tally::default)
                     })
                 {
                     tally.add(song);
                 }
                 for artist in credits.of(song) {
-                    if contains_lowercase(artist, &q) {
+                    if contains_folded(artist, &q) {
                         let cover = artists.entry(artist.clone()).or_insert_with(|| {
                             snapshot.artwork.get(&format!("artist:{artist}")).cloned()
                         });
@@ -825,7 +822,7 @@ impl Overview {
 
 fn album_rows<'a>(
     songs: impl IntoIterator<Item = &'a Arc<Song>>,
-    lowercase_query: &str,
+    folded_query: &str,
     view: PageView,
 ) -> Vec<BrowseRow> {
     let mut groups: HashMap<(&str, &str), Tally> = HashMap::new();
@@ -836,8 +833,7 @@ fn album_rows<'a>(
     let mut albums: Vec<_> = groups
         .into_iter()
         .filter(|((title, artist), _)| {
-            lowercase_query.is_empty()
-                || contains_lowercase(&format!("{title} {artist}"), lowercase_query)
+            folded_query.is_empty() || contains_folded(&format!("{title} {artist}"), folded_query)
         })
         .map(|((title, artist), album)| BrowseRow::Group {
             title: title.to_owned(),

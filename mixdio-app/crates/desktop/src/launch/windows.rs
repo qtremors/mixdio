@@ -4,6 +4,7 @@
 //! Requests between copies through a named pipe.
 
 use super::{MAX_REQUEST_BYTES, Request, deliver};
+use mixdio_core::signal::Sender;
 use std::{
     ffi::{OsStr, OsString},
     fs::{File, OpenOptions},
@@ -15,7 +16,6 @@ use std::{
         io::{AsRawHandle, FromRawHandle},
     },
     path::Path,
-    sync::mpsc::Sender,
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{

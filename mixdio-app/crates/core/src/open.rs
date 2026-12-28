@@ -134,8 +134,18 @@ impl Reader<'_> {
     fn playlist(&mut self, path: &Path) {
         match playlist_file::read(path) {
             Ok(playlist) => {
-                for path in playlist.paths {
-                    self.file(&path);
+                for entry in playlist.entries {
+                    let before = self.opened.songs.len();
+                    self.file(&entry.path);
+                    // The entry may be one track of an album in a single file.
+                    if let Some(at) = entry.start
+                        && self.opened.songs.len() > before + 1
+                    {
+                        let song = playlist_file::track_at(&self.opened.songs[before..], at)
+                            .map(Arc::clone);
+                        self.opened.songs.truncate(before);
+                        self.opened.songs.extend(song);
+                    }
                 }
             }
             Err(error) => {

@@ -44,7 +44,8 @@ fn portable_playlists_preserve_unicode_relative_paths_and_duplicates() {
     )
     .unwrap();
     let playlist = playlist_file::read(&path).unwrap();
-    assert_eq!(playlist.paths, vec![song.path.clone(), song.path]);
+    let paths: Vec<_> = playlist.entries.iter().map(|entry| &entry.path).collect();
+    assert_eq!(paths, [&song.path, &song.path]);
     assert_eq!(playlist.warnings.len(), 2);
 }
 #[test]
@@ -61,8 +62,8 @@ fn failed_export_keeps_existing_playlist_and_file_urls_import() {
     )
     .unwrap();
     assert_eq!(
-        playlist_file::read(&path).unwrap().paths,
-        vec![song.path.clone()]
+        playlist_file::read(&path).unwrap().entries[0].path,
+        song.path
     );
     let audio = std::fs::read(&song.path).unwrap();
     assert!(playlist_file::write(&song.path, std::slice::from_ref(&song), true).is_err());
@@ -80,6 +81,57 @@ fn failed_export_keeps_existing_playlist_and_file_urls_import() {
         .is_err()
     );
     assert_eq!(std::fs::read(path).unwrap(), before);
+}
+#[test]
+fn a_missing_file_is_left_out_of_an_exported_playlist() {
+    let temp = tempfile::tempdir().unwrap();
+    let song = copy_tone(temp.path(), "track.flac");
+    let missing = Song {
+        path: temp.path().join("missing.flac"),
+        ..Default::default()
+    };
+    let path = temp.path().join("mix.m3u8");
+    let warnings = playlist_file::write(&path, &[missing, song.clone()], true).unwrap();
+    assert_eq!(warnings.len(), 1);
+    let playlist = playlist_file::read(&path).unwrap();
+    assert_eq!(playlist.entries.len(), 1);
+    assert_eq!(playlist.entries[0].path, song.path);
+}
+#[test]
+fn tracks_of_an_album_in_one_file_survive_a_playlist() {
+    let temp = tempfile::tempdir().unwrap();
+    let album = copy_tone(temp.path(), "album.flac");
+    std::fs::write(
+        temp.path().join("album.cue"),
+        "FILE \"album.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Two\"\n    INDEX 01 00:00:30\n",
+    )
+    .unwrap();
+    let covers = temp.path().join("covers");
+    let songs = scanner::read_cue_sheet(&temp.path().join("album.cue"), &covers).unwrap();
+    let path = temp.path().join("mix.m3u8");
+    let chosen = [songs[1].clone(), songs[0].clone()];
+    assert!(
+        playlist_file::write(&path, &chosen, true)
+            .unwrap()
+            .is_empty()
+    );
+    let playlist = playlist_file::read(&path).unwrap();
+    assert!(
+        playlist
+            .entries
+            .iter()
+            .all(|entry| entry.path == album.path)
+    );
+    let songs = shared(songs);
+    let titles: Vec<_> = playlist
+        .entries
+        .iter()
+        .map(|entry| {
+            let song = playlist_file::track_at(&songs, entry.start.unwrap()).unwrap();
+            song.title.as_str()
+        })
+        .collect();
+    assert_eq!(titles, ["Two", "One"]);
 }
 #[test]
 fn excluded_tracks_keep_library_identity_history_and_playlist_order() {

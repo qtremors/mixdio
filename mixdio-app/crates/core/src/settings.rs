@@ -150,6 +150,38 @@ impl Preferences {
         self
     }
 
+    /// Follow music that moved from one place to another. Returns whether anything refers to it.
+    pub fn relocate(&mut self, from: &std::path::Path, to: &std::path::Path) -> bool {
+        let moved = |path: &std::path::Path| {
+            let rest = path.strip_prefix(from).ok()?;
+            // Joining nothing would end the path with a separator.
+            Some(if rest.as_os_str().is_empty() {
+                to.to_path_buf()
+            } else {
+                to.join(rest)
+            })
+        };
+        let mut changed = false;
+        for folder in &mut self.excluded_folders {
+            if let Some(new) = moved(folder) {
+                *folder = new;
+                changed = true;
+            }
+        }
+        let affected: Vec<_> = self
+            .lyric_offsets
+            .keys()
+            .filter_map(|path| Some((path.clone(), moved(path)?)))
+            .collect();
+        for (old, new) in affected {
+            if let Some(offset) = self.lyric_offsets.remove(&old) {
+                self.lyric_offsets.insert(new, offset);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn view(&self, kind: ViewKind) -> PageView {
         self.views.get(kind)
     }

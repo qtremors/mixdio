@@ -457,7 +457,7 @@ impl Token {
         };
         let value = value.trim();
         let on = value != "false" && value != "0";
-        let text = |field| Self::Text(field, value.to_owned());
+        let text = |field| Self::Text(field, crate::text::fold(value));
         match field.trim() {
             "lossless" => Self::Flag(Flag::Lossless, on),
             "hires" | "hi-res" => Self::Flag(Flag::HiRes, on),
@@ -520,7 +520,7 @@ impl Token {
                 }
             }
             Self::Text(field, value) => {
-                let has = |text: &str| crate::text::contains_lowercase(text, value);
+                let has = |text: &str| crate::text::contains_folded(text, value);
                 match field {
                     TextField::Format => has(&details.format),
                     TextField::Artist => has(&song.artist) || has(&song.album_artist),

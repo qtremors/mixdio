@@ -100,10 +100,10 @@ fn lrc_offsets_multiple_timestamps_and_active_lines_are_correct() {
     );
     assert_eq!(
         lines.iter().map(|l| l.seconds).collect::<Vec<_>>(),
-        vec![0.5, 1.75, 3.]
+        vec![1.5, 2.75, 4.]
     );
     assert_eq!(active_line(&lines, 0.), None);
-    assert_eq!(active_line(&lines, 1.75), Some(1));
+    assert_eq!(active_line(&lines, 2.75), Some(1));
     assert_eq!(lines[2].text, "Hello");
     assert!(parse_lrc("just plain lyrics").is_empty());
 }
@@ -220,7 +220,10 @@ fn folder_watcher_imports_new_music_without_a_manual_scan() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("music");
     std::fs::create_dir(&root).unwrap();
-    let handle = service::spawn(AppPaths::at(temp.path().join("data")).unwrap());
+    let handle = service::spawn(
+        AppPaths::at(temp.path().join("data")).unwrap(),
+        &Default::default(),
+    );
     let receive = || loop {
         if let LibraryEvent::Snapshot(s) =
             handle.events.recv_timeout(Duration::from_secs(12)).unwrap()
@@ -361,7 +364,10 @@ fn adding_an_invalid_folder_cannot_start_an_unrelated_scan() {
         settings::AppPaths,
     };
     let temp = tempfile::tempdir().unwrap();
-    let handle = service::spawn(AppPaths::at(temp.path().join("data")).unwrap());
+    let handle = service::spawn(
+        AppPaths::at(temp.path().join("data")).unwrap(),
+        &Default::default(),
+    );
     handle.events.recv_timeout(Duration::from_secs(5)).unwrap();
     handle
         .commands

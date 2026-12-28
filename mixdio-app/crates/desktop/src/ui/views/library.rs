@@ -50,21 +50,10 @@ impl MusicApp {
         }
         // Nothing is known yet, so do not call the library empty.
         if !self.initialized {
-            if !self.library_failed {
-                return div().flex_1().into_any_element();
-            }
-            let description = format!(
-                "Your music files are not affected. The library is kept in {}. \
-                 Close Mixdio and restart it, or put a copy of that file back.",
-                self.paths.database.display()
-            );
-            return self.render_empty(
-                "Your library could not be opened",
-                &description,
-                IconName::TriangleAlert,
-                false,
-                cx,
-            );
+            return match &self.library_failed {
+                Some(failure) => self.render_unavailable(failure, cx),
+                None => div().flex_1().into_any_element(),
+            };
         }
         if self.page == Page::Listening {
             return self.render_listening(window, cx);
@@ -83,7 +72,7 @@ impl MusicApp {
                     "No tracks match your filters",
                     "Change the duration or excluded folders in Music folders.",
                     IconName::Folder,
-                    false,
+                    None,
                     cx,
                 );
             }
@@ -91,7 +80,7 @@ impl MusicApp {
                 "Your music belongs here",
                 "Add a local music folder — FLAC, ALAC, WAV, AIFF, WavPack, APE, DSD, Opus, MP3, M4A, and CUE sheets all work offline.",
                 IconName::Music,
-                true,
+                Some(self.add_folder_button(cx).into_any_element()),
                 cx,
             );
         }
@@ -160,7 +149,7 @@ impl MusicApp {
                     IconName::Music,
                 ),
             };
-            return self.render_empty(title, description, icon, false, cx);
+            return self.render_empty(title, description, icon, None, cx);
         }
         if self.view().layout.is_grid() {
             self.render_grid(window, cx)
@@ -400,7 +389,7 @@ impl MusicApp {
         title: &str,
         description: &str,
         icon: IconName,
-        add_folder: bool,
+        action: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = self.studio_palette();
@@ -439,21 +428,21 @@ impl MusicApp {
                     .text_color(cx.theme().muted_foreground)
                     .child(description.to_owned()),
             )
-            .when(add_folder, |d| {
-                d.child(
-                    Button::new("empty-add-folder")
-                        .primary()
-                        .rounded_full()
-                        .px_5()
-                        .label("Add music folder")
-                        .icon(Icon::new(IconName::Plus))
-                        .disabled(self.picking_folder || self.scanning)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.pick_folder();
-                            cx.notify();
-                        })),
-                )
-            })
+            .children(action)
             .into_any_element()
+    }
+
+    fn add_folder_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("empty-add-folder")
+            .primary()
+            .rounded_full()
+            .px_5()
+            .label("Add music folder")
+            .icon(Icon::new(IconName::Plus))
+            .disabled(self.picking_folder || self.scanning)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.pick_folder();
+                cx.notify();
+            }))
     }
 }

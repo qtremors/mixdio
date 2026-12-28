@@ -42,7 +42,7 @@ Windows builds include a per-user installer and a portable ZIP, with correspondi
 - **Desktop layout:** Keep playback, progress, volume, favorites, lyrics, and Up next within reach in the floating dock. Fullscreen shows artwork and lyrics side by side. Use the grouped sidebar to move through your library.
 - **Open anything:** Open audio files, folders, CUE sheets, and M3U playlists from your file manager or drop them on the window. They play right away, in the library or not.
 - **Mini player:** Shrink Mixdio to a small window with artwork, controls, and seeking. On Windows it stays on top, and Mixdio can keep playing in the notification area after its window closes.
-- **Music folders:** Browse indexed directories and subfolders, play a whole subtree, or choose folders with a native picker or typed paths. Scan incrementally, watch for changes, cancel scans, and relocate folders while retaining matching records.
+- **Music folders:** Browse indexed directories and subfolders, play a whole subtree, or choose folders with a native picker or typed paths. Scan incrementally, watch for changes, cancel scans, and relocate folders while retaining matching records. Renamed and moved files keep their history.
 - **Playback:** Pure-Rust universal audio decoding (FLAC, ALAC, WAV, AIFF, CAF, WavPack, Monkey’s Audio, DSD `.dsf`/`.dff`, Opus, Ogg Vorbis, MP3, AAC/M4A, MKA/WebM, and single-file CUE sheets), gapless preloading, Shared/Exclusive output, Rubato Sinc resampling, 64-bit Graphic & Parametric EQ with AutoEQ `.txt` import, BS2B crossfeed, preamp, balance, and 0.5–2× speed.
 - **Queues and playlists:** Select tracks, albums, or whole pages with the mouse or keyboard, and drag them to playlists and the queue. Play next, add and reorder tracks, preserve duplicate entries, and create, rename, or delete playlists and offline Smart Mixes.
 - **Listening history:** See what you play over a week, a month, a year, or all time, with streaks, activity by day and hour, and your top tracks, artists, and albums. It stays on your device and can be turned off or cleared.
@@ -53,10 +53,10 @@ Windows builds include a per-user installer and a portable ZIP, with correspondi
 - **Personalization:** Refined Dark Studio, true-black OLED, and Crisp Light themes, seven accents, reduced motion, artwork visibility, fullscreen playback, and keyboard shortcuts.
 - **Metadata editing:** Edit standard and extended tags, embedded lyrics, and artwork in each file’s supported format, or edit the tags and cover of several files together. Saving validates a temporary copy before replacing the original; library identity and curation are retained.
 - **Sleep timer:** Choose 5–90 minutes, an optional final fade, and whether to finish the current track.
-- **Portable playlists:** Import UTF-8 M3U/M3U8 files and export playlists with relative paths, preserving order and repeated tracks.
+- **Portable playlists:** Import M3U/M3U8 files and export playlists with relative paths, preserving order, repeated tracks, and single tracks of CUE albums.
 - **Library tools:** Recently played tracks, local folder covers, custom artist and playlist images, folder exclusions, and a minimum-duration filter.
 - **ReplayGain:** Offline EBU R128 track and album loudness scanning plus optional track or album normalization with peak limiting.
-- **Backup and restore:** Save playlists, favorites, play history, preferences, and custom artwork in a local curation archive. Review restores and map a moved music folder before merging.
+- **Backup and restore:** Save playlists, favorites, play history, preferences, and custom artwork in a local curation archive. Review restores and map a moved music folder before merging. Mixdio also keeps a daily copy of its library and offers it if the original is ever damaged.
 
 ## Getting started
 
@@ -80,7 +80,7 @@ Use **Settings → Backup** for a `.mixdio-backup` file (legacy `.tremors-backup
 
 ### Smart mixes and search rules
 
-Smart Mixes and search accept rules separated by spaces, and a track must fit all of them:
+Search ignores case and accents. Smart Mixes and search accept rules separated by spaces, and a track must fit all of them:
 
 | Rule | Finds |
 | --- | --- |

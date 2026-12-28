@@ -5,10 +5,20 @@
 
 use super::*;
 
+/// Hue, saturation, and lightness of a cover, or nothing when it has no clear color.
+pub(in crate::ui) type CoverColor = Option<(f32, f32, f32)>;
+
+/// Darkness behind a dialog, from 0 (none) to 1.
+pub(in crate::ui) fn shade(shown: f32) -> Hsla {
+    hsla(0., 0., 0., 0.6 * shown)
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::ui) struct StudioPalette {
     pub card: Hsla,
     pub card_high: Hsla,
+    /// Under the pointer while a button is held.
+    pub pressed: Hsla,
     pub dock: Hsla,
     pub pill: Hsla,
     pub hairline: Hsla,
@@ -53,6 +63,7 @@ impl MusicApp {
             StudioPalette {
                 card: rgb(0xffffff).into(),
                 card_high: rgb(0xf0f0f5).into(),
+                pressed: rgb(0xe3e3ea).into(),
                 dock: rgb(0xffffff).into(),
                 pill: rgb(0xebebef).into(),
                 hairline: rgba(0x00000014).into(),
@@ -66,6 +77,7 @@ impl MusicApp {
             StudioPalette {
                 card: rgb(0x0f0f13).into(),
                 card_high: rgb(0x191920).into(),
+                pressed: rgb(0x24242d).into(),
                 dock: rgb(0x0d0d11).into(),
                 pill: rgb(0x1a1a22).into(),
                 hairline: rgba(0xffffff12).into(),
@@ -80,6 +92,7 @@ impl MusicApp {
                 // Warm-neutral obsidian charcoal surfaces so colorful album artwork pops.
                 card: rgb(0x1a1a1f).into(),
                 card_high: rgb(0x24242b).into(),
+                pressed: rgb(0x303039).into(),
                 dock: rgb(0x17171c).into(),
                 pill: rgb(0x25252d).into(),
                 hairline: rgba(0xffffff10).into(),
@@ -113,14 +126,14 @@ impl MusicApp {
             cx.spawn(async move |this, cx| {
                 let color = extracted.await;
                 let _ = this.update(cx, |this, cx| {
-                    this.cover_palette_cache.insert(path, color);
+                    this.cover_palette_cache.insert(path, Some(color));
                     cx.notify();
                 });
             })
             .detach();
             return None;
         };
-        cached.map(|(h, s, l)| {
+        cached.flatten().map(|(h, s, l)| {
             if self.preferences.light_theme {
                 hsla(h, s.clamp(0.30, 0.65), l.clamp(0.45, 0.62), 1.0)
             } else {
@@ -131,7 +144,14 @@ impl MusicApp {
 
     pub(in crate::ui) fn active_artwork_tint(&mut self, cx: &mut Context<Self>) -> Option<Hsla> {
         let cover = self.queue.current().and_then(|s| s.cover.clone());
-        self.artwork_tint(cover.as_ref(), cx)
+        let tint = self.artwork_tint(cover.as_ref(), cx);
+        let known = cover
+            .as_ref()
+            .is_none_or(|path| matches!(self.cover_palette_cache.get(path), Some(Some(_))));
+        if known {
+            self.playing_tint = tint;
+        }
+        self.playing_tint
     }
 
     pub(in crate::ui) fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {

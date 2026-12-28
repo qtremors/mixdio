@@ -12,10 +12,12 @@ mod browsing;
 mod columns;
 mod covers;
 mod dialogs;
+mod dragging;
 mod file_tasks;
 mod inputs;
 mod listening;
 mod lyric_editor;
+mod menus;
 mod metadata;
 mod mini;
 mod motion;
@@ -33,7 +35,8 @@ mod undo;
 mod views;
 mod window_state;
 
-use actions::{Act, Drag, Place, Target};
+use actions::{Act, Place, Target};
+use dragging::Drag;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme, Disableable, FocusTrapElement, Icon, Selectable, Sizable, Theme, ThemeMode,
@@ -57,6 +60,7 @@ use mixdio_core::{
     queue::Queue,
     service::{self, LibraryCommand, LibraryEvent, LibraryHandle},
     settings::{AppPaths, Preferences, RepeatMode},
+    signal::{self, Signal},
     views::{Column, Layout, PageView, SortKey, ViewKind},
 };
 use std::{
@@ -169,6 +173,8 @@ pub(in crate::ui) enum RightDrawer {
 }
 
 struct MusicApp {
+    /// Wakes the interface. See `runtime::clock`.
+    signal: Signal,
     panels: panels::Panels,
     cells: panels::Cells,
     backup_review: Option<backup::BackupReview>,
@@ -176,7 +182,7 @@ struct MusicApp {
     metadata: Option<metadata::MetadataEditor>,
     batch_editor: Option<batch::Editor>,
     lyric_editor: Option<lyric_editor::Editor>,
-    file_tx: mpsc::Sender<(file_tasks::FileTask, Option<PathBuf>)>,
+    file_tx: signal::Sender<(file_tasks::FileTask, Option<PathBuf>)>,
     file_rx: mpsc::Receiver<(file_tasks::FileTask, Option<PathBuf>)>,
     picking_file: bool,
     minimum_duration: Entity<InputState>,
@@ -195,7 +201,7 @@ struct MusicApp {
     settings_tab: SettingsTab,
     rg_progress: Option<(usize, usize, String)>,
     folder_rx: mpsc::Receiver<Option<PathBuf>>,
-    folder_tx: mpsc::Sender<Option<PathBuf>>,
+    folder_tx: signal::Sender<Option<PathBuf>>,
     picking_folder: bool,
     tracker: mixdio_core::listening::Tracker,
     listening_period: mixdio_core::listening::Period,
@@ -253,7 +259,7 @@ struct MusicApp {
     status_seen: (String, Instant),
     status_error: Option<String>,
     /// The library could not be opened, so nothing in it can be shown or saved.
-    library_failed: bool,
+    library_failed: Option<views::LibraryFailure>,
     warnings: Vec<String>,
     metadata_error: Option<String>,
     lyric_error: Option<String>,
@@ -281,13 +287,29 @@ struct MusicApp {
     muted: bool,
     immersive: bool,
     right_drawer: Option<RightDrawer>,
+    /// What the side panel shows, also while it slides away.
+    drawer_content: RightDrawer,
+    drawer_motion: motion::Presence,
+    /// The shade behind a dialog.
+    shade: motion::Presence,
+    notice_motion: motion::Presence,
+    /// Text of the last notice, for as long as it fades away.
+    notice_text: String,
+    artwork: motion::Artwork,
+    /// Light behind the fullscreen view, in the color of the artwork.
+    glow: motion::Blend,
+    /// When the lyrics last moved towards the current line.
+    lyric_step: Option<Instant>,
     drawer_scroll: ScrollHandle,
     /// Lyric line last followed by the side panel.
     drawer_line: Option<usize>,
     drawer_queue_scroll: UniformListScrollHandle,
     drawer_position: Option<usize>,
-    /// Artwork accents as raw HSL. `None` while pending or when a cover has no clear colour.
-    cover_palette_cache: std::collections::HashMap<PathBuf, Option<(f32, f32, f32)>>,
+    /// Colors of covers, or nothing while a cover is being analysed.
+    cover_palette_cache: std::collections::HashMap<PathBuf, Option<theme::CoverColor>>,
+    /// Color of the playing artwork, kept until that of the next one is known.
+    playing_tint: Option<Hsla>,
+    dock_color: motion::Blend,
     lyrics_scroll: ListState,
     lyric_plain_lines: Arc<Vec<String>>,
     lyrics_source: Option<(i64, String)>,
@@ -425,7 +447,10 @@ fn register_bundled_fonts(cx: &App) {
 }
 
 /// Show the app. Other copies pass on what they were asked to do through `requests`.
-pub fn run(requests: Option<mpsc::Receiver<crate::launch::Request>>) -> anyhow::Result<()> {
+pub fn run(
+    requests: Option<mpsc::Receiver<crate::launch::Request>>,
+    signal: Signal,
+) -> anyhow::Result<()> {
     let paths = AppPaths::discover()?;
     let startup_error = std::rc::Rc::new(std::cell::RefCell::new(None));
     let window_error = startup_error.clone();
@@ -542,7 +567,7 @@ pub fn run(requests: Option<mpsc::Receiver<crate::launch::Request>>) -> anyhow::
                     ..window_state::identity()
                 },
                 cx,
-                move |window, cx| cx.new(|cx| MusicApp::new(paths, requests, window, cx)),
+                move |window, cx| cx.new(|cx| MusicApp::new(paths, requests, signal, window, cx)),
             ) {
                 *window_error.borrow_mut() = Some(error.context("Could not open Mixdio"));
                 cx.quit();

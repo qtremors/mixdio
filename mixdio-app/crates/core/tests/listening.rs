@@ -304,7 +304,7 @@ fn the_library_worker_answers_reports_without_resending_the_library() {
     add(&mut library, temp.path(), &[("One", "Ann", "First")]);
     let song_id = id(&library, "One");
     drop(library);
-    let handle = service::spawn(paths);
+    let handle = service::spawn(paths, &Default::default());
     let next = || handle.events.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(matches!(next(), LibraryEvent::Snapshot(_)));
     for command in [

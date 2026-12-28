@@ -5,12 +5,13 @@
 //! keeps working while the app is busy.
 
 use crate::media::Event;
+use mixdio_core::signal::{Sender, Signal};
 use std::{
     cell::RefCell,
     io,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver},
     },
     thread::JoinHandle,
 };
@@ -88,9 +89,9 @@ const ENTRIES: [(&str, Event); 6] = [
 const GROUPS: [usize; 2] = [2, 5];
 
 impl Tray {
-    pub fn new() -> io::Result<Self> {
+    pub fn new(signal: &Signal) -> io::Result<Self> {
         let shown = Arc::new(Mutex::new(Shown::default()));
-        let (events_tx, events) = mpsc::channel();
+        let (events_tx, events) = signal.channel();
         let (ready_tx, ready) = mpsc::channel();
         let worker_shown = Arc::clone(&shown);
         let thread = std::thread::Builder::new()
@@ -137,7 +138,7 @@ impl Drop for Tray {
     }
 }
 
-fn run(shown: Arc<Mutex<Shown>>, events: Sender<Event>, ready: &Sender<io::Result<isize>>) {
+fn run(shown: Arc<Mutex<Shown>>, events: Sender<Event>, ready: &mpsc::Sender<io::Result<isize>>) {
     let class = wide("MixdioTray");
     // SAFETY: names end with a zero and outlive the calls, and the window belongs to this thread.
     unsafe {
@@ -378,7 +379,7 @@ mod tests {
     #[test]
     fn the_icon_comes_and_goes() {
         for _ in 0..2 {
-            let tray = Tray::new().unwrap();
+            let tray = Tray::new(&Default::default()).unwrap();
             tray.set(Some("Song"), true);
             assert!(tray.event().is_none());
         }

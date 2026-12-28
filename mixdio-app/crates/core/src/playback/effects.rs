@@ -625,7 +625,6 @@ pub struct Processor {
     channels: usize,
     rate: u32,
     preamp: f64,
-    clipped_samples: u64,
 }
 
 impl Processor {
@@ -638,18 +637,9 @@ impl Processor {
             channels,
             rate,
             preamp: 1.,
-            clipped_samples: 0,
         };
         p.rebuild_all(effects);
         p
-    }
-
-    pub fn clipped_samples(&self) -> u64 {
-        self.clipped_samples
-    }
-
-    pub fn reset_clip_counter(&mut self) {
-        self.clipped_samples = 0;
     }
 
     fn rebuild_all(&mut self, effects: Effects) {
@@ -696,19 +686,6 @@ impl Processor {
         }
     }
 
-    pub fn set_format(&mut self, channels: usize, rate: u32) {
-        let channels = channels.max(1);
-        if self.channels == channels && self.rate == rate {
-            return;
-        }
-        self.channels = channels;
-        self.filters = vec![Vec::new(); channels];
-        self.rate = rate;
-        self.crossfeed.reset();
-        let effects = self.effects.clone();
-        self.rebuild_all(effects);
-    }
-
     pub fn update(&mut self, effects: Effects) {
         let next = effects.sanitized();
         let enabling = !self.effects.enabled && next.enabled;
@@ -724,7 +701,7 @@ impl Processor {
     }
 
     /// Clear filter delay lines without disturbing interleaved channel alignment.
-    pub fn reset_filters(&mut self) {
+    fn reset_filters(&mut self) {
         for channel in &mut self.filters {
             for f in channel {
                 f.z1 = 0.;
@@ -734,16 +711,19 @@ impl Processor {
         self.crossfeed.reset();
     }
 
-    /// Process an interleaved audio slice in place. Zero-touch when bit-perfect bypassed.
-    pub fn process_interleaved(&mut self, samples: &mut [f32], extra_gain: f32) {
-        let unity_gain = (extra_gain - 1.0).abs() < 1e-6;
-        if self.effects.is_bit_perfect_bypass() && unity_gain {
+    /// Whether the limiter should follow. Unchanged audio is never limited.
+    pub fn limits(&self, boosted: bool) -> bool {
+        self.effects.soft_limiter && (boosted || !self.effects.is_bit_perfect_bypass())
+    }
+
+    /// Process whole interleaved frames in place, leaving them untouched without active effects.
+    /// The result can pass full scale, so `limit` belongs after the volume.
+    pub fn process(&mut self, samples: &mut [f32]) {
+        if self.effects.is_bit_perfect_bypass() {
             return;
         }
         let channels = self.channels;
-        let gain = self.preamp * extra_gain as f64;
         let eq_enabled = self.effects.enabled;
-        let soft_limiter = self.effects.soft_limiter;
         let balance = self.effects.balance as f64;
 
         for frame in samples.chunks_exact_mut(channels) {
@@ -756,7 +736,7 @@ impl Processor {
                         v = filter.sample(v);
                     }
                 }
-                vals[ch] = v * gain;
+                vals[ch] = v * self.preamp;
             }
             if ch_count >= 2 && self.crossfeed.active {
                 let (l, r) = self.crossfeed.process_stereo(vals[0], vals[1]);
@@ -774,27 +754,37 @@ impl Processor {
                     }
                 }
             }
-            for (ch, dst) in frame.iter_mut().enumerate().take(ch_count) {
-                let v = vals[ch];
-                if !v.is_finite() {
-                    *dst = 0.0;
-                    continue;
-                }
-                if v.abs() > 1.0 {
-                    self.clipped_samples = self.clipped_samples.saturating_add(1);
-                }
-                let out = if soft_limiter && v.abs() > 0.94 {
-                    // Smooth soft-knee saturation above -0.54 dBFS prevents harsh digital clipping.
-                    let sign = v.signum();
-                    let over = v.abs() - 0.94;
-                    sign * (0.94 + 0.06 * (over / 0.06).tanh())
-                } else {
-                    v.clamp(-1.0, 1.0)
-                };
-                *dst = out as f32;
+            for (dst, v) in frame.iter_mut().zip(vals) {
+                *dst = v as f32;
             }
         }
     }
+}
+
+/// Keep samples within full scale, by bending the loudest ones with the limiter or else cutting
+/// them off. Returns how many were past it.
+pub fn limit(samples: &mut [f32], limiter: bool) -> u64 {
+    /// Where the limiter begins, at -0.54 dBFS.
+    const KNEE: f32 = 0.94;
+    let mut clipped = 0;
+    for sample in samples {
+        let loud = sample.abs();
+        if loud <= KNEE {
+            continue;
+        }
+        if !sample.is_finite() {
+            *sample = 0.;
+            continue;
+        }
+        clipped += u64::from(loud > 1.);
+        if limiter {
+            let over = (loud - KNEE) / (1. - KNEE);
+            *sample = (KNEE + (1. - KNEE) * over.tanh()).copysign(*sample);
+        } else {
+            *sample = sample.clamp(-1., 1.);
+        }
+    }
+    clipped
 }
 
 #[cfg(test)]
@@ -806,7 +796,7 @@ mod tests {
         let mut p = Processor::new(2, 48_000, Effects::default());
         assert!(Effects::default().is_bit_perfect_bypass());
         let mut buf = [0.25f32, -0.375];
-        p.process_interleaved(&mut buf, 1.0);
+        p.process(&mut buf);
         assert_eq!(buf, [0.25, -0.375]);
 
         p.update(Effects {
@@ -814,7 +804,7 @@ mod tests {
             ..Effects::default()
         });
         let mut bal = [0.25f32, 0.25];
-        p.process_interleaved(&mut bal, 1.0);
+        p.process(&mut bal);
         assert_eq!(bal[0], 0.0);
         assert!((bal[1] - 0.25).abs() < 1e-6);
     }
@@ -857,7 +847,7 @@ Filter 4: ON HSC Fc 10000 Hz Gain 2.1 dB Q 0.71
             .map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 1000. / 48_000.).sin() * 0.2)
             .collect();
         let in_energy: f32 = buf[24_000..].iter().map(|s| s * s).sum();
-        p.process_interleaved(&mut buf, 1.0);
+        p.process(&mut buf);
         let out_energy: f32 = buf[24_000..].iter().map(|s| s * s).sum();
         assert!(out_energy < in_energy * 0.12);
         assert!(fx.magnitude_db(1000.0) < -11.0);

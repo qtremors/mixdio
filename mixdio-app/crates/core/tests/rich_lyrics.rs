@@ -12,17 +12,26 @@ fn enhanced_lrc_keeps_unicode_word_ranges_and_translations_together() {
     );
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].text, "Héllo 世界\nTranslation");
-    assert_eq!(lines[0].seconds, 1.1);
+    assert_eq!(lines[0].seconds, 0.9);
     let words = &lines[0].words;
     assert_eq!(words.len(), 2);
     assert_eq!(&lines[0].text[words[0].start..words[0].end], "Héllo ");
     assert_eq!(&lines[0].text[words[1].start..words[1].end], "世界");
-    assert_eq!(words[1].seconds, 1.6);
+    assert_eq!(words[1].seconds, 1.4);
     assert!(
         parse_lrc("[00:01]plain <not a timestamp>")[0]
             .words
             .is_empty()
     );
+}
+#[test]
+fn words_are_timed_in_either_bracket_and_repeat_with_their_line() {
+    let lines = parse_lrc("[00:10.00][00:30.00]<00:10.00>Hey <00:10.50>you");
+    assert_eq!(lines[1].seconds, 30.);
+    assert_eq!(lines[1].words[1].seconds, 30.5);
+    let lines = parse_lrc("[00:01.00]One [00:01.50]two [live]");
+    assert_eq!(lines[0].text, "One two [live]");
+    assert_eq!(lines[0].words[0].seconds, 1.5);
 }
 #[test]
 fn local_ttml_parses_nested_timing_entities_and_word_spans() {
@@ -100,9 +109,9 @@ fn bom_indented_ttml_nested_spans_and_lrc_edge_cases_parse_cleanly() {
     let lrc = "\u{FEFF}<Intro>\n[OFFSET: +500]\n[00:10.00] [01:20:50]Chorus\n";
     let lines = parse_lrc(lrc);
     assert_eq!(lines.len(), 2);
-    assert_eq!(lines[0].seconds, 10.5);
+    assert_eq!(lines[0].seconds, 9.5);
     assert_eq!(lines[0].text, "Chorus");
-    assert_eq!(lines[1].seconds, 81.);
+    assert_eq!(lines[1].seconds, 80.);
     assert_eq!(lines[1].text, "Chorus");
 
     // Moderate nested <p> elements finish linearly without duplicating text; extreme depth is rejected safely.

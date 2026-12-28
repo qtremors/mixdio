@@ -22,7 +22,8 @@ pub struct LyricWord {
 const MAX_TTML_LINES: usize = 50_000;
 const MAX_TTML_TEXT: usize = 2_000_000;
 
-/// Parse standard LRC, including multiple timestamps and signed millisecond offsets.
+/// Parse standard LRC, including multiple timestamps and millisecond offsets. A positive offset
+/// makes the lyrics appear sooner.
 /// Plain lyrics stay plain; malformed timecodes do not become seek targets.
 pub fn parse_lrc(text: &str) -> Vec<LyricLine> {
     let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
@@ -46,7 +47,7 @@ pub fn parse_lrc(text: &str) -> Vec<LyricLine> {
             }
         })
         .unwrap_or(0) as f64
-        / 1000.;
+        / -1000.;
     let mut lines = Vec::new();
     for line in text.lines() {
         let mut rest = line.trim();
@@ -62,11 +63,22 @@ pub fn parse_lrc(text: &str) -> Vec<LyricLine> {
             rest = tail.trim_start();
         }
         let (clean, words) = enhanced_text(rest.trim(), offset);
+        // Words are timed for one of the lines, and a repeated line is sung the same way.
+        let sung = words.first().map_or(0., |word| word.seconds);
+        let timed = stamps
+            .iter()
+            .copied()
+            .min_by(|a, b| (a - sung).abs().total_cmp(&(b - sung).abs()))
+            .unwrap_or(0.);
         for seconds in stamps {
+            let mut words = words.clone();
+            for word in &mut words {
+                word.seconds += seconds - timed;
+            }
             lines.push(LyricLine {
                 seconds,
                 text: clean.clone(),
-                words: words.clone(),
+                words,
             });
         }
     }
@@ -160,12 +172,18 @@ fn enhanced_text(text: &str, offset: f64) -> (String, Vec<LyricWord>) {
     let mut output = String::new();
     let mut words: Vec<LyricWord> = Vec::new();
     let mut rest = text;
-    while let Some(open) = rest.find('<') {
+    while let Some(open) = rest.find(['<', '[']) {
         output.push_str(&rest[..open]);
         if let Some(previous) = words.last_mut() {
             previous.end = output.len();
         }
-        let Some(close) = rest[open..].find('>').map(|i| i + open) else {
+        // Words are timed as `<00:12.50>`, and by some programs as `[00:12.50]`.
+        let bracket = if rest[open..].starts_with('<') {
+            '>'
+        } else {
+            ']'
+        };
+        let Some(close) = rest[open..].find(bracket).map(|i| i + open) else {
             output.push_str(&rest[open..]);
             rest = "";
             break;

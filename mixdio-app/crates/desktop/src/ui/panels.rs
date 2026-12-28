@@ -169,6 +169,12 @@ impl MusicApp {
         }
     }
 
+    /// Redraw what shows the volume, and let the rest of the app know.
+    pub(in crate::ui) fn volume_moved(&self, cx: &mut Context<Self>) {
+        self.position_moved(false, cx);
+        self.signal.raise();
+    }
+
     /// Whether the current page is a list whose entries are regions of their own.
     pub(in crate::ui) fn page_has_cells(&self) -> bool {
         self.page != Page::Lyrics && self.view_kind().is_some() && !self.listed().is_empty()
@@ -232,13 +238,19 @@ impl MusicApp {
         if shown.len() < 2 {
             return;
         }
+        let mut scrolled_away = false;
         self.cells.cells.retain(|index, cell| {
             let keep = *index == 0 || shown.contains(index);
             if !keep {
                 covers::end_frames(cell.entity_id(), cx);
+                scrolled_away = true;
             }
             keep
         });
+        if scrolled_away {
+            // Their artwork may be too much to keep.
+            self.signal.raise();
+        }
     }
 
     pub(in crate::ui) fn clear_cells(&mut self, cx: &mut App) {

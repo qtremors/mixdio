@@ -128,11 +128,7 @@ fn resolve_audio_file(cue_dir: &Path, referenced: &str) -> Option<PathBuf> {
 
 pub fn parse_cue_file(path: &Path) -> Result<CueSheet> {
     let bytes = fs::read(path).with_context(|| format!("Cannot read {}", path.display()))?;
-    let content = match std::str::from_utf8(&bytes) {
-        Ok(s) => s.strip_prefix('\u{feff}').unwrap_or(s).to_owned(),
-        Err(_) => bytes.iter().map(|&b| b as char).collect(),
-    };
-    parse_cue_str(path, &content)
+    parse_cue_str(path, &crate::text::decode(&bytes))
 }
 
 pub fn parse_cue_str(cue_path: &Path, content: &str) -> Result<CueSheet> {

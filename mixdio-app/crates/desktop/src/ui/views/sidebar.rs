@@ -98,7 +98,10 @@ impl MusicApp {
             .items_center()
             .gap_3()
             .when(selected, |d| d.bg(active_bg))
-            .when(!selected, |d| d.hover(|h| h.bg(palette.card)))
+            .when(!selected, |d| {
+                d.hover(|h| h.bg(palette.card))
+                    .active(|h| h.bg(palette.pressed))
+            })
             .child(Icon::new(icon).size_4().text_color(if selected {
                 cx.theme().primary
             } else {

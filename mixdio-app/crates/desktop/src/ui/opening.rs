@@ -28,8 +28,10 @@ impl Opening {
         }
     }
 
-    pub fn busy(&self) -> bool {
-        self.reading.is_some() || !self.waiting.is_empty()
+    /// When files that arrived one after the other can be opened together.
+    pub fn settles_in(&self) -> Option<Duration> {
+        (self.reading.is_none() && !self.waiting.is_empty())
+            .then(|| SETTLE.saturating_sub(self.last_arrival.elapsed()))
     }
 }
 
@@ -141,7 +143,7 @@ impl MusicApp {
         let (enqueue, paths) = combine(std::mem::take(&mut self.opening.waiting));
         let snapshot = Arc::clone(&self.snapshot);
         let covers = self.paths.covers.clone();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = self.signal.channel();
         cx.background_executor()
             .spawn(async move {
                 let _ = tx.send(mixdio_core::open::open(&paths, &snapshot, &covers));

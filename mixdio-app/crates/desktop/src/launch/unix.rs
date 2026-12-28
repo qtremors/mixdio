@@ -4,6 +4,7 @@
 //! Requests between copies through a socket next to the library.
 
 use super::{MAX_REQUEST_BYTES, Request, deliver};
+use mixdio_core::signal::Sender;
 use std::{
     ffi::{OsStr, OsString},
     fs::{File, OpenOptions, TryLockError},
@@ -13,7 +14,6 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::Path,
-    sync::mpsc::Sender,
     time::{Duration, Instant},
 };
 

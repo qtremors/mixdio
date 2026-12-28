@@ -52,6 +52,9 @@ impl MusicApp {
         let glow = tint.map_or(background, |tint| {
             background.blend(tint.opacity(if light { 0.30 } else { 0.42 }))
         });
+        let glow = self
+            .glow
+            .follow(glow, self.preferences.reduce_motion, window);
         let root = div()
             .size_full()
             .relative()
@@ -92,7 +95,7 @@ impl MusicApp {
     fn render_fullscreen_player(&mut self, cover_size: f32, cx: &mut Context<Self>) -> AnyElement {
         let light = self.preferences.light_theme;
         let current = self.queue.current().cloned();
-        let cover = current.as_ref().and_then(|song| song.cover.clone());
+        let artwork = self.playing_artwork("fullscreen-artwork", cover_size, cx);
         let title = current
             .as_ref()
             .map_or_else(|| "Nothing playing".into(), |song| song.title.clone());
@@ -137,14 +140,7 @@ impl MusicApp {
                     .size(px(cover_size))
                     .rounded_2xl()
                     .shadow(theme::StudioPalette::artwork_shadow(light))
-                    .child(motion::enter(
-                        div().child(cover_element(cover, cover_size, cx)),
-                        SharedString::from(format!(
-                            "fullscreen-cover-{}",
-                            current.as_ref().map_or(0, |song| song.id)
-                        )),
-                        self.preferences.reduce_motion,
-                    )),
+                    .child(artwork),
             )
             .child(
                 div()

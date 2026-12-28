@@ -93,9 +93,9 @@ impl MusicApp {
         } else {
             &self.filter
         };
-        let wanted = query.trim().to_lowercase();
+        let wanted = mixdio_core::text::fold(query.trim());
         self.artist_collections.retain(
-            |row| matches!(row, Row::Group { title, .. } if title.to_lowercase().contains(&wanted)),
+            |row| matches!(row, Row::Group { title, .. } if mixdio_core::text::contains_folded(title, &wanted)),
         );
         self.rows = build_rows(
             &self.snapshot,

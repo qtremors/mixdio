@@ -214,6 +214,18 @@ impl MusicApp {
         f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - self.drawer_width()
     }
 
+    /// Distance from the right edge of the window, and width, of the dock while the side panel is
+    /// partly open.
+    pub(in crate::ui) fn dock_between(&self, open: f32, window: &Window) -> (f32, f32) {
+        let whole = f32::from(window.viewport_size().width) - SIDEBAR_WIDTH;
+        let closed = dock_frame(whole, 0.);
+        let opened = dock_frame(whole - DRAWER_WIDTH, DRAWER_WIDTH);
+        (
+            closed.0 + (opened.0 - closed.0) * open,
+            closed.1 + (opened.1 - closed.1) * open,
+        )
+    }
+
     /// Distance from the right edge of the window, and width, of the dock.
     pub(in crate::ui) fn dock_frame(&self, window: &Window) -> (f32, f32) {
         dock_frame(self.page_width(window), self.drawer_width())

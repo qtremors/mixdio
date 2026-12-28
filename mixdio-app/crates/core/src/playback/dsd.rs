@@ -559,16 +559,14 @@ impl DsdDecoder {
         Ok(!self.pcm_buf.is_empty())
     }
 
-    pub fn next_sample(&mut self) -> Option<f32> {
-        if self.pcm_idx >= self.pcm_buf.len() {
-            match self.decode_chunk() {
-                Ok(true) => {}
-                _ => return None,
-            }
+    /// Up to `limit` decoded samples, or none at the end.
+    pub fn take(&mut self, limit: usize) -> &[f32] {
+        if self.pcm_idx >= self.pcm_buf.len() && !matches!(self.decode_chunk(), Ok(true)) {
+            return &[];
         }
-        let sample = self.pcm_buf[self.pcm_idx];
-        self.pcm_idx += 1;
-        Some(sample)
+        let start = self.pcm_idx;
+        self.pcm_idx = self.pcm_buf.len().min(start + limit);
+        &self.pcm_buf[start..self.pcm_idx]
     }
 }
 
@@ -646,7 +644,7 @@ mod tests {
 
         let mut dec = DsdDecoder::open(&path).unwrap();
         let mut samples = Vec::new();
-        while let Some(s) = dec.next_sample() {
+        while let Some(&s) = dec.take(1).first() {
             samples.push(s);
         }
         assert!(samples.len() > 20_000);
@@ -655,7 +653,7 @@ mod tests {
 
         dec.seek(Duration::from_millis(100)).unwrap();
         let mut after_seek = 0usize;
-        while dec.next_sample().is_some() {
+        while !dec.take(1).is_empty() {
             after_seek += 1;
         }
         assert!(after_seek > 10_000 && after_seek < samples.len());

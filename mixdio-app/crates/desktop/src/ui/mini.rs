@@ -99,7 +99,7 @@ impl Render for MiniPlayer {
 }
 
 impl MusicApp {
-    fn played_percent(&self) -> f32 {
+    pub(in crate::ui) fn played_percent(&self) -> f32 {
         if self.duration > 0. {
             (self.position / self.duration * 100.).clamp(0., 100.) as f32
         } else {

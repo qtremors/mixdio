@@ -130,6 +130,7 @@ impl MusicApp {
                     .gap_3()
                     .cursor_pointer()
                     .hover(|d| d.bg(palette.card_high))
+                    .active(|d| d.bg(palette.pressed))
                     .child(
                         div()
                             .size(px(42.))
@@ -426,7 +427,7 @@ impl MusicApp {
                             .items_center()
                             .gap_4()
                             .cursor_pointer()
-                            .hover(|d| d.bg(palette.card_high))
+                            .hover(|d| d.bg(palette.card_high)).active(|d| d.bg(palette.pressed))
                             .child(
                                 div()
                                     .size(px(40.))

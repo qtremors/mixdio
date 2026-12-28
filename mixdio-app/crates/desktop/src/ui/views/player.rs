@@ -373,6 +373,8 @@ impl MusicApp {
             .as_ref()
             .map(|song| mixdio_core::browsing::artist_page(song));
 
+        let artwork = self.playing_artwork("dock-artwork", 52., cx);
+
         let left = div()
             .id("dock-track")
             .flex_1()
@@ -389,19 +391,7 @@ impl MusicApp {
                     .flex_shrink_0()
                     .accessibility_label("Open fullscreen")
                     .tooltip("Fullscreen · F11")
-                    .child(motion::enter(
-                        div().child(cover_element(
-                            current.as_ref().and_then(|s| s.cover.clone()),
-                            52.,
-                            cx,
-                        )),
-                        SharedString::from(format!(
-                            "player-cover-{}-{}",
-                            current.as_ref().map_or(0, |s| s.id),
-                            current.as_ref().map_or(0, |s| s.details.modified_ns)
-                        )),
-                        self.preferences.reduce_motion,
-                    ))
+                    .child(artwork)
                     .on_click(cx.listener(|this, _, window, cx| this.fullscreen(window, cx))),
             )
             .child(
@@ -525,12 +515,7 @@ impl MusicApp {
                     .selected(lyrics_active)
                     .tooltip("Lyrics · Ctrl+L")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if this.right_drawer == Some(RightDrawer::Lyrics) {
-                            this.right_drawer = None;
-                        } else {
-                            this.right_drawer = Some(RightDrawer::Lyrics);
-                        }
-                        cx.notify();
+                        this.toggle_drawer(RightDrawer::Lyrics, cx);
                     })),
             )
             .child(
@@ -558,12 +543,7 @@ impl MusicApp {
                             .selected(queue_active)
                             .tooltip("Up next · Ctrl+Q")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if this.right_drawer == Some(RightDrawer::Queue) {
-                                    this.right_drawer = None;
-                                } else {
-                                    this.right_drawer = Some(RightDrawer::Queue);
-                                }
-                                cx.notify();
+                                this.toggle_drawer(RightDrawer::Queue, cx);
                             })),
                     ),
             )
@@ -626,6 +606,9 @@ impl MusicApp {
                 .dock
                 .blend(tint.opacity(if light { 0.14 } else { 0.22 }))
         });
+        let surface = self
+            .dock_color
+            .follow(surface, self.preferences.reduce_motion, window);
         div()
             .size_full()
             .px_4()

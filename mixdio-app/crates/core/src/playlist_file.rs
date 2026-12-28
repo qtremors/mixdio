@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 
-//! Portable UTF-8 M3U playlists. Entries preserve order and duplicates.
+//! Portable UTF-8 M3U playlists. Entries preserve order and duplicates. A track of a CUE sheet is
+//! written as the file that holds it and the time where it starts, which some players understand too.
 
 use crate::{file_io::atomic_write, model::Song};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use std::{
     io::Read,
     path::{Component, Path, PathBuf},
@@ -12,10 +13,17 @@ use std::{
 
 const MAX_PLAYLIST_BYTES: u64 = 8 * 1024 * 1024;
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaylistEntry {
+    pub path: PathBuf,
+    /// Seconds into the file, for one track out of many.
+    pub start: Option<f64>,
+}
+
 #[derive(Debug)]
 pub struct ImportedPlaylist {
     pub name: String,
-    pub paths: Vec<PathBuf>,
+    pub entries: Vec<PlaylistEntry>,
     pub warnings: Vec<String>,
 }
 
@@ -36,6 +44,8 @@ pub fn normalize(path: &Path) -> PathBuf {
     result
 }
 
+const START: &str = "#EXTVLCOPT:start-time=";
+const STOP: &str = "#EXTVLCOPT:stop-time=";
 const MAX_PLAYLIST_WARNINGS: usize = 100;
 
 fn push_warning(warnings: &mut Vec<String>, suppressed: &mut usize, message: String) {
@@ -54,8 +64,7 @@ pub fn read(path: &Path) -> Result<ImportedPlaylist> {
     if bytes.len() as u64 > MAX_PLAYLIST_BYTES {
         bail!("Playlist exceeds the 8 MiB limit");
     }
-    let text = std::str::from_utf8(&bytes)
-        .context("Save this playlist as UTF-8 M3U/M3U8 before importing")?;
+    let text = crate::text::decode(&bytes);
     let parent = dunce::canonicalize(
         path.parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -69,15 +78,25 @@ pub fn read(path: &Path) -> Result<ImportedPlaylist> {
         .unwrap_or("Imported playlist");
     let mut playlist = ImportedPlaylist {
         name: stem.chars().take(120).collect(),
-        paths: Vec::new(),
+        entries: Vec::new(),
         warnings: Vec::new(),
     };
     let mut suppressed = 0usize;
-    for (index, raw_line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
+    let mut start = None;
+    for (index, raw_line) in text.lines().enumerate() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') {
+            if let Some(time) = line.strip_prefix(START) {
+                start = time
+                    .trim()
+                    .parse()
+                    .ok()
+                    .filter(|time: &f64| time.is_finite() && *time >= 0.);
+            }
             continue;
         }
+        // Options belong to the next entry only.
+        let start = start.take();
         let is_file_url = line.len() >= 5 && line.as_bytes()[..5].eq_ignore_ascii_case(b"file:");
         let entry = if is_file_url {
             match url::Url::parse(line)
@@ -137,7 +156,7 @@ pub fn read(path: &Path) -> Result<ImportedPlaylist> {
         let resolved =
             dunce::canonicalize(&joined).or_else(|_| dunce::canonicalize(normalize(&joined)));
         match resolved {
-            Ok(path) if path.is_file() => playlist.paths.push(path),
+            Ok(path) if path.is_file() => playlist.entries.push(PlaylistEntry { path, start }),
             _ => push_warning(
                 &mut playlist.warnings,
                 &mut suppressed,
@@ -150,13 +169,21 @@ pub fn read(path: &Path) -> Result<ImportedPlaylist> {
             .warnings
             .push(format!("... and {suppressed} more playlist warnings"));
     }
-    if playlist.paths.is_empty() {
+    if playlist.entries.is_empty() {
         bail!(
             "No readable local music files in this playlist. {}",
             playlist.warnings.first().cloned().unwrap_or_default()
         );
     }
     Ok(playlist)
+}
+
+/// The track of an album in one file that starts nearest to a time.
+pub fn track_at<S: AsRef<Song>>(tracks: &[S], at: f64) -> Option<&S> {
+    let distance = |song: &S| (song.as_ref().details.cue_start_secs.unwrap_or(0.) - at).abs();
+    tracks
+        .iter()
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
 fn relative_path(path: &Path, parent: &Path) -> Option<PathBuf> {
@@ -176,7 +203,8 @@ fn relative_path(path: &Path, parent: &Path) -> Option<PathBuf> {
     Some(relative)
 }
 
-pub fn write(path: &Path, songs: &[Song], relative: bool) -> Result<()> {
+/// Write a playlist. Returns a note for every track that had to be left out.
+pub fn write(path: &Path, songs: &[Song], relative: bool) -> Result<Vec<String>> {
     ensure!(
         path.extension()
             .and_then(|s| s.to_str())
@@ -189,9 +217,16 @@ pub fn write(path: &Path, songs: &[Song], relative: bool) -> Result<()> {
             .unwrap_or(Path::new(".")),
     )?;
     let mut content = String::from("#EXTM3U\n");
+    let mut warnings = Vec::new();
+    let mut suppressed = 0;
+    let mut written = 0;
     for song in songs {
-        let source = dunce::canonicalize(&song.path)
-            .with_context(|| format!("Music file is unavailable: {}", song.path.display()))?;
+        let file = song.details.cue_audio_path.as_ref().unwrap_or(&song.path);
+        let Ok(source) = dunce::canonicalize(file) else {
+            let note = format!("Missing file left out: {}", file.display());
+            push_warning(&mut warnings, &mut suppressed, note);
+            continue;
+        };
         let exported = if relative {
             relative_path(&source, &parent).unwrap_or(source)
         } else {
@@ -199,12 +234,14 @@ pub fn write(path: &Path, songs: &[Song], relative: bool) -> Result<()> {
         };
         let is_relative = !exported.is_absolute();
         let name = format!("{} - {}", song.artist, song.title).replace(['\r', '\n'], " ");
-        let entry = exported
+        let Some(entry) = exported
             .to_str()
-            .context("Playlist paths must be valid Unicode")?;
-        if entry.contains(['\r', '\n']) {
-            bail!("A music path contains a line break and cannot be exported");
-        }
+            .filter(|entry| !entry.contains(['\r', '\n']))
+        else {
+            let note = format!("Name not possible in a playlist: {}", exported.display());
+            push_warning(&mut warnings, &mut suppressed, note);
+            continue;
+        };
         #[cfg(windows)]
         let entry = entry.replace('\\', "/");
         // Prefix relative names starting with '#', whitespace, or 'file:' so M3U import cannot
@@ -213,13 +250,29 @@ pub fn write(path: &Path, songs: &[Song], relative: bool) -> Result<()> {
             && (entry.starts_with('#')
                 || entry.chars().next().is_some_and(char::is_whitespace)
                 || (entry.len() >= 5 && entry.as_bytes()[..5].eq_ignore_ascii_case(b"file:")));
+        let mut options = String::new();
+        if let Some(start) = song.details.cue_start_secs {
+            let stop = start + song.duration.max(0.);
+            options = format!("{START}{start:.3}\n{STOP}{stop:.3}\n");
+        }
+        written += 1;
         content.push_str(&format!(
-            "#EXTINF:{},{}\n{}{}\n",
+            "#EXTINF:{},{}\n{}{}{}\n",
             song.duration.max(0.) as u64,
             name,
+            options,
             if needs_dot_prefix { "./" } else { "" },
             entry
         ));
     }
-    atomic_write(path, content.as_bytes())
+    ensure!(
+        written > 0 || songs.is_empty(),
+        "None of these tracks can be exported. {}",
+        warnings.first().map_or("", String::as_str)
+    );
+    if suppressed > 0 {
+        warnings.push(format!("... and {suppressed} more playlist warnings"));
+    }
+    atomic_write(path, content.as_bytes())?;
+    Ok(warnings)
 }

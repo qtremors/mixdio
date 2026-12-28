@@ -33,7 +33,10 @@ fn library_worker_runs_folder_scan_and_reports_real_results() {
         root.join("song.flac"),
     )
     .unwrap();
-    let handle = service::spawn(AppPaths::at(temp.path().join("data")).unwrap());
+    let handle = service::spawn(
+        AppPaths::at(temp.path().join("data")).unwrap(),
+        &Default::default(),
+    );
     assert!(snapshot(&handle).songs.is_empty());
     handle
         .commands
@@ -78,7 +81,10 @@ fn early_cancellation_is_honored_and_next_scan_can_run() {
         root.join("song.flac"),
     )
     .unwrap();
-    let handle = service::spawn(AppPaths::at(temp.path().join("data")).unwrap());
+    let handle = service::spawn(
+        AppPaths::at(temp.path().join("data")).unwrap(),
+        &Default::default(),
+    );
     snapshot(&handle);
     handle
         .commands
@@ -96,7 +102,10 @@ fn early_cancellation_is_honored_and_next_scan_can_run() {
 #[test]
 fn command_error_does_not_kill_the_library_worker() {
     let temp = tempfile::tempdir().unwrap();
-    let handle = service::spawn(AppPaths::at(temp.path().join("data")).unwrap());
+    let handle = service::spawn(
+        AppPaths::at(temp.path().join("data")).unwrap(),
+        &Default::default(),
+    );
     snapshot(&handle);
     handle
         .commands
@@ -125,7 +134,10 @@ fn metadata_and_playlist_operations_update_the_library_without_losing_curation()
         &music,
     )
     .unwrap();
-    let handle = service::spawn(AppPaths::at(temp.path().join("data")).unwrap());
+    let handle = service::spawn(
+        AppPaths::at(temp.path().join("data")).unwrap(),
+        &Default::default(),
+    );
     snapshot(&handle);
     handle
         .commands
@@ -195,7 +207,12 @@ fn metadata_and_playlist_operations_update_the_library_without_losing_curation()
         }
     }
     assert_eq!(
-        mixdio_core::playlist_file::read(&output).unwrap().paths,
+        mixdio_core::playlist_file::read(&output)
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect::<Vec<_>>(),
         vec![music.clone(), music]
     );
     let image = temp.path().join("custom.png");
@@ -230,7 +247,10 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
         &music,
     )
     .unwrap();
-    let handle = service::spawn(AppPaths::at(temp.path().join("data")).unwrap());
+    let handle = service::spawn(
+        AppPaths::at(temp.path().join("data")).unwrap(),
+        &Default::default(),
+    );
     snapshot(&handle);
     handle
         .commands
@@ -310,8 +330,9 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
         )))
         .unwrap();
     let result = snapshot(&handle);
-    assert_eq!(result.playlists.len(), 2);
-    assert!(result.playlists.iter().all(|p| p.entries.len() == 2));
+    // The playlist is still there, so restoring does not add another.
+    assert_eq!(result.playlists.len(), 1);
+    assert_eq!(result.playlists[0].entries.len(), 2);
     assert!(result.songs[0].favorite);
 }
 
@@ -319,7 +340,7 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
 fn ordered_shutdown_flushes_session_and_preferences_after_queued_commands() {
     let temp = tempfile::tempdir().unwrap();
     let paths = AppPaths::at(temp.path().join("data")).unwrap();
-    let handle = service::spawn(paths.clone());
+    let handle = service::spawn(paths.clone(), &Default::default());
     snapshot(&handle);
     let final_prefs = mixdio_core::settings::Preferences {
         volume: 0.42,
@@ -351,4 +372,190 @@ fn ordered_shutdown_flushes_session_and_preferences_after_queued_commands() {
     assert!((reopened.preferences.volume - 0.42).abs() < 0.001);
     assert_eq!(reopened.session.position, 12.5);
     assert_eq!(reopened.session.song_ids, vec![7]);
+}
+
+fn send(handle: &service::LibraryHandle, command: LibraryCommand) {
+    handle.commands.send(command).unwrap();
+}
+
+/// The library after a scan of all folders, and what the scan said.
+fn rescan(
+    handle: &service::LibraryHandle,
+) -> (
+    std::sync::Arc<mixdio_core::model::Snapshot>,
+    String,
+    Vec<String>,
+) {
+    send(handle, LibraryCommand::Scan);
+    let (message, warnings) = loop {
+        match handle.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+            LibraryEvent::ScanFinished { message, warnings } => break (message, warnings),
+            LibraryEvent::Error(error) => panic!("{error}"),
+            _ => {}
+        }
+    };
+    (snapshot(handle), message, warnings)
+}
+
+/// A library that watches nothing, with `names` as copies of one track in its only folder.
+fn library_with(
+    temp: &std::path::Path,
+    names: &[&str],
+) -> (service::LibraryHandle, std::path::PathBuf) {
+    let root = dunce::canonicalize(temp).unwrap().join("music");
+    std::fs::create_dir(&root).unwrap();
+    for name in names {
+        std::fs::copy(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tone.flac"),
+            root.join(name),
+        )
+        .unwrap();
+    }
+    let handle = service::spawn(
+        AppPaths::at(temp.join("data")).unwrap(),
+        &Default::default(),
+    );
+    snapshot(&handle);
+    let preferences = mixdio_core::settings::Preferences {
+        watch_folders: false,
+        ..Default::default()
+    };
+    send(&handle, LibraryCommand::Preferences(preferences));
+    snapshot(&handle);
+    send(&handle, LibraryCommand::AddFolder(root.clone()));
+    snapshot(&handle);
+    (handle, root)
+}
+
+#[test]
+fn moved_and_renamed_files_keep_their_history_and_playlists() {
+    let temp = tempfile::tempdir().unwrap();
+    let (handle, root) = library_with(temp.path(), &["one.flac", "two.flac", "three.flac"]);
+    let (first, _, _) = rescan(&handle);
+    let id = |name: &str| {
+        let song = first.songs.iter().find(|song| song.path.ends_with(name));
+        song.unwrap().id
+    };
+    let (one, two, three) = (id("one.flac"), id("two.flac"), id("three.flac"));
+    send(&handle, LibraryCommand::Favorite(one));
+    snapshot(&handle);
+    send(&handle, LibraryCommand::Played(one));
+    snapshot(&handle);
+    send(
+        &handle,
+        LibraryCommand::CreatePlaylistWith {
+            name: "Mix".into(),
+            songs: vec![two, one],
+            cover: None,
+        },
+    );
+    snapshot(&handle);
+
+    std::fs::create_dir(root.join("Album")).unwrap();
+    let new = root.join("Album").join("01 renamed.flac");
+    std::fs::rename(root.join("one.flac"), &new).unwrap();
+    std::fs::remove_file(root.join("three.flac")).unwrap();
+    let (after, message, warnings) = rescan(&handle);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(message.contains("1 track moved"), "{message}");
+    assert_eq!(after.songs.len(), 2);
+    assert!(after.songs.iter().all(|song| song.id != three));
+    let moved = after.songs.iter().find(|song| song.id == one).unwrap();
+    assert_eq!(moved.path, new);
+    assert!(moved.favorite);
+    assert_eq!(moved.play_count, 1);
+    let entries: Vec<_> = after.playlists[0]
+        .entries
+        .iter()
+        .map(|entry| entry.song_id)
+        .collect();
+    assert_eq!(entries, [two, one]);
+    assert!(rescan(&handle).1.contains("nothing new"));
+}
+
+#[test]
+fn an_empty_folder_does_not_empty_the_library() {
+    let temp = tempfile::tempdir().unwrap();
+    let (handle, root) = library_with(temp.path(), &["one.flac", "two.flac"]);
+    assert_eq!(rescan(&handle).0.songs.len(), 2);
+    let away = temp.path().join("unplugged");
+    std::fs::rename(&root, &away).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    let (kept, _, warnings) = rescan(&handle);
+    assert_eq!(kept.songs.len(), 2);
+    assert!(warnings[0].contains("is empty"), "{warnings:?}");
+    // One file that is gone while others remain was deleted.
+    std::fs::rename(away.join("one.flac"), root.join("one.flac")).unwrap();
+    assert_eq!(rescan(&handle).0.songs.len(), 1);
+}
+
+#[test]
+fn favorites_do_not_wait_for_a_scan() {
+    let temp = tempfile::tempdir().unwrap();
+    let (handle, root) = library_with(temp.path(), &["first.flac"]);
+    let id = rescan(&handle).0.songs[0].id;
+    for index in 0..600 {
+        std::fs::copy(root.join("first.flac"), root.join(format!("{index}.flac"))).unwrap();
+    }
+    send(&handle, LibraryCommand::Scan);
+    send(&handle, LibraryCommand::Favorite(id));
+    loop {
+        match handle.events.recv_timeout(Duration::from_secs(20)).unwrap() {
+            LibraryEvent::Snapshot(snapshot) => {
+                let song = snapshot.songs.iter().find(|song| song.id == id).unwrap();
+                assert!(song.favorite);
+                break;
+            }
+            LibraryEvent::ScanFinished { .. } => panic!("the favorite waited"),
+            _ => {}
+        }
+    }
+    handle.cancel.store(true, Ordering::Relaxed);
+}
+
+#[test]
+fn an_unreadable_sheet_keeps_its_tracks() {
+    let temp = tempfile::tempdir().unwrap();
+    let (handle, root) = library_with(temp.path(), &["album.flac"]);
+    let sheet = root.join("album.cue");
+    std::fs::write(
+        &sheet,
+        "TITLE \"Album\"\nFILE \"album.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n",
+    )
+    .unwrap();
+    let (first, _, _) = rescan(&handle);
+    assert_eq!(first.songs.len(), 1);
+    assert!(first.songs[0].is_cue_track());
+    std::fs::write(&sheet, "").unwrap();
+    let (kept, _, warnings) = rescan(&handle);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(kept.songs.len(), 1);
+    assert_eq!(kept.songs[0].id, first.songs[0].id);
+}
+
+#[test]
+fn a_library_that_cannot_be_opened_waits_for_a_decision() {
+    use mixdio_core::library::safety::Recovery;
+    let temp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::at(temp.path().join("data")).unwrap();
+    std::fs::write(&paths.database, vec![7; 8_192]).unwrap();
+    let handle = service::spawn(paths, &Default::default());
+    let unavailable = || match handle.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+        LibraryEvent::Unavailable { copied_at, .. } => assert_eq!(copied_at, None),
+        _ => panic!("the library cannot be opened"),
+    };
+    unavailable();
+    // There is no copy, and trying again changes nothing.
+    for recovery in [Recovery::UseCopy, Recovery::TryAgain] {
+        handle
+            .commands
+            .send(LibraryCommand::Recover(recovery))
+            .unwrap();
+        unavailable();
+    }
+    handle
+        .commands
+        .send(LibraryCommand::Recover(Recovery::StartEmpty))
+        .unwrap();
+    assert!(snapshot(&handle).songs.is_empty());
 }

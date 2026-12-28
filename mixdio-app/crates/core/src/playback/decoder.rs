@@ -386,16 +386,14 @@ impl SymphoniaStream {
         Ok(())
     }
 
-    fn next_sample(&mut self) -> Option<f32> {
-        if self.pos >= self.buf.len() {
-            match self.refill() {
-                Ok(true) => {}
-                _ => return None,
-            }
+    /// Up to `limit` decoded samples, or none at the end.
+    fn take(&mut self, limit: usize) -> &[f32] {
+        if self.pos >= self.buf.len() && !matches!(self.refill(), Ok(true)) {
+            return &[];
         }
-        let s = self.buf[self.pos];
-        self.pos += 1;
-        Some(s)
+        let start = self.pos;
+        self.pos = self.buf.len().min(start + limit);
+        &self.buf[start..self.pos]
     }
 }
 
@@ -517,16 +515,14 @@ impl ApeStream {
         Ok(())
     }
 
-    fn next_sample(&mut self) -> Option<f32> {
-        if self.pos >= self.buf.len() {
-            match self.refill() {
-                Ok(true) => {}
-                _ => return None,
-            }
+    /// Up to `limit` decoded samples, or none at the end.
+    fn take(&mut self, limit: usize) -> &[f32] {
+        if self.pos >= self.buf.len() && !matches!(self.refill(), Ok(true)) {
+            return &[];
         }
-        let s = self.buf[self.pos];
-        self.pos += 1;
-        Some(s)
+        let start = self.pos;
+        self.pos = self.buf.len().min(start + limit);
+        &self.buf[start..self.pos]
     }
 }
 
@@ -542,8 +538,7 @@ pub struct UniversalDecoder {
     info: AudioStreamInfo,
     segment_start: Duration,
     segment_end: Option<Duration>,
-    emitted_frames: u64,
-    emitted_subframe: u16,
+    emitted_samples: u64,
     max_segment_frames: Option<u64>,
 }
 
@@ -597,8 +592,7 @@ impl UniversalDecoder {
             info,
             segment_start,
             segment_end,
-            emitted_frames: 0,
-            emitted_subframe: 0,
+            emitted_samples: 0,
             max_segment_frames,
         })
     }
@@ -636,46 +630,52 @@ impl UniversalDecoder {
             Backend::Ape(a) => a.seek(absolute)?,
             Backend::Dsd(d) => d.seek(absolute)?,
         }
-        self.emitted_frames = (clamped.as_secs_f64() * self.info.sample_rate as f64).round() as u64;
-        self.emitted_subframe = 0;
+        let frames = (clamped.as_secs_f64() * self.info.sample_rate as f64).round() as u64;
+        self.emitted_samples = frames * u64::from(self.channels());
         Ok(())
     }
 
     pub fn position(&self) -> Duration {
-        Duration::from_secs_f64(self.emitted_frames as f64 / self.sample_rate() as f64)
+        let frames = self.emitted_samples / u64::from(self.channels());
+        Duration::from_secs_f64(frames as f64 / f64::from(self.sample_rate()))
+    }
+
+    /// Up to `limit` interleaved samples straight from the decoder, or none at the end.
+    fn take(&mut self, limit: usize) -> &[f32] {
+        let limit = match self.max_segment_frames {
+            Some(frames) => {
+                let end = frames * u64::from(self.channels());
+                let left = end.saturating_sub(self.emitted_samples);
+                limit.min(usize::try_from(left).unwrap_or(usize::MAX))
+            }
+            None => limit,
+        };
+        if limit == 0 {
+            return &[];
+        }
+        let samples = match &mut self.backend {
+            Backend::Symphonia(s) => s.take(limit),
+            Backend::Ape(a) => a.take(limit),
+            Backend::Dsd(d) => d.take(limit),
+        };
+        self.emitted_samples += samples.len() as u64;
+        samples
     }
 
     /// Fill `out` with up to `max_samples` interleaved `f32` samples. Returns count read.
     pub fn read_samples(&mut self, out: &mut Vec<f32>, max_samples: usize) -> usize {
         out.clear();
-        let channels = self.channels();
-        let aligned = (max_samples / channels as usize) * channels as usize;
-        out.reserve(aligned);
-        let mut count = 0;
-        while count < aligned {
-            if let Some(max_f) = self.max_segment_frames
-                && self.emitted_frames >= max_f
-                && self.emitted_subframe == 0
-            {
+        let channels = usize::from(self.channels());
+        let wanted = max_samples / channels * channels;
+        out.reserve(wanted);
+        while out.len() < wanted {
+            let samples = self.take(wanted - out.len());
+            if samples.is_empty() {
                 break;
             }
-            let sample = match &mut self.backend {
-                Backend::Symphonia(s) => s.next_sample(),
-                Backend::Ape(a) => a.next_sample(),
-                Backend::Dsd(d) => d.next_sample(),
-            };
-            let Some(sample) = sample else {
-                break;
-            };
-            out.push(sample);
-            count += 1;
-            self.emitted_subframe += 1;
-            if self.emitted_subframe >= channels {
-                self.emitted_subframe = 0;
-                self.emitted_frames += 1;
-            }
+            out.extend_from_slice(samples);
         }
-        count
+        out.len()
     }
 }
 
@@ -683,23 +683,6 @@ impl Iterator for UniversalDecoder {
     type Item = f32;
 
     fn next(&mut self) -> Option<f32> {
-        let channels = self.channels();
-        if let Some(max_f) = self.max_segment_frames
-            && self.emitted_frames >= max_f
-            && self.emitted_subframe == 0
-        {
-            return None;
-        }
-        let sample = match &mut self.backend {
-            Backend::Symphonia(s) => s.next_sample(),
-            Backend::Ape(a) => a.next_sample(),
-            Backend::Dsd(d) => d.next_sample(),
-        }?;
-        self.emitted_subframe += 1;
-        if self.emitted_subframe >= channels {
-            self.emitted_subframe = 0;
-            self.emitted_frames += 1;
-        }
-        Some(sample)
+        self.take(1).first().copied()
     }
 }

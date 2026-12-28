@@ -1,5 +1,27 @@
 # Mixdio Changelog
 
+## [0.2.4] - 2026-12-28
+
+- Made volume, pause, equalizer, seeking, and skipping act at once instead of after the sound that was already buffered, and without clicks.
+- Changed the title and position with the music when tracks follow each other without a gap. They changed a moment too early.
+- Fixed the last few milliseconds of resampled tracks being cut, and resampled albums losing their wave between tracks.
+- Made Mixdio sleep until something happens instead of checking several times per second. Clicks, media keys, and finished work show sooner, and it uses less processor time, above all while idle or minimized.
+- Added motion that answers to what you do: the side panel slides, dialogs and messages fade in and out, artwork and its color blend into those of the next track, and buttons and cards respond while pressed. All of it can be interrupted, and reduced motion turns it off.
+- Made favorites, playlists, and settings work while the library is scanned.
+- Made renamed and moved files keep their favorites, play counts, playlists, lyric timing, and place in the queue.
+- Stopped a disconnected drive that leaves an empty folder behind from emptying the library.
+- Added a copy of the library, renewed each day. If the library is ever damaged, the page that says so offers to go back to the copy, to try again, or to start fresh.
+- Made search ignore accents, so `bjork` finds Björk. Sorting and filters do the same.
+- Fixed a playlist with one missing file that could not be exported. Tracks of an album in a single file with a CUE sheet can now be exported and come back in place.
+- Fixed restoring a backup twice adding every playlist again.
+- Read playlists, CUE sheets, and lyrics that older Windows programs saved.
+- Read titles, covers, and disc numbers of DSD files in more encodings, and folder artwork in any case, under more names, and as WebP.
+- Fixed lyrics with an `[offset:]` moving the wrong way, repeated lines highlighting the wrong words, and word times in square brackets showing as text.
+- Checked the result of editing several files as strictly as that of editing one, before the original is replaced.
+- Kept all other settings when a single one cannot be read.
+- Added the width of each band to the parametric equalizer.
+- Made the app and its installer smaller.
+
 ## [0.2.3] - 2026-12-24
 
 - Added opening music from the desktop. Files, folders, CUE sheets, and M3U playlists opened with Mixdio play right away, whether or not the library has them. Their menu offers to add the folder to the library.

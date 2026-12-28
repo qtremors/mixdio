@@ -329,7 +329,7 @@ impl MusicApp {
             slider.set_value(self.preferences.volume * 100., window, cx)
         });
         self.save_preferences_soon();
-        cx.notify();
+        self.volume_moved(cx);
     }
 
     pub(in crate::ui) fn mute(&mut self, cx: &mut Context<Self>) {
@@ -339,7 +339,7 @@ impl MusicApp {
         } else {
             self.preferences.volume
         }));
-        cx.notify();
+        self.volume_moved(cx);
     }
 
     pub(in crate::ui) fn fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {

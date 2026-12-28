@@ -14,10 +14,11 @@ use unix as platform;
 #[cfg(windows)]
 use windows as platform;
 
+use mixdio_core::signal::{Sender, Signal};
 use std::{
     ffi::{OsStr, OsString},
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, Sender},
+    sync::mpsc::Receiver,
 };
 
 pub const USAGE: &str = "\
@@ -152,9 +153,10 @@ pub enum Start {
     NotRunning,
 }
 
-/// Become the running copy, or hand the request to it. `data` keeps separate libraries apart.
-pub fn start(request: Request, data: &Path) -> Start {
-    let (tx, rx) = mpsc::channel();
+/// Become the running copy, or hand the request to it. `data` keeps separate libraries apart, and
+/// `signal` is raised when a request arrives.
+pub fn start(request: Request, data: &Path, signal: &Signal) -> Start {
+    let (tx, rx) = signal.channel();
     let problem = match platform::claim(&request.encode(), data, tx.clone()) {
         Ok(platform::Claim::Sent) => return Start::Handed,
         Ok(platform::Claim::First) => None,
@@ -242,7 +244,7 @@ mod tests {
         let temp = std::env::temp_dir().join(format!("mixdio-launch-{}", std::process::id()));
         std::fs::create_dir_all(&temp).unwrap();
         let opened = request(Action::Open, &["/music/first.flac"]);
-        let Start::First(requests, None) = start(opened.clone(), &temp) else {
+        let Start::First(requests, None) = start(opened.clone(), &temp, &Signal::default()) else {
             panic!("the first copy did not start");
         };
         assert_eq!(requests.recv().unwrap(), opened);
@@ -251,14 +253,17 @@ mod tests {
             (Action::Toggle, &[]),
         ] {
             let sent = request(action, paths);
-            assert!(matches!(start(sent.clone(), &temp), Start::Handed));
+            assert!(matches!(
+                start(sent.clone(), &temp, &Signal::default()),
+                Start::Handed
+            ));
             let wait = std::time::Duration::from_secs(5);
             assert_eq!(requests.recv_timeout(wait).unwrap(), sent);
         }
         let elsewhere = temp.join("other");
         std::fs::create_dir_all(&elsewhere).unwrap();
         assert!(matches!(
-            start(request(Action::Next, &[]), &elsewhere),
+            start(request(Action::Next, &[]), &elsewhere, &Signal::default()),
             Start::NotRunning
         ));
         let _ = std::fs::remove_dir_all(&temp);

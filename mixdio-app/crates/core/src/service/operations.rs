@@ -19,12 +19,9 @@ pub(super) struct Outcome {
     pub modified_music_files: bool,
 }
 
-pub(super) fn execute(
-    command: &Command,
-    library: &mut Library,
-    paths: &AppPaths,
-) -> Option<Result<Outcome>> {
-    if !matches!(
+/// Whether a command is one of these operations.
+pub(super) fn handles(command: &Command) -> bool {
+    matches!(
         command,
         Command::Backup(_)
             | Command::ReadBackup(_)
@@ -38,10 +35,15 @@ pub(super) fn execute(
             | Command::SetArtwork(..)
             | Command::ImportPlaylist(_)
             | Command::ExportPlaylist(..)
-    ) {
-        return None;
-    }
-    Some((|| match command {
+    )
+}
+
+pub(super) fn execute(
+    command: &Command,
+    library: &mut Library,
+    paths: &AppPaths,
+) -> Result<Outcome> {
+    match command {
         Command::Backup(path) => {
             crate::backup::write(library, path)?;
             Ok(Outcome {
@@ -90,12 +92,7 @@ pub(super) fn execute(
             );
             crate::lyrics::file::save(document)?;
             let song = scanner::read_song(&song.path, &paths.covers)?;
-            library.apply_scan(
-                song.path.parent().context("Missing parent folder")?,
-                std::slice::from_ref(&song),
-                &Default::default(),
-                false,
-            )?;
+            library.store(std::slice::from_ref(&song))?;
             Ok(Outcome {
                 event: Event::LyricsSaved(crate::lyrics::file::read(&crate::model::Song {
                     id: document.song_id,
@@ -133,12 +130,7 @@ pub(super) fn execute(
             }
             metadata::save(document)?;
             let song = scanner::read_song(&document.path, &paths.covers)?;
-            library.apply_scan(
-                document.path.parent().context("Missing parent directory")?,
-                &[song],
-                &Default::default(),
-                false,
-            )?;
+            library.store(&[song])?;
             Ok(Outcome {
                 event: Event::MetadataSaved(Box::new(metadata::read(
                     document.song_id,
@@ -172,12 +164,8 @@ pub(super) fn execute(
                 }
                 match metadata::apply_batch_patch(&song.path, patch, &paths.covers) {
                     Ok(()) => {
-                        if let Ok(fresh) = scanner::read_song(&song.path, &paths.covers)
-                            && let Some(parent) =
-                                fresh.path.parent().map(std::path::Path::to_path_buf)
-                        {
-                            let _ =
-                                library.apply_scan(&parent, &[fresh], &Default::default(), false);
+                        if let Ok(fresh) = scanner::read_song(&song.path, &paths.covers) {
+                            library.store(&[fresh])?;
                         }
                         updated += 1;
                     }
@@ -239,8 +227,30 @@ pub(super) fn execute(
                     suppressed += 1;
                 }
             };
+            // An album in one file is known by the tracks of its CUE sheet.
+            let mut by_album: HashMap<&std::path::Path, Vec<&std::sync::Arc<crate::model::Song>>> =
+                HashMap::new();
+            for song in &snapshot.songs {
+                if let Some(audio) = &song.details.cue_audio_path {
+                    by_album.entry(audio).or_default().push(song);
+                }
+            }
+            for tracks in by_album.values_mut() {
+                tracks.sort_by_key(|song| song.track);
+            }
             let mut songs = Vec::new();
-            for entry_path in imported.paths {
+            for entry in imported.entries {
+                let entry_path = entry.path;
+                if let Some(tracks) = by_album.get(entry_path.as_path()) {
+                    let track = entry
+                        .start
+                        .and_then(|at| playlist_file::track_at(tracks, at));
+                    match track {
+                        Some(song) => songs.push(song.as_ref().clone()),
+                        None => songs.extend(tracks.iter().map(|song| song.as_ref().clone())),
+                    }
+                    continue;
+                }
                 if let Some(song) = by_path.get(entry_path.as_path()) {
                     songs.push((*song).clone());
                     continue;
@@ -312,20 +322,21 @@ pub(super) fn execute(
                 .iter()
                 .filter_map(|e| by_id.get(&e.song_id).map(|s| (*s).clone()))
                 .collect();
-            playlist_file::write(path, &songs, *relative)?;
+            let warnings = playlist_file::write(path, &songs, *relative)?;
             Ok(Outcome {
                 event: Event::OperationFinished {
                     message: format!(
-                        "Exported {} to {}.",
+                        "Exported {} to {}{}.",
                         count_label(songs.len(), "track"),
-                        path.display()
+                        path.display(),
+                        warning_suffix(warnings.len())
                     ),
-                    warnings: vec![],
+                    warnings,
                 },
                 mutates_library: false,
                 modified_music_files: false,
             })
         }
-        _ => unreachable!(),
-    })())
+        _ => unreachable!("not an operation"),
+    }
 }

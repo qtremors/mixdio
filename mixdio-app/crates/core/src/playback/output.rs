@@ -6,20 +6,16 @@
 //! - Shared mode and Exclusive / Bit-Perfect native sample-rate mode
 //! - Windows native WASAPI Exclusive event-driven output (`#[cfg(windows)]`)
 
+use super::{effects::Effects, ring::RingQueue};
 use anyhow::{Context, Result, anyhow};
 use cpal::{
     SampleFormat, Stream, StreamConfig, SupportedStreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::VecDeque,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::Sender,
-    },
-};
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc::Sender};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OutputMode {
@@ -149,79 +145,16 @@ pub fn list_output_devices() -> Vec<OutputDeviceInfo> {
     out
 }
 
-pub struct RingQueue {
-    samples: Mutex<VecDeque<f32>>,
-    paused: AtomicBool,
-    played_frames: AtomicU64,
-    channels: u16,
-    capacity_samples: usize,
+/// What a newly opened device starts with.
+#[derive(Clone)]
+pub struct Sound {
+    pub gain: f32,
+    pub effects: Effects,
 }
 
-impl RingQueue {
-    pub fn new(channels: u16, sample_rate: u32) -> Self {
-        // ~200 ms playback buffer for glitch-free decoding while staying responsive to seeks/EQ.
-        let capacity_samples = ((sample_rate as usize) * (channels as usize) / 5).max(8192);
-        Self {
-            samples: Mutex::new(VecDeque::with_capacity(capacity_samples)),
-            paused: AtomicBool::new(false),
-            played_frames: AtomicU64::new(0),
-            channels: channels.max(1),
-            capacity_samples,
-        }
-    }
-
-    pub fn push(&self, data: &[f32]) -> usize {
-        let mut q = self.samples.lock().unwrap();
-        let avail = self.capacity_samples.saturating_sub(q.len());
-        let n = avail.min(data.len());
-        q.extend(&data[..n]);
-        n
-    }
-
-    pub fn buffered_samples(&self) -> usize {
-        self.samples.lock().unwrap().len()
-    }
-
-    pub fn free_samples(&self) -> usize {
-        self.capacity_samples
-            .saturating_sub(self.samples.lock().unwrap().len())
-    }
-
-    pub fn clear(&self) {
-        self.samples.lock().unwrap().clear();
-    }
-
-    pub fn set_paused(&self, paused: bool) {
-        self.paused.store(paused, Ordering::Relaxed);
-    }
-
-    pub fn is_paused(&self) -> bool {
-        self.paused.load(Ordering::Relaxed)
-    }
-
-    pub fn take_played_frames(&self) -> u64 {
-        self.played_frames.swap(0, Ordering::Relaxed)
-    }
-
-    fn pull_f32(&self, out: &mut [f32]) {
-        if self.paused.load(Ordering::Relaxed) {
-            out.fill(0.0);
-            return;
-        }
-        let mut q = self.samples.lock().unwrap();
-        let mut pulled = 0usize;
-        for dst in out.iter_mut() {
-            if let Some(s) = q.pop_front() {
-                *dst = s;
-                pulled += 1;
-            } else {
-                *dst = 0.0;
-            }
-        }
-        if pulled > 0 {
-            self.played_frames
-                .fetch_add((pulled / self.channels as usize) as u64, Ordering::Relaxed);
-        }
+impl Sound {
+    fn ring(self, channels: u16, rate: u32) -> RingQueue {
+        RingQueue::new(channels, rate, self.gain, self.effects)
     }
 }
 
@@ -264,6 +197,10 @@ pub struct AudioOutput {
 }
 
 impl AudioOutput {
+    pub fn is_resting(&self) -> bool {
+        self.resting
+    }
+
     /// Let the device stop asking for audio while there is none, or start it again. Devices that
     /// cannot pause keep receiving silence.
     pub fn set_resting(&mut self, resting: bool) {
@@ -288,6 +225,7 @@ impl AudioOutput {
         mode: OutputMode,
         desired_rate: u32,
         desired_channels: u16,
+        sound: Sound,
         errors: Sender<String>,
     ) -> Result<Self> {
         #[cfg(windows)]
@@ -296,6 +234,7 @@ impl AudioOutput {
                 preferred_device,
                 desired_rate,
                 desired_channels,
+                sound.clone(),
                 errors.clone(),
             )
         {
@@ -307,6 +246,7 @@ impl AudioOutput {
             mode,
             desired_rate,
             desired_channels,
+            sound,
             errors,
         )
     }
@@ -404,6 +344,7 @@ fn open_cpal(
     mode: OutputMode,
     desired_rate: u32,
     desired_channels: u16,
+    sound: Sound,
     errors: Sender<String>,
 ) -> Result<AudioOutput> {
     let (device, device_name) = find_cpal_device(preferred_device)?;
@@ -414,7 +355,7 @@ fn open_cpal(
     let sample_format = supported.sample_format();
     let bit_depth = format_bits(sample_format);
     let config: StreamConfig = supported.into();
-    let ring = Arc::new(RingQueue::new(channels, sample_rate));
+    let ring = Arc::new(sound.ring(channels, sample_rate));
     let pull_ring = ring.clone();
     let err_tx = errors;
     let err_fn = move |err: cpal::StreamError| {
@@ -494,11 +435,12 @@ fn open_wasapi_exclusive(
     preferred_device: Option<&str>,
     desired_rate: u32,
     desired_channels: u16,
+    sound: Sound,
     errors: Sender<String>,
 ) -> Result<AudioOutput> {
     use super::exclusive::ExclusiveStream;
 
-    let ring = Arc::new(RingQueue::new(desired_channels, desired_rate));
+    let ring = Arc::new(sound.ring(desired_channels, desired_rate));
     let stop = Arc::new(AtomicBool::new(false));
     let wanted = preferred_device
         .filter(|name| !name.trim().is_empty())

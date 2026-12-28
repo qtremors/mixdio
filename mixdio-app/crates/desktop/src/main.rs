@@ -28,8 +28,9 @@ fn main() {
     };
     // A copy that only passes on its request leaves no trace in the log.
     let mut problem = None;
+    let signal = mixdio_core::signal::Signal::default();
     let requests = match mixdio_core::settings::AppPaths::discover() {
-        Ok(paths) => match launch::start(request, &paths.data) {
+        Ok(paths) => match launch::start(request, &paths.data, &signal) {
             launch::Start::First(requests, error) => {
                 problem = error;
                 Some(requests)
@@ -47,7 +48,7 @@ fn main() {
     if let Some(error) = problem {
         log::warn!("Other copies of Mixdio cannot reach this one: {error}");
     }
-    let run = std::panic::AssertUnwindSafe(|| ui::run(requests));
+    let run = std::panic::AssertUnwindSafe(|| ui::run(requests, signal));
     match std::panic::catch_unwind(run) {
         Ok(Ok(())) => log::info!("Application closed normally"),
         Ok(Err(error)) => {

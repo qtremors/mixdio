@@ -6,14 +6,12 @@
 use super::{Event, Playback, Track};
 use crate::native;
 use gpui_kit::Window;
+use mixdio_core::signal::Signal;
 use souvlaki::{
     MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
     SeekDirection,
 };
-use std::{
-    sync::mpsc::{self, Receiver},
-    time::Duration,
-};
+use std::{sync::mpsc::Receiver, time::Duration};
 
 /// How far the desktop's skip buttons move, in seconds.
 const SEEK_STEP: f64 = 10.;
@@ -49,8 +47,8 @@ fn event(event: MediaControlEvent) -> Option<Event> {
     })
 }
 
-pub fn open(window: &Window) -> (Option<Controls>, Receiver<Event>) {
-    let (tx, rx) = mpsc::channel();
+pub fn open(window: &Window, signal: &Signal) -> (Option<Controls>, Receiver<Event>) {
+    let (tx, rx) = signal.channel();
     let hwnd = native::handle(window);
     let controls = (|| -> Result<_, souvlaki::Error> {
         let mut controls = MediaControls::new(PlatformConfig {

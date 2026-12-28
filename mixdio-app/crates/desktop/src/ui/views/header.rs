@@ -3,7 +3,7 @@
 
 //! Streamlined studio top bar and editorial collection / page headers.
 
-use super::*;
+use super::{controls::segments, *};
 
 impl MusicApp {
     pub(in crate::ui) fn play_songs(
@@ -307,45 +307,18 @@ impl MusicApp {
         }
 
         if matches!(self.page, Page::Artist(_)) {
-            actions = actions.child(
-                div()
-                    .p(px(3.))
-                    .rounded_full()
-                    .bg(palette.pill)
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(
-                        Button::new("artist-albums-tab")
-                            .small()
-                            .rounded_full()
-                            .label("Albums")
-                            .selected(self.show_artist_albums)
-                            .when(self.show_artist_albums, |b| b.primary())
-                            .when(!self.show_artist_albums, |b| b.ghost())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_artist_albums = true;
-                                this.selection.clear();
-                                this.page_revision += 1;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("artist-songs-tab")
-                            .small()
-                            .rounded_full()
-                            .label("Songs")
-                            .selected(!self.show_artist_albums)
-                            .when(!self.show_artist_albums, |b| b.primary())
-                            .when(self.show_artist_albums, |b| b.ghost())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.show_artist_albums = false;
-                                this.selection.clear();
-                                this.page_revision += 1;
-                                cx.notify();
-                            })),
-                    ),
-            );
+            actions = actions.child(segments(
+                "artist-tab",
+                &["Albums", "Songs"],
+                Some(usize::from(!self.show_artist_albums)),
+                |this, index, _, _| {
+                    this.show_artist_albums = index == 0;
+                    this.selection.clear();
+                    this.page_revision += 1;
+                },
+                palette,
+                cx,
+            ));
         }
 
         if self.page == Page::Folders && !self.snapshot.roots.is_empty() {

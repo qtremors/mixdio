@@ -3,9 +3,12 @@
 
 //! Read native tag fields and decode artwork for the editor.
 use super::*;
-use crate::scanner::{self, fingerprint};
+use crate::{
+    picture,
+    scanner::{self, fingerprint},
+};
 use anyhow::{Context, ensure};
-use std::{io::Read, path::Path};
+use std::{io::Cursor, path::Path};
 
 pub fn read(song_id: i64, path: &Path, covers: &Path) -> Result<MetadataDocument> {
     ensure!(
@@ -128,47 +131,24 @@ fn field(item: TagItem) -> MetadataField {
     }
 }
 
-fn read_artwork_bytes(path: &Path) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(20 * 1024 * 1024 + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() <= 20 * 1024 * 1024,
-        "Artwork must be 20 MiB or smaller"
-    );
-    Ok(bytes)
-}
-
 pub fn cache_artwork_file(path: &Path, covers: &Path) -> Result<PathBuf> {
-    let bytes = read_artwork_bytes(path)?;
+    let bytes = picture::read_file(path)?;
     scanner::cache_cover(&bytes, covers)
 }
 
 pub fn load_artwork(path: &Path, covers: &Path) -> Result<Artwork> {
-    let bytes = read_artwork_bytes(path)?;
+    let bytes = picture::read_file(path)?;
     let preview = scanner::cache_cover(&bytes, covers)?;
-    let mut picture = match Picture::from_reader(&mut std::io::Cursor::new(&bytes)) {
+    let mut picture = match Picture::from_reader(&mut Cursor::new(&bytes)) {
         Ok(picture) => picture,
         Err(_) => {
-            // Convert local images unsupported by native picture tags (e.g. WebP) to PNG with
-            // bounded decode limits matching scanner::cache_cover.
-            let mut reader =
-                image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?;
-            let mut limits = image::Limits::default();
-            limits.max_image_width = Some(16_384);
-            limits.max_image_height = Some(16_384);
-            limits.max_alloc = Some(128 * 1024 * 1024);
-            reader.limits(limits);
-            let image = reader.decode()?;
-            let mut png = std::io::Cursor::new(Vec::new());
-            image.write_to(&mut png, image::ImageFormat::Png)?;
+            // Tags cannot hold some formats, such as WebP.
+            let png = picture::encode_png(&picture::decode(&bytes)?)?;
             ensure!(
-                png.get_ref().len() <= 20 * 1024 * 1024,
+                png.len() as u64 <= picture::MAX_BYTES,
                 "Converted artwork exceeds 20 MiB"
             );
-            png.set_position(0);
-            Picture::from_reader(&mut png)?
+            Picture::from_reader(&mut Cursor::new(png))?
         }
     };
     picture.set_pic_type(PictureType::CoverFront);

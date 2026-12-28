@@ -188,6 +188,60 @@ fn dsd_scanning_and_universal_decoder_work_end_to_end() {
     assert!(samples.iter().any(|s| s.abs() > 0.1));
 }
 
+/// An ID3v2.3 frame whose text is UTF-16, as most Windows programs write it.
+fn utf16_frame(id: &str, text: &str) -> Vec<u8> {
+    let mut body = vec![1, 0xff, 0xfe];
+    body.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+    frame(id, &body)
+}
+
+fn frame(id: &str, body: &[u8]) -> Vec<u8> {
+    let mut frame = id.as_bytes().to_vec();
+    frame.extend((body.len() as u32).to_be_bytes());
+    frame.extend([0, 0]);
+    frame.extend(body);
+    frame
+}
+
+#[test]
+fn dsd_tags_are_read_like_those_of_other_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let dsf = dir.path().join("Tagged.dsf");
+    write_test_dsf(&dsf, 0.1);
+    let mut png = Vec::new();
+    image::RgbImage::from_pixel(8, 8, image::Rgb([200, 30, 30]))
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let mut picture = b"\0image/png\0\x03\0".to_vec();
+    picture.extend(png);
+    let frames = [
+        utf16_frame("TIT2", "Jóga"),
+        utf16_frame("TPE1", "Björk"),
+        utf16_frame("TPE2", "Various"),
+        utf16_frame("TPOS", "2/3"),
+        utf16_frame("TRCK", "4/9"),
+        frame("APIC", &picture),
+    ]
+    .concat();
+    let mut bytes = std::fs::read(&dsf).unwrap();
+    let offset = bytes.len() as u64;
+    bytes[20..28].copy_from_slice(&offset.to_le_bytes());
+    let size = frames.len() as u32;
+    bytes.extend(b"ID3\x03\0\0");
+    bytes.extend([21, 14, 7, 0].map(|shift| (size >> shift & 0x7f) as u8));
+    bytes.extend(frames);
+    std::fs::write(&dsf, bytes).unwrap();
+
+    let song = scanner::read_song(&dsf, cache.path()).unwrap();
+    assert_eq!((&*song.title, &*song.artist), ("Jóga", "Björk"));
+    assert_eq!(song.album_artist, "Various");
+    assert_eq!((song.disc, song.track), (Some(2), Some(4)));
+    assert!(song.cover.is_some());
+    assert!(song.details.is_dsd && song.duration > 0.05);
+    assert_eq!(song.details.sample_rate, Some(88_200));
+}
+
 #[test]
 fn offline_replaygain_and_batch_metadata_preserve_untouched_tags() {
     let dir = tempfile::tempdir().unwrap();

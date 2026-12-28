@@ -16,7 +16,7 @@ impl MusicApp {
                 "No lyrics for this song",
                 "Lyrics appear here when your track contains them. You can also place a matching .lrc, .ttml or .txt file beside your song.",
                 IconName::Mic,
-                false,
+                None,
                 cx,
             );
         }
@@ -51,8 +51,8 @@ impl MusicApp {
             }))
     }
 
-    /// Bring the current line towards the middle a little more with each frame.
-    fn center_lyrics(&self, window: &mut Window) {
+    /// Bring the current line closer to the middle with each frame.
+    fn center_lyrics(&mut self, window: &mut Window) {
         let Some(index) = self.lyric_index.filter(|_| self.lyric_follow) else {
             return;
         };
@@ -68,14 +68,20 @@ impl MusicApp {
         };
         let distance = line.center().y - view.center().y;
         if distance.abs() < px(1.) {
+            self.lyric_step = None;
             return;
         }
+        // The same speed on every screen, whatever its refresh rate.
+        let now = Instant::now();
+        let step = self.lyric_step.replace(now).map_or(1. / 60., |last| {
+            now.saturating_duration_since(last).as_secs_f32().min(0.1)
+        });
         let far = distance.abs() > view.size.height;
         self.lyrics_scroll
             .scroll_by(if self.preferences.reduce_motion || far {
                 distance
             } else {
-                distance * 0.16
+                distance * (1. - (-10. * step).exp())
             });
         window.request_animation_frame();
     }

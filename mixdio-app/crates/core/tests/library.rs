@@ -412,6 +412,36 @@ fn replace_root_preserves_metadata_and_remaps_exclusions_and_offsets() {
     assert_eq!(after.preferences.lyric_offsets[&new.join("song.wav")], 250);
 }
 
+struct Batches<'a> {
+    cancel: &'a AtomicBool,
+    cancel_after: usize,
+    batches: Vec<Vec<Song>>,
+    last: scanner::ScanProgress,
+}
+
+impl scanner::Listener for Batches<'_> {
+    fn progress(&mut self, progress: scanner::ScanProgress) {
+        self.last = progress;
+    }
+
+    fn save(&mut self, songs: Vec<Song>) -> anyhow::Result<()> {
+        self.batches.push(songs);
+        let enough = self.batches.len() >= self.cancel_after;
+        self.cancel.store(enough, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// Counts attempts to save, which all fail.
+struct FullDisk(usize);
+
+impl scanner::Listener for FullDisk {
+    fn save(&mut self, _: Vec<Song>) -> anyhow::Result<()> {
+        self.0 += 1;
+        anyhow::bail!("disk full")
+    }
+}
+
 #[test]
 fn scans_hand_over_tracks_in_batches_and_keep_them_when_cancelled() {
     let temp = tempfile::tempdir().unwrap();
@@ -424,23 +454,22 @@ fn scans_hand_over_tracks_in_batches_and_keep_them_when_cancelled() {
     std::fs::write(root.join("broken.flac"), b"not audio").unwrap();
     let scan = |cancel_after: usize| {
         let cancel = AtomicBool::new(false);
-        let mut batches = Vec::new();
-        let mut last = scanner::ScanProgress::default();
+        let mut found = Batches {
+            cancel: &cancel,
+            cancel_after,
+            batches: Vec::new(),
+            last: scanner::ScanProgress::default(),
+        };
         let result = scanner::scan_batched::<Song>(
             &root,
             &temp.path().join("covers"),
             &cancel,
             &[],
             &Preferences::default(),
-            |p| last = p,
-            |batch| {
-                batches.push(batch);
-                cancel.store(batches.len() >= cancel_after, Ordering::Relaxed);
-                Ok(())
-            },
+            &mut found,
         )
         .unwrap();
-        (result, batches, last)
+        (result, found.batches, found.last)
     };
 
     let (result, batches, last) = scan(usize::MAX);
@@ -470,21 +499,17 @@ fn a_failed_save_stops_the_scan() {
     for index in 1..300 {
         std::fs::copy(root.join("000.wav"), root.join(format!("{index:03}.wav"))).unwrap();
     }
-    let mut saves = 0;
+    let mut disk = FullDisk(0);
     let result = scanner::scan_batched::<Song>(
         &root,
         &temp.path().join("covers"),
         &AtomicBool::new(false),
         &[],
         &Preferences::default(),
-        |_| {},
-        |_| {
-            saves += 1;
-            anyhow::bail!("disk full")
-        },
+        &mut disk,
     );
     assert!(result.is_err());
-    assert_eq!(saves, 1);
+    assert_eq!(disk.0, 1);
 }
 
 #[test]
@@ -507,4 +532,29 @@ fn saved_preferences_are_read_without_touching_the_library() {
 
     std::fs::write(&database, "not a database").unwrap();
     assert!(!read(&database).light_theme);
+}
+
+#[test]
+fn one_unreadable_setting_does_not_reset_the_others() {
+    let temp = tempfile::tempdir().unwrap();
+    let database = temp.path().join("library.sqlite3");
+    let mut library = Library::open(&database).unwrap();
+    let preferences = Preferences {
+        light_theme: true,
+        volume: 0.25,
+        ..Default::default()
+    };
+    library.save_preferences(&preferences).unwrap();
+    drop(library);
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute(
+            "UPDATE settings SET value=json_set(value,'$.repeat','Backwards') WHERE key='preferences'",
+            [],
+        )
+        .unwrap();
+    let read = mixdio_core::library::saved_preferences(&database);
+    assert!(read.light_theme);
+    assert_eq!(read.volume, 0.25);
+    assert_eq!(read.repeat, mixdio_core::settings::RepeatMode::Off);
 }

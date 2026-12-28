@@ -6,8 +6,8 @@
 
 use anyhow::{Context, Result};
 use rubato::{
-    Adjustable, Async, FixedAsync, Indexing, Resampler, SincInterpolationParameters,
-    SincInterpolationType, WindowFunction, audioadapter_buffers::direct::InterleavedSlice,
+    Adjustable, Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction, audioadapter_buffers::direct::InterleavedSlice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -105,16 +105,24 @@ pub fn remix_channels(input: &[f32], src_ch: usize, dst_ch: usize, out: &mut Vec
     }
 }
 
+/// Frames of input the filter works on at once.
+const CHUNK: usize = 1024;
+
 pub struct SincResampler {
     inner: Async<f32>,
     channels: usize,
     src_rate: u32,
     dst_rate: u32,
     speed: f32,
-    quality: ResamplerQuality,
     pending_in: Vec<f32>,
+    /// Reused output of one chunk.
+    chunk: Vec<f32>,
     out_buf: Vec<f32>,
     out_pos: usize,
+    /// Frames the filter still emits before the first one of the music.
+    lead_in: usize,
+    /// Frames of music owed for everything put in so far, less those that came out.
+    owed: f64,
     flushed: bool,
 }
 
@@ -127,51 +135,50 @@ impl SincResampler {
         quality: ResamplerQuality,
     ) -> Result<Self> {
         let channels = channels.max(1);
-        let speed = if speed.is_finite() {
-            speed.clamp(0.5, 2.0)
-        } else {
-            1.0
-        };
-        let ratio = (dst_rate as f64) / (src_rate as f64 * speed as f64);
-        let chunk_size = 1024;
+        let speed = sane_speed(speed);
+        let ratio = f64::from(dst_rate) / (f64::from(src_rate) * f64::from(speed));
         let inner = Async::<f32>::new_sinc(
             ratio,
             4.0,
             &quality.sinc_params(),
-            chunk_size,
+            CHUNK,
             channels,
             FixedAsync::Input,
         )
         .context("Could not initialize Rubato sinc resampler")?;
+        let lead_in = inner.output_delay();
         Ok(Self {
             inner,
             channels,
             src_rate,
             dst_rate,
             speed,
-            quality,
-            pending_in: Vec::with_capacity(chunk_size * channels * 2),
+            pending_in: Vec::with_capacity(CHUNK * channels * 2),
+            chunk: Vec::new(),
             out_buf: Vec::new(),
             out_pos: 0,
+            lead_in,
+            owed: 0.,
             flushed: false,
         })
     }
 
-    pub fn quality(&self) -> ResamplerQuality {
-        self.quality
+    /// Whether another track with this rate can follow without a break in the filter.
+    pub fn accepts(&self, src_rate: u32) -> bool {
+        self.src_rate == src_rate && !self.flushed
+    }
+
+    fn ratio(&self) -> f64 {
+        f64::from(self.dst_rate) / (f64::from(self.src_rate) * f64::from(self.speed))
     }
 
     pub fn set_speed(&mut self, speed: f32) {
-        let speed = if speed.is_finite() {
-            speed.clamp(0.5, 2.0)
-        } else {
-            1.0
-        };
+        let speed = sane_speed(speed);
         if (speed - self.speed).abs() < 1e-4 {
             return;
         }
         self.speed = speed;
-        let ratio = (self.dst_rate as f64) / (self.src_rate as f64 * speed as f64);
+        let ratio = self.ratio();
         let _ = self.inner.set_resample_ratio(ratio, true);
     }
 
@@ -180,102 +187,97 @@ impl SincResampler {
         self.pending_in.clear();
         self.out_buf.clear();
         self.out_pos = 0;
+        self.lead_in = self.inner.output_delay();
+        self.owed = 0.;
         self.flushed = false;
     }
 
     /// Push interleaved input samples (already matching `self.channels`).
     pub fn push_input(&mut self, samples: &[f32]) {
         self.pending_in.extend_from_slice(samples);
+        self.owed += (samples.len() / self.channels) as f64 * self.ratio();
     }
 
     /// Process available full chunks into the internal output queue.
     pub fn process_available(&mut self) -> Result<()> {
-        let needed_frames = self.inner.input_frames_next();
-        let needed_samples = needed_frames * self.channels;
-        while self.pending_in.len() >= needed_samples {
-            let chunk: Vec<f32> = self.pending_in.drain(..needed_samples).collect();
-            let adapter = InterleavedSlice::new(&chunk, self.channels, needed_frames)
+        let mut used = 0;
+        loop {
+            let frames = self.inner.input_frames_next();
+            let end = used + frames * self.channels;
+            if end > self.pending_in.len() {
+                break;
+            }
+            let room = self.inner.output_frames_next();
+            self.chunk.resize(room * self.channels, 0.);
+            let input = InterleavedSlice::new(&self.pending_in[used..end], self.channels, frames)
                 .context("Invalid resampler input slice")?;
-            let max_out = self.inner.output_frames_next();
-            let mut out_buf = rubato::audioadapter_buffers::owned::InterleavedOwned::new(
-                0.0f32,
-                self.channels,
-                max_out,
-            );
-            let (_, out_frames) = self
-                .inner
-                .process_into_buffer(&adapter, &mut out_buf, None)?;
-            let mut data = out_buf.take_data();
-            data.truncate(out_frames * self.channels);
-            self.append_output(data);
+            let mut output = InterleavedSlice::new_mut(&mut self.chunk, self.channels, room)
+                .context("Invalid resampler output slice")?;
+            let (_, made) = self.inner.process_into_buffer(&input, &mut output, None)?;
+            used = end;
+            self.keep(made);
         }
+        self.pending_in.drain(..used);
         Ok(())
     }
 
-    /// Flush remaining tail frames at end-of-stream so no samples are lost at track boundaries.
+    /// Queue the first `made` frames of the last chunk, without the delay of the filter.
+    fn keep(&mut self, made: usize) {
+        let skipped = self.lead_in.min(made);
+        self.lead_in -= skipped;
+        self.owed -= (made - skipped) as f64;
+        if self.out_pos > 0 {
+            self.out_buf.drain(..self.out_pos);
+            self.out_pos = 0;
+        }
+        self.out_buf
+            .extend_from_slice(&self.chunk[skipped * self.channels..made * self.channels]);
+    }
+
+    /// Push out what is left in the filter at the end of a stream, so that no samples are lost.
     pub fn finish(&mut self) -> Result<()> {
         if self.flushed {
             return Ok(());
         }
         self.flushed = true;
-        let partial_frames = self.pending_in.len() / self.channels;
-        if partial_frames == 0 {
-            return Ok(());
+        while self.owed >= 0.5 {
+            let missing = self.inner.input_frames_next() * self.channels;
+            self.pending_in
+                .resize(missing.max(self.pending_in.len()), 0.);
+            self.process_available()?;
         }
-        let needed_frames = self.inner.input_frames_next();
-        let mut padded = std::mem::take(&mut self.pending_in);
-        padded.resize(needed_frames * self.channels, 0.0);
-        let adapter = InterleavedSlice::new(&padded, self.channels, needed_frames)
-            .context("Invalid resampler tail slice")?;
-        let indexing = Indexing {
-            input_offset: 0,
-            output_offset: 0,
-            partial_len: Some(partial_frames),
-            active_channels_mask: None,
-        };
-        let max_out = self.inner.output_frames_next();
-        let mut out_buf = rubato::audioadapter_buffers::owned::InterleavedOwned::new(
-            0.0f32,
-            self.channels,
-            max_out,
-        );
-        let (_, out_frames) =
-            self.inner
-                .process_into_buffer(&adapter, &mut out_buf, Some(&indexing))?;
-        let expected_tail = ((partial_frames as f64) * (self.dst_rate as f64)
-            / (self.src_rate as f64 * self.speed as f64))
-            .round() as usize;
-        let valid_frames = out_frames.min(expected_tail);
-        let mut data = out_buf.take_data();
-        data.truncate(valid_frames * self.channels);
-        self.append_output(data);
+        // The silence that pushed the music out is not part of it.
+        let extra = (-self.owed).round().max(0.) as usize * self.channels;
+        let end = self.out_buf.len().saturating_sub(extra).max(self.out_pos);
+        self.out_buf.truncate(end);
+        self.owed = 0.;
+        self.pending_in.clear();
         Ok(())
     }
 
-    fn append_output(&mut self, mut data: Vec<f32>) {
-        if self.out_pos >= self.out_buf.len() {
-            self.out_buf = data;
-            self.out_pos = 0;
-        } else {
-            self.out_buf.append(&mut data);
-        }
+    /// Frames of output that belong to the input so far and were not taken yet.
+    pub fn waiting_frames(&self) -> u64 {
+        let ready = self.available() / self.channels;
+        (ready as f64 + self.owed.max(0.)).round() as u64
     }
 
-    pub fn pop_sample(&mut self) -> Option<f32> {
-        if self.out_pos >= self.out_buf.len() {
-            return None;
-        }
-        let s = self.out_buf[self.out_pos];
-        self.out_pos += 1;
-        if self.out_pos >= self.out_buf.len() {
-            self.out_buf.clear();
-            self.out_pos = 0;
-        }
-        Some(s)
+    pub fn available(&self) -> usize {
+        self.out_buf.len() - self.out_pos
     }
 
-    pub fn has_output(&self) -> bool {
-        self.out_pos < self.out_buf.len()
+    /// Up to `limit` finished samples.
+    pub fn take(&mut self, limit: usize) -> &[f32] {
+        let start = self.out_pos;
+        self.out_pos = self.out_buf.len().min(start + limit);
+        &self.out_buf[start..self.out_pos]
+    }
+}
+
+fn sane_speed(speed: f32) -> f32 {
+    if speed.is_finite() {
+        speed.clamp(0.5, 2.0)
+    } else {
+        1.0
     }
 }
 
@@ -283,29 +285,57 @@ impl SincResampler {
 mod tests {
     use super::*;
 
+    fn tone(range: std::ops::Range<usize>) -> Vec<f32> {
+        range
+            .flat_map(|i| {
+                let turn = 2. * std::f32::consts::PI * 1000. * i as f32 / 44_100.;
+                [turn.sin() * 0.5; 2]
+            })
+            .collect()
+    }
+
+    fn all(r: &mut SincResampler) -> Vec<f32> {
+        r.take(usize::MAX / 2).to_vec()
+    }
+
+    /// Half a sample of this tone, since the delay of the filter is only known in whole ones.
+    const HALF_SAMPLE: f32 = 0.033;
+
+    /// The same tone at 48 kHz, as the result should be.
+    fn expected(frame: usize) -> f32 {
+        (2. * std::f32::consts::PI * 1000. * frame as f32 / 48_000.).sin() * 0.5
+    }
+
     #[test]
-    fn sinc_resampler_converts_44100_to_48000_cleanly() {
+    fn converts_44100_to_48000_without_delay_or_loss() {
         let mut r = SincResampler::new(2, 44_100, 48_000, 1.0, ResamplerQuality::High).unwrap();
-        let mut input = Vec::with_capacity(4410 * 2);
-        for i in 0..4410 {
-            let s = (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44_100.0).sin() * 0.5;
-            input.push(s);
-            input.push(s);
-        }
-        r.push_input(&input);
+        r.push_input(&tone(0..4410));
         r.process_available().unwrap();
         r.finish().unwrap();
-
-        let mut out = Vec::new();
-        while let Some(s) = r.pop_sample() {
-            out.push(s);
+        let out = all(&mut r);
+        assert_eq!(out.len(), 4800 * 2);
+        for frame in 200..4600 {
+            let error = (out[frame * 2] - expected(frame)).abs();
+            assert!(error < HALF_SAMPLE, "frame {frame} is off by {error}");
         }
-        let out_frames = out.len() / 2;
-        assert!(
-            (out_frames as i64 - 4800).abs() < 300,
-            "expected ~4800 frames, got {out_frames}"
-        );
-        let peak = out.iter().copied().fold(0.0f32, |a, b| a.max(b.abs()));
-        assert!((peak - 0.5).abs() < 0.08, "unexpected peak {peak}");
+    }
+
+    #[test]
+    fn a_following_track_continues_the_wave() {
+        let mut r = SincResampler::new(2, 44_100, 48_000, 1.0, ResamplerQuality::High).unwrap();
+        r.push_input(&tone(0..3000));
+        r.process_available().unwrap();
+        assert_eq!(r.waiting_frames(), 3265);
+        assert!(r.accepts(44_100) && !r.accepts(48_000));
+        r.push_input(&tone(3000..6000));
+        r.process_available().unwrap();
+        r.finish().unwrap();
+        assert!(!r.accepts(44_100));
+        let out = all(&mut r);
+        assert_eq!(out.len() / 2, 6531);
+        for frame in 200..6300 {
+            let error = (out[frame * 2] - expected(frame)).abs();
+            assert!(error < HALF_SAMPLE, "frame {frame} is off by {error}");
+        }
     }
 }
