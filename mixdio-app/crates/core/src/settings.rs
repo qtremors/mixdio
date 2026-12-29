@@ -28,6 +28,9 @@ impl RepeatMode {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    /// Place of the volume control between silence and full, see [`amplitude`]. Saved under
+    /// another name than by versions whose control had no curve.
+    #[serde(rename = "loudness")]
     pub volume: f32,
     pub shuffle: bool,
     pub repeat: RepeatMode,
@@ -41,6 +44,8 @@ pub struct Preferences {
     /// Sidebar sections folded to their heading.
     pub fold_playlists: bool,
     pub fold_mixes: bool,
+    /// Show only the icons of the sidebar.
+    pub compact_sidebar: bool,
     pub excluded_folders: Vec<PathBuf>,
     pub minimum_duration: u32,
     pub accent: String,
@@ -70,26 +75,35 @@ pub struct Preferences {
     /// Optional columns shown in track lists.
     #[serde(deserialize_with = "crate::views::lenient_columns")]
     pub columns: Vec<Column>,
-    /// Orders saved by versions that kept one for all songs and one for albums.
+    /// Settings that earlier versions saved in another form.
     #[doc(hidden)]
     #[serde(flatten, skip_serializing)]
-    pub older: OlderSorts,
+    pub older: Older,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(default)]
 #[doc(hidden)]
-pub struct OlderSorts {
+pub struct Older {
+    /// Amplitude, which the control showed directly.
+    volume: Option<f32>,
+    /// One order for all songs and one for albums.
     sort: Option<SortKey>,
     descending: bool,
     album_sort: Option<SortKey>,
     albums_descending: bool,
 }
 
+/// What a place of the volume control does to the sound. Ears judge loudness by proportion, so half
+/// way is about half as loud only when it lets through much less than half of the amplitude.
+pub fn amplitude(volume: f32) -> f32 {
+    volume * volume
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            volume: 0.7,
+            volume: 0.85,
             shuffle: false,
             repeat: RepeatMode::Off,
             light_theme: false,
@@ -98,6 +112,7 @@ impl Default for Preferences {
             show_remaining: false,
             fold_playlists: false,
             fold_mixes: false,
+            compact_sidebar: false,
             reduce_motion: false,
             excluded_folders: Vec::new(),
             minimum_duration: 0,
@@ -121,7 +136,7 @@ impl Default for Preferences {
             lyric_offsets: Default::default(),
             views: Views::default(),
             columns: Column::DEFAULT.to_vec(),
-            older: OlderSorts::default(),
+            older: Older::default(),
         }
     }
 }
@@ -152,7 +167,7 @@ impl Preferences {
             *offset = (*offset).clamp(-10_000, 10_000);
         }
         self.crossfade = self.crossfade.min(Self::LONGEST_CROSSFADE);
-        self.adopt_older_sorts();
+        self.adopt_older();
         self
     }
 
@@ -192,9 +207,13 @@ impl Preferences {
         self.views.get(kind)
     }
 
-    /// Carry over the orders chosen before each page had its own.
-    pub(crate) fn adopt_older_sorts(&mut self) {
+    /// Carry over what an earlier version saved.
+    pub(crate) fn adopt_older(&mut self) {
         let older = std::mem::take(&mut self.older);
+        if let Some(amplitude) = older.volume.filter(|volume| volume.is_finite()) {
+            // The same loudness, at another place of the control.
+            self.volume = amplitude.clamp(0., 1.).sqrt();
+        }
         if !self.views.is_empty() {
             return;
         }

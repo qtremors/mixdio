@@ -7,6 +7,10 @@
 use super::*;
 
 pub(super) const SIDEBAR_WIDTH: f32 = 236.;
+/// The sidebar with nothing but icons.
+pub(super) const RAIL_WIDTH: f32 = 58.;
+/// A narrower window, such as one that fills half of a screen, always has the small sidebar.
+const ROOM_FOR_SIDEBAR: f32 = 980.;
 pub(super) const DRAWER_WIDTH: f32 = 320.;
 
 /// The dock floats over the page. Scrolling areas end with this much room so their last entries
@@ -53,6 +57,16 @@ fn column_width(column: Column) -> f32 {
         Column::Format => FORMAT,
     }
 }
+
+/// How much of the extra room of a wide window a column gets, compared to others.
+fn share(column: Column) -> f32 {
+    match column {
+        Column::Artist | Column::Album => 1.,
+        Column::Genre => 0.5,
+        _ => 0.,
+    }
+}
+const TITLE_SHARE: f32 = 1.5;
 
 /// Numbers line up on the right, names on the left.
 pub(super) fn aligns_right(column: Column) -> bool {
@@ -110,12 +124,15 @@ impl TableColumns {
             columns.extend(wanted.map(|c| (*c, column_width(*c))));
         }
         columns.sort_unstable_by_key(|(column, _)| *column);
-        // Share extra room so long names are not cut off in a wide window.
-        let spare = title - MIN_TITLE;
+        // Names share the extra room, so that a wide window has no gap after the title.
+        let spare = (title - MIN_TITLE).max(0.);
+        let all: f32 = TITLE_SHARE
+            + columns
+                .iter()
+                .map(|(column, _)| share(*column))
+                .sum::<f32>();
         for (column, width) in &mut columns {
-            if !aligns_right(*column) {
-                *width += (spare * 0.2).clamp(0., 130.);
-            }
+            *width += spare * share(*column) / all;
         }
         Self {
             columns,
@@ -186,6 +203,9 @@ impl CollectionColumns {
             columns.albums = take(64.);
         }
         columns.plays = take(56.);
+        if columns.artist > 0. {
+            columns.artist += (title - MIN_TITLE).max(0.) / (1. + TITLE_SHARE);
+        }
         columns
     }
 }
@@ -209,15 +229,33 @@ impl MusicApp {
         }
     }
 
+    /// Whether the window is wide enough for the names in the sidebar.
+    pub(in crate::ui) fn has_room_for_sidebar(&self, window: &Window) -> bool {
+        f32::from(window.viewport_size().width) >= ROOM_FOR_SIDEBAR
+    }
+
+    /// Whether the sidebar shows only icons.
+    pub(in crate::ui) fn compact_sidebar(&self, window: &Window) -> bool {
+        self.preferences.compact_sidebar || !self.has_room_for_sidebar(window)
+    }
+
+    pub(in crate::ui) fn sidebar_width(&self, window: &Window) -> f32 {
+        if self.compact_sidebar(window) {
+            RAIL_WIDTH
+        } else {
+            SIDEBAR_WIDTH
+        }
+    }
+
     /// Width of the page, between the sidebar and the side panel.
     pub(in crate::ui) fn page_width(&self, window: &Window) -> f32 {
-        f32::from(window.viewport_size().width) - SIDEBAR_WIDTH - self.drawer_width()
+        f32::from(window.viewport_size().width) - self.sidebar_width(window) - self.drawer_width()
     }
 
     /// Distance from the right edge of the window, and width, of the dock while the side panel is
     /// partly open.
     pub(in crate::ui) fn dock_between(&self, open: f32, window: &Window) -> (f32, f32) {
-        let whole = f32::from(window.viewport_size().width) - SIDEBAR_WIDTH;
+        let whole = f32::from(window.viewport_size().width) - self.sidebar_width(window);
         let closed = dock_frame(whole, 0.);
         let opened = dock_frame(whole - DRAWER_WIDTH, DRAWER_WIDTH);
         (
@@ -317,9 +355,15 @@ mod tests {
     #[test]
     fn title_stays_readable_at_every_supported_width() {
         // Minimum window with the side panel open, up to an ultrawide display.
-        for width in (980..=3440).step_by(20) {
+        for width in (830..=3440).step_by(10) {
             for drawer in [0., DRAWER_WIDTH] {
-                let available = width as f32 - SIDEBAR_WIDTH - drawer - 77.;
+                let width = width as f32;
+                let sidebar = if width < ROOM_FOR_SIDEBAR {
+                    RAIL_WIDTH
+                } else {
+                    SIDEBAR_WIDTH
+                };
+                let available = width - sidebar - drawer - 77.;
                 for columns in [&[][..], &Column::DEFAULT, &Column::ALL] {
                     for curated in [false, true] {
                         for selecting in [false, true] {
@@ -339,6 +383,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn names_share_the_room_of_a_wide_window() {
+        let content = TableContent {
+            columns: &Column::DEFAULT,
+            curated: false,
+            movable: false,
+            artwork: true,
+            selecting: false,
+        };
+        let table = TableColumns::new(1600., GAP, content);
+        let title = title_width(1600., content);
+        let artist = table.columns[0].1;
+        assert!(artist > 300. && title > artist && title < 1.6 * artist);
+        let albums = CollectionColumns::new(1600., GAP, ViewKind::Albums);
+        assert!(albums.artist > 400.);
     }
 
     #[test]

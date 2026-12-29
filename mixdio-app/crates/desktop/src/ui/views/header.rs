@@ -42,6 +42,19 @@ impl MusicApp {
             .flex()
             .items_center()
             .gap_3()
+            .when(self.has_room_for_sidebar(window), |d| {
+                let compact = self.preferences.compact_sidebar;
+                let label = if compact {
+                    "Show names in the sidebar"
+                } else {
+                    "Show only icons in the sidebar"
+                };
+                d.child(
+                    round_button("toggle-sidebar", Icon::new(IconName::PanelLeft), label)
+                        .tooltip(format!("{label} · Ctrl+B"))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                )
+            })
             .child(
                 Button::new("back")
                     .ghost()
@@ -134,18 +147,22 @@ impl MusicApp {
         let description = match &self.page {
             Page::Home => {
                 let overview = &self.snapshot.overview;
-                let (albums_count, lossless) = (overview.albums, overview.lossless);
                 if !self.initialized {
                     String::new()
                 } else if self.snapshot.songs.is_empty() {
                     "Your music, on this computer".to_owned()
                 } else {
-                    format!(
-                        "{} · {} · {} lossless",
-                        count_label(albums_count, "album"),
+                    let mut parts = vec![
+                        count_label(overview.albums, "album"),
                         count_label(self.snapshot.songs.len(), "track"),
-                        lossless
-                    )
+                    ];
+                    if overview.lossless > 0 {
+                        parts.push(format!(
+                            "{} lossless",
+                            mixdio_core::model::grouped(overview.lossless)
+                        ));
+                    }
+                    parts.join(" · ")
                 }
             }
             Page::Search if self.query.trim().is_empty() => {
@@ -179,7 +196,7 @@ impl MusicApp {
             Page::MostPlayed => format!("{track_count} · Most played"),
             Page::FolderBrowser => "Your music as it is stored on disk".into(),
             Page::Folder(path) => path.display().to_string(),
-            Page::Folders => "Indexed music folders, exclusions, and scan diagnostics".into(),
+            Page::Folders => "Where your music is, and what to leave out".into(),
             Page::Settings => "Sound, playback, library, and appearance".into(),
             Page::Listening => "What you play, kept only on this computer".into(),
             Page::CheckUp => {

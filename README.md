@@ -39,11 +39,11 @@ Windows builds include a per-user installer and a portable ZIP, with correspondi
 
 - **Library home:** Jump back into what you played last, and rediscover recent additions, a daily pick, records in your rotation, your artists, and your playlists, all drawn from music on your device.
 - **Local library:** Browse artwork galleries for albums, artists, genres, and playlists. Filter any page with Ctrl + F. Every list can be shown as large, medium, or small covers, a list, or a compact list, sorted by up to 17 properties in either direction, with the columns you choose. Each page remembers its view.
-- **Desktop layout:** Keep playback, progress, volume, favorites, lyrics, and Up next within reach in the floating dock. Fullscreen shows artwork and lyrics side by side. Use the grouped sidebar to move through your library.
+- **Desktop layout:** Keep playback, progress, volume, favorites, lyrics, and Up next within reach in the floating dock. Fullscreen shows artwork and lyrics side by side. Use the grouped sidebar to move through your library, or fold it to icons with Ctrl + B.
 - **Open anything:** Open audio files, folders, CUE sheets, and M3U playlists from your file manager or drop them on the window. They play right away, in the library or not.
 - **Mini player:** Shrink Mixdio to a small window with artwork, controls, and seeking. On Windows it stays on top, and Mixdio can keep playing in the notification area after its window closes.
 - **Music folders:** Browse indexed directories and subfolders, play a whole subtree, or choose folders with a native picker or typed paths. Scan incrementally, watch for changes, cancel scans, and relocate folders while retaining matching records. Renamed and moved files keep their history.
-- **Playback:** Pure-Rust universal audio decoding (FLAC, ALAC, WAV, AIFF, CAF, WavPack, Monkey’s Audio, DSD `.dsf`/`.dff`, Opus, Ogg Vorbis, MP3, AAC/M4A, MKA/WebM, and single-file CUE sheets), gapless playback, crossfade, Shared/Exclusive output, Rubato Sinc resampling, 64-bit Graphic & Parametric EQ with AutoEQ `.txt` import, BS2B crossfeed, preamp, balance, and 0.5–2× speed.
+- **Playback:** Pure-Rust universal audio decoding (FLAC, ALAC, WAV, AIFF, CAF, WavPack, Monkey’s Audio, DSD `.dsf`/`.dff`, Opus, Ogg Vorbis, MP3, AAC/M4A, MKA/WebM, and single-file CUE sheets), gapless playback, crossfade, Shared/Exclusive output that follows your headphones on Windows, Rubato Sinc resampling, 64-bit Graphic & Parametric EQ with AutoEQ `.txt` import, BS2B crossfeed, preamp, balance, and 0.5–2× speed.
 - **Queues and playlists:** Select tracks, albums, or whole pages with the mouse or keyboard, and drag them to playlists and the queue. Play next, add and reorder tracks, preserve duplicate entries, and create, rename, or delete playlists and offline Smart Mixes.
 - **Listening history:** See what you play over a week, a month, a year, or all time, with streaks, activity by day and hour, and your top tracks, artists, and albums. It stays on your device and can be turned off or cleared.
 - **Song radio:** Start a varied queue of related music from any track, and optionally keep playing similar music when a queue ends. Suggestions come only from your own library and its tags.
@@ -70,9 +70,9 @@ Matching UTF-8 `.lrc`, `.ttml`, and `.txt` files take precedence over embedded l
 
 Home shelves scroll horizontally with their arrow controls or a horizontal gesture; vertical scrolling moves the page. Browsing positions and search queries are restored when you return. Scrolling timed lyrics pauses automatic following; choose **Resume following** to return to the current line.
 
-Choose **Black** in **Settings → Appearance** for true-black surfaces. **Reduce motion** disables entry transitions. Open the clock button in the player for the sleep timer. Use **Import M3U** on All playlists and **Export M3U** within a playlist. Missing or unsupported import entries are reported under Music folders; valid entries retain their order. Exported relative paths require the music files to move with the playlist.
+Choose **Black** in **Settings → Appearance** for true-black surfaces. **Reduce motion** turns off transitions and gliding scrolls. Open the clock button in the player for the sleep timer. Use **Import M3U** on All playlists and **Export M3U** within a playlist. Missing or unsupported import entries are reported under Music folders; valid entries retain their order. Exported relative paths require the music files to move with the playlist.
 
-**Browse folders** opens the indexed directory tree; **Music folders** manages scan roots and non-destructive duration/folder filters. Scans prefer embedded covers, then `cover.jpg`, `cover.png`, `folder.jpg`, or `folder.png` beside the music. Use **Artwork** on artist and playlist pages for a local image override.
+**Folders** opens the indexed directory tree; **Music folders** manages scan roots and non-destructive duration/folder filters. Scans prefer embedded covers, then `cover.jpg`, `cover.png`, `folder.jpg`, or `folder.png` beside the music. Use **Artwork** on artist and playlist pages for a local image override.
 
 Click, Ctrl + click, and Shift + click select in every list and grid, and **Select** shows boxes to tick. A bar above the dock acts on the selection, and right-clicking opens the same actions. Drag a selection to a playlist in the sidebar or into Up Next. Folders, audio files, and M3U playlists can be dropped on the window. Selection is scoped to the current page and clears on navigation or a new search. In **Settings → DSP & EQ**, every change applies during playback, and so does the loudness setting under **Playback**. Gapless preloading yields to the sleep timer.
 
@@ -118,6 +118,7 @@ Search ignores case and accents. Smart Mixes and search accept rules separated b
 | Ctrl + N | New playlist |
 | Ctrl + Q | Show queue |
 | Ctrl + L | Show lyrics |
+| Ctrl + B | Show or hide the names in the sidebar |
 | F11 | Toggle fullscreen player |
 | Ctrl + Shift + M | Switch between the mini player and the full window |
 | Ctrl + , | Open settings |

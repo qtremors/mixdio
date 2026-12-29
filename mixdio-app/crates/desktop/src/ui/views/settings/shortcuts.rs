@@ -32,6 +32,7 @@ pub(in crate::ui) fn shortcut_list(palette: theme::StudioPalette, cx: &App) -> D
         ("Ctrl + N", "New playlist"),
         ("Ctrl + Q", "Up Next panel"),
         ("Ctrl + L", "Lyrics panel"),
+        ("Ctrl + B", "Compact sidebar"),
         ("Ctrl + Shift + M", "Mini player"),
         ("F11", "Fullscreen"),
         ("Ctrl + ,", "Settings"),

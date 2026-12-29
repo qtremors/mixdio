@@ -59,7 +59,7 @@ impl MusicApp {
                 .min(0.)
                 .max(100.)
                 .step(1.)
-                .default_value(70.)
+                .default_value(Preferences::default().volume * 100.)
         });
         let overlay_focus = cx.focus_handle();
         let lyrics_scroll = ListState::new(0, ListAlignment::Top, px(200.));
@@ -298,6 +298,8 @@ impl MusicApp {
             right_drawer: None,
             drawer_content: RightDrawer::Queue,
             drawer_motion: motion::Presence::new(motion::SLIDE),
+            sidebar_motion: motion::Presence::new(motion::SLIDE),
+            sidebar_scroll: ScrollHandle::new(),
             shade: motion::Presence::new(motion::FADE),
             notice_motion: motion::Presence::new(motion::FADE),
             notice_text: String::new(),

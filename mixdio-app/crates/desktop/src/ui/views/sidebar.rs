@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 
-//! Refined Dark Studio sidebar with distinct iconography, active accent rail, Smart Mixes, and lossless library telemetry.
+//! The sidebar: links to every page, playlists, and mixes. Its small form keeps the icons where
+//! they are and leaves out the names.
 
 use super::*;
+use gpui_kit::component::tooltip::Tooltip;
 
 fn brand_mark() -> Arc<Image> {
     static MARK: std::sync::OnceLock<Arc<Image>> = std::sync::OnceLock::new();
@@ -26,6 +28,7 @@ impl MusicApp {
         label: &str,
         page: Page,
         icon: IconName,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.page == page
@@ -61,6 +64,25 @@ impl MusicApp {
         } else {
             0.18
         });
+        let icon = match self.playlist_cover(&page) {
+            Some(cover) => covers::cover_image(cover, 18.)
+                .size(px(18.))
+                // As wide as an icon for the layout, so that all names line up.
+                .mx(px(-2.))
+                .flex_shrink_0()
+                .rounded(px(3.))
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+            None => Icon::new(icon)
+                .size_4()
+                .text_color(if selected {
+                    cx.theme().primary
+                } else {
+                    cx.theme().muted_foreground
+                })
+                .into_any_element(),
+        };
+        let name = SharedString::from(label.to_owned());
         let link = div()
             .id(id)
             .tab_index(0)
@@ -91,6 +113,8 @@ impl MusicApp {
             })
             .w_full()
             .h(px(34.))
+            // The column scrolls instead of pushing its links together.
+            .flex_shrink_0()
             .px_3()
             .rounded_full()
             .cursor_pointer()
@@ -102,27 +126,29 @@ impl MusicApp {
                 d.hover(|h| h.bg(palette.card))
                     .active(|h| h.bg(palette.pressed))
             })
-            .child(Icon::new(icon).size_4().text_color(if selected {
-                cx.theme().primary
-            } else {
-                cx.theme().muted_foreground
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .when(selected, |d| {
-                        d.font_weight(FontWeight::BOLD)
-                            .text_color(cx.theme().primary)
-                    })
-                    .when(!selected, |d| {
-                        d.font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().foreground.opacity(0.9))
-                    })
-                    .child(label.to_owned()),
-            )
+            .child(icon)
+            .when(compact, |d| {
+                let name = name.clone();
+                d.tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+            })
+            .when(!compact, |d| {
+                d.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .when(selected, |d| {
+                            d.font_weight(FontWeight::BOLD)
+                                .text_color(cx.theme().primary)
+                        })
+                        .when(!selected, |d| {
+                            d.font_weight(FontWeight::MEDIUM)
+                                .text_color(cx.theme().foreground.opacity(0.9))
+                        })
+                        .child(name),
+                )
+            })
             .on_click(
                 cx.listener(move |this, _, window, cx| this.navigate(page.clone(), window, cx)),
             );
@@ -130,6 +156,29 @@ impl MusicApp {
             Some(menu) => link.context_menu(menu).into_any_element(),
             None => link.into_any_element(),
         }
+    }
+
+    /// The picture of a playlist: its own, or that of its first track.
+    fn playlist_cover(&self, page: &Page) -> Option<PathBuf> {
+        let Page::Playlist(id) = page else {
+            return None;
+        };
+        if !self.preferences.show_artwork {
+            return None;
+        }
+        let own = self.snapshot.artwork.get(&format!("playlist:{id}"));
+        let covers = &self.snapshot.overview.playlist_covers;
+        own.or_else(|| covers.get(id)?.first()).cloned()
+    }
+
+    /// Stands for the title of a group of links in the small sidebar.
+    fn section_line(&self) -> Div {
+        div()
+            .h(px(1.))
+            .mx_2()
+            .my_2()
+            .flex_shrink_0()
+            .bg(self.studio_palette().hairline)
     }
 
     /// Title of a group of links. Clicking it folds the group.
@@ -145,6 +194,7 @@ impl MusicApp {
             .mt_4()
             .mb_1()
             .pl_3()
+            .flex_shrink_0()
             .pr_1()
             .flex()
             .items_center()
@@ -185,29 +235,38 @@ impl MusicApp {
             )
     }
 
-    pub(in crate::ui) fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::ui) fn render_sidebar(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = self.studio_palette();
+        let compact = self.compact_sidebar(window);
         let mut navigation = div()
             .id("library-navigation")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.sidebar_scroll)
             .px_3()
             .pb_3()
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(self.sidebar_link("Home", Page::Home, IconName::House, cx))
-            .child(
+            .child(self.sidebar_link("Home", Page::Home, IconName::House, compact, cx))
+            .child(if compact {
+                self.section_line()
+            } else {
                 div()
                     .px_3()
                     .mt_4()
                     .mb_1()
+                    .flex_shrink_0()
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .text_color(cx.theme().muted_foreground.opacity(0.75))
-                    .child("LIBRARY"),
-            );
+                    .child("LIBRARY")
+            });
 
         for (label, page, icon) in [
             ("Recently added", Page::Recent, IconName::CalendarPlus),
@@ -219,7 +278,7 @@ impl MusicApp {
             ("Folders", Page::FolderBrowser, IconName::FolderTree),
             ("Listening", Page::Listening, IconName::ChartColumn),
         ] {
-            navigation = navigation.child(self.sidebar_link(label, page, icon, cx));
+            navigation = navigation.child(self.sidebar_link(label, page, icon, compact, cx));
         }
 
         let create = Button::new("sidebar-new-playlist")
@@ -227,25 +286,33 @@ impl MusicApp {
             .tooltip("New playlist · Ctrl+N")
             .on_click(cx.listener(|this, _, window, cx| this.new_playlist(window, cx)));
         let folded = self.preferences.fold_playlists;
-        navigation = navigation.child(self.section_heading(
-            "Playlists",
-            folded,
-            |preferences| &mut preferences.fold_playlists,
-            create,
-            cx,
-        ));
-        if !folded {
+        navigation = navigation.child(if compact {
+            self.section_line()
+        } else {
+            self.section_heading(
+                "Playlists",
+                folded,
+                |preferences| &mut preferences.fold_playlists,
+                create,
+                cx,
+            )
+        });
+        if !folded || compact {
             navigation = navigation.child(self.sidebar_link(
                 "All playlists",
                 Page::Playlists,
                 IconName::LayoutGrid,
+                compact,
                 cx,
             ));
+        }
+        if !folded {
             for playlist in &self.snapshot.playlists {
                 navigation = navigation.child(self.sidebar_link(
                     &playlist.name,
                     Page::Playlist(playlist.id),
                     IconName::ListMusic,
+                    compact,
                     cx,
                 ));
             }
@@ -258,13 +325,17 @@ impl MusicApp {
                 this.edit_smart_mix(None, String::new(), window, cx);
             }));
         let folded = self.preferences.fold_mixes;
-        navigation = navigation.child(self.section_heading(
-            "Smart mixes",
-            folded,
-            |preferences| &mut preferences.fold_mixes,
-            create,
-            cx,
-        ));
+        navigation = navigation.child(if compact {
+            self.section_line()
+        } else {
+            self.section_heading(
+                "Smart mixes",
+                folded,
+                |preferences| &mut preferences.fold_mixes,
+                create,
+                cx,
+            )
+        });
         let mixes = if folded {
             Vec::new()
         } else {
@@ -279,37 +350,34 @@ impl MusicApp {
                 "builtin:missing-rg" => IconName::Gauge,
                 _ => IconName::ListFilter,
             };
-            navigation =
-                navigation.child(self.sidebar_link(&sp.name, Page::SmartPlaylist(sp.id), icon, cx));
+            let page = Page::SmartPlaylist(sp.id);
+            navigation = navigation.child(self.sidebar_link(&sp.name, page, icon, compact, cx));
         }
 
         let total_songs = self.snapshot.songs.len();
         let lossless_count = self.snapshot.overview.lossless;
         let footer_text = if !self.initialized {
-            "Offline".into()
+            String::new()
         } else if total_songs == 0 {
-            "Offline · No tracks yet".into()
+            "No tracks yet".into()
         } else if lossless_count > 0 {
             format!(
                 "{} · {} lossless",
                 count_label(total_songs, "track"),
-                lossless_count
+                mixdio_core::model::grouped(lossless_count)
             )
         } else {
-            format!("{} · Offline", count_label(total_songs, "track"))
+            count_label(total_songs, "track")
         };
 
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(cx.theme().sidebar)
-            .border_r_1()
-            .border_color(palette.hairline)
             .child(
                 div()
                     .h(px(60.))
-                    .px_5()
+                    .pl_4()
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -320,26 +388,29 @@ impl MusicApp {
                             .flex_shrink_0()
                             .object_fit(ObjectFit::Contain),
                     )
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .child("Mixdio"),
-                    )
-                    .child(
-                        div()
-                            .px_2()
-                            .py(px(2.))
-                            .rounded_full()
-                            .bg(palette.pill)
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(cx.theme().muted_foreground)
-                            .child("STUDIO"),
-                    ),
+                    .when(!compact, |d| {
+                        d.child(
+                            div()
+                                .text_lg()
+                                .font_weight(FontWeight::EXTRA_BOLD)
+                                .child("Mixdio"),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .py(px(2.))
+                                .rounded_full()
+                                .bg(palette.pill)
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(cx.theme().muted_foreground)
+                                .child("STUDIO"),
+                        )
+                    }),
             )
-            .child(navigation.overflow_y_scrollbar())
+            .child(navigation.vertical_scrollbar(&self.sidebar_scroll))
+            .child(glide::wheel(&self.sidebar_scroll))
             .child(
                 div()
                     .p_3()
@@ -352,18 +423,25 @@ impl MusicApp {
                         "Music folders",
                         Page::Folders,
                         IconName::FolderCog,
+                        compact,
                         cx,
                     ))
-                    .child(self.sidebar_link("Settings", Page::Settings, IconName::Settings, cx))
-                    .child(
+                    .child(self.sidebar_link(
+                        "Settings",
+                        Page::Settings,
+                        IconName::Settings,
+                        compact,
+                        cx,
+                    ))
+                    .children((!compact).then(|| {
                         div()
                             .px_3()
                             .pt_2()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child(footer_text),
-                    ),
+                            .child(footer_text)
+                    })),
             )
             .into_any_element()
     }

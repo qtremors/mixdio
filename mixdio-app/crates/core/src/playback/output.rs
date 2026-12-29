@@ -15,7 +15,10 @@ use cpal::{
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc::Sender};
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OutputMode {
@@ -192,11 +195,19 @@ impl Drop for StreamHandle {
 pub struct AudioOutput {
     stream: StreamHandle,
     resting: bool,
+    failures: Receiver<String>,
+    /// What was asked for, which an exclusive output can fall short of.
+    pub mode: OutputMode,
     pub ring: Arc<RingQueue>,
     pub info: ActiveOutputInfo,
 }
 
 impl AudioOutput {
+    /// What went wrong with the device since the last call.
+    pub fn failure(&self) -> Option<String> {
+        self.failures.try_iter().last()
+    }
+
     pub fn is_resting(&self) -> bool {
         self.resting
     }
@@ -226,19 +237,18 @@ impl AudioOutput {
         desired_rate: u32,
         desired_channels: u16,
         sound: Sound,
-        errors: Sender<String>,
     ) -> Result<Self> {
         #[cfg(windows)]
-        if mode == OutputMode::Exclusive
-            && let Ok(output) = open_wasapi_exclusive(
+        if mode == OutputMode::Exclusive {
+            match open_wasapi_exclusive(
                 preferred_device,
                 desired_rate,
                 desired_channels,
                 sound.clone(),
-                errors.clone(),
-            )
-        {
-            return Ok(output);
+            ) {
+                Ok(output) => return Ok(output),
+                Err(error) => log::warn!("Sharing the output instead: {error:#}"),
+            }
         }
 
         open_cpal(
@@ -247,8 +257,40 @@ impl AudioOutput {
             desired_rate,
             desired_channels,
             sound,
-            errors,
         )
+    }
+}
+
+/// How the open output compares with the devices there are now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Standing {
+    /// It is the one to play to.
+    Right,
+    /// It is still there, but music belongs on another one now.
+    Elsewhere,
+    Gone,
+}
+
+/// Compare the open output with the preferred one, or with the default one of the system.
+pub fn standing(open: &str, preferred: Option<&str>) -> Standing {
+    let wanted = find_cpal_device(preferred).map(|(_, name)| name).ok();
+    compare(open, wanted.as_deref(), || {
+        cpal::default_host()
+            .output_devices()
+            .into_iter()
+            .flatten()
+            .filter_map(|device| Some(device.description().ok()?.name().to_owned()))
+            .collect()
+    })
+}
+
+fn compare(open: &str, wanted: Option<&str>, present: impl FnOnce() -> Vec<String>) -> Standing {
+    if wanted == Some(open) {
+        Standing::Right
+    } else if present().iter().any(|name| name == open) {
+        Standing::Elsewhere
+    } else {
+        Standing::Gone
     }
 }
 
@@ -345,7 +387,6 @@ fn open_cpal(
     desired_rate: u32,
     desired_channels: u16,
     sound: Sound,
-    errors: Sender<String>,
 ) -> Result<AudioOutput> {
     let (device, device_name) = find_cpal_device(preferred_device)?;
     let (supported, direct_rate) =
@@ -357,7 +398,7 @@ fn open_cpal(
     let config: StreamConfig = supported.into();
     let ring = Arc::new(sound.ring(channels, sample_rate));
     let pull_ring = ring.clone();
-    let err_tx = errors;
+    let (err_tx, failures) = mpsc::channel();
     let err_fn = move |err: cpal::StreamError| {
         if ends_stream(&err) {
             let _ = err_tx.send(err.to_string());
@@ -418,6 +459,8 @@ fn open_cpal(
     Ok(AudioOutput {
         stream: StreamHandle::Cpal(stream),
         resting: false,
+        failures,
+        mode,
         ring,
         info: ActiveOutputInfo {
             device_name,
@@ -436,7 +479,6 @@ fn open_wasapi_exclusive(
     desired_rate: u32,
     desired_channels: u16,
     sound: Sound,
-    errors: Sender<String>,
 ) -> Result<AudioOutput> {
     use super::exclusive::ExclusiveStream;
 
@@ -446,7 +488,8 @@ fn open_wasapi_exclusive(
         .filter(|name| !name.trim().is_empty())
         .map(str::to_owned);
     let (pull_ring, stop_flag) = (ring.clone(), stop.clone());
-    let (opened, opening) = std::sync::mpsc::channel();
+    let (opened, opening) = mpsc::channel();
+    let (errors, failures) = mpsc::channel();
     // The device's objects belong to the thread that made them, so it does everything.
     let thread = std::thread::Builder::new()
         .name("mixdio-wasapi-excl".into())
@@ -474,6 +517,8 @@ fn open_wasapi_exclusive(
             thread: Some(thread),
         },
         resting: false,
+        failures,
+        mode: OutputMode::Exclusive,
         ring,
         info: ActiveOutputInfo {
             device_name,
@@ -495,6 +540,21 @@ mod tests {
         assert!(!ends_stream(&cpal::StreamError::BufferUnderrun));
         assert!(ends_stream(&cpal::StreamError::DeviceNotAvailable));
         assert!(ends_stream(&cpal::StreamError::StreamInvalidated));
+    }
+
+    #[test]
+    fn an_output_is_compared_with_the_devices_there_are() {
+        let present = || vec!["Speakers".to_owned(), "Headphones".to_owned()];
+        let headphones = |wanted| compare("Headphones", wanted, present);
+        assert_eq!(headphones(Some("Headphones")), Standing::Right);
+        assert_eq!(headphones(Some("Speakers")), Standing::Elsewhere);
+        assert_eq!(compare("DAC", Some("Speakers"), present), Standing::Gone);
+        assert_eq!(compare("DAC", None, Vec::new), Standing::Gone);
+        // The default output of some systems is not listed under its own name.
+        assert_eq!(
+            compare("Default", Some("Default"), Vec::new),
+            Standing::Right
+        );
     }
 
     fn device(min_rate: u32, max_rate: u32, max_channels: u16) -> OutputDeviceInfo {

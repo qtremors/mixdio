@@ -95,12 +95,22 @@ impl MusicApp {
         let dock = StyleRefinement::default()
             .w(px(dock_width))
             .h(px(columns::DOCK_SPACE));
+        // The page moves over at once here too, while the sidebar grows or shrinks beside it.
+        let sidebar = self.sidebar_width(window);
+        let named = self.sidebar_motion.follow(
+            sidebar == columns::SIDEBAR_WIDTH,
+            self.preferences.reduce_motion || !self.initialized,
+            window,
+        );
+        let sidebar_shown =
+            columns::RAIL_WIDTH + (columns::SIDEBAR_WIDTH - columns::RAIL_WIDTH) * named;
         let panels = &self.panels;
         let workspace = div()
             .flex_1()
             .min_h_0()
+            .relative()
             .flex()
-            .child(show(&panels.sidebar, side(columns::SIDEBAR_WIDTH), window))
+            .child(div().w(px(sidebar)).flex_shrink_0())
             .child(
                 div()
                     .relative()
@@ -131,6 +141,19 @@ impl MusicApp {
                             .right(px(dock_right))
                             .child(show(&panels.dock, dock, window)),
                     ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(sidebar_shown))
+                    .overflow_hidden()
+                    .bg(cx.theme().sidebar)
+                    .border_r_1()
+                    .border_color(self.studio_palette().hairline)
+                    .child(show(&panels.sidebar, side(sidebar), window)),
             );
         if !open && shown == 0. {
             self.panels.hide(&[&self.panels.drawer], cx);

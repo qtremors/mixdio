@@ -504,13 +504,12 @@ fn collections_sort_by_their_totals() {
 }
 
 #[test]
-fn orders_saved_by_older_versions_carry_over() {
+fn settings_saved_by_older_versions_carry_over() {
     let old = r#"{"volume":0.4,"sort":"Artist","descending":true,
         "album_sort":"Year","albums_descending":true}"#;
     let preferences = serde_json::from_str::<Preferences>(old)
         .unwrap()
         .sanitized();
-    assert_eq!(preferences.volume, 0.4);
     let songs = preferences.view(ViewKind::Songs);
     assert!(songs.sort == SortKey::Artist && songs.descending);
     let albums = preferences.view(ViewKind::Albums);
@@ -520,9 +519,15 @@ fn orders_saved_by_older_versions_carry_over() {
         SortKey::Default,
         "playlists keep their own order"
     );
+    // Another place of the control sounds as loud as the old one did.
+    assert!((mixdio_core::settings::amplitude(preferences.volume) - 0.4).abs() < 1e-6);
     // Once saved in the new form, the old values no longer apply.
     let saved = serde_json::to_string(&preferences).unwrap();
-    assert!(!saved.contains("album_sort"));
+    assert!(!saved.contains("album_sort") && !saved.contains("\"volume\""));
+    let again = serde_json::from_str::<Preferences>(&saved)
+        .unwrap()
+        .sanitized();
+    assert_eq!(again.volume, preferences.volume);
 }
 
 #[test]

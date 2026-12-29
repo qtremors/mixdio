@@ -6,6 +6,13 @@
 use super::*;
 
 impl MusicApp {
+    /// Switch between the sidebar with names and the one with icons only.
+    pub(in crate::ui) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.preferences.compact_sidebar = !self.preferences.compact_sidebar;
+        self.save_preferences_soon();
+        cx.notify();
+    }
+
     pub(in crate::ui) fn start_scan(&mut self) {
         if self.scanning {
             return;
@@ -327,7 +334,7 @@ impl MusicApp {
                 .map(|p| p.name.clone())
                 .unwrap_or_default(),
             Page::Queue => "Up next".into(),
-            Page::FolderBrowser => "Browse folders".into(),
+            Page::FolderBrowser => "Folders".into(),
             Page::Folder(path) => path
                 .file_name()
                 .unwrap_or(path.as_os_str())

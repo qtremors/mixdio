@@ -180,15 +180,19 @@ impl MusicApp {
             .focus_trap("modal-focus", &self.overlay_focus)
             .into_any_element();
         let content = motion::enter(
-            div().relative().child(content).child(
-                div()
-                    .absolute()
-                    .right_0()
-                    .top_4()
-                    .bottom_4()
-                    .w(px(16.))
-                    .child(Scrollbar::vertical(&self.overlay_scroll)),
-            ),
+            div()
+                .relative()
+                .child(content)
+                .child(glide::wheel(&self.overlay_scroll))
+                .child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top_4()
+                        .bottom_4()
+                        .w(px(16.))
+                        .child(Scrollbar::vertical(&self.overlay_scroll)),
+                ),
             "dialog-enter",
             self.preferences.reduce_motion,
         );

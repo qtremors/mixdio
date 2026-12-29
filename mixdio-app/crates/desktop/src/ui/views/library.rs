@@ -59,7 +59,7 @@ impl MusicApp {
             }
             return self.render_empty(
                 "Your music belongs here",
-                "Add a local music folder — FLAC, ALAC, WAV, AIFF, WavPack, APE, DSD, Opus, MP3, M4A, and CUE sheets all work offline.",
+                "Add the folder you keep your music in. MP3, FLAC, M4A, Opus, WAV, DSD, and most other formats work, and nothing leaves this computer.",
                 IconName::Music,
                 Some(self.add_folder_button(cx).into_any_element()),
                 cx,

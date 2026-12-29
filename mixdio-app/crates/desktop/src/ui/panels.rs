@@ -45,7 +45,7 @@ impl Render for Panel {
         let region = self.region;
         self.app
             .update(cx, |app, cx| match region {
-                Region::Sidebar => app.render_sidebar(cx),
+                Region::Sidebar => app.render_sidebar(window, cx),
                 Region::Page => app.render_page(window, cx),
                 Region::Drawer => app.render_right_drawer(cx),
                 Region::Dock => app.render_dock(window, cx),

@@ -14,6 +14,8 @@ pub mod resampler;
 #[cfg(any(windows, target_os = "linux"))]
 mod ring;
 #[cfg(any(windows, target_os = "linux"))]
+mod watch;
+#[cfg(any(windows, target_os = "linux"))]
 mod worker;
 
 use crate::signal::{self, Signal};

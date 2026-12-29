@@ -144,11 +144,20 @@ impl MusicApp {
             self.set_volume(volume, window, cx);
         } else {
             let handle = &self.page_scroll;
-            let mut offset = handle.offset();
-            offset.y = (offset.y - px(STEP * rows as f32)).clamp(-handle.max_offset().y, px(0.));
-            handle.set_offset(offset);
+            let mut offset = glide::destination(handle, cx);
+            offset.y -= px(STEP * rows as f32);
+            return glide::to(handle, offset, self.page_view(cx), window, cx);
         }
         cx.notify();
+    }
+
+    /// The view that draws the page. Lists are part of the window itself.
+    fn page_view(&self, cx: &Context<Self>) -> EntityId {
+        if self.page_has_cells() {
+            cx.entity_id()
+        } else {
+            self.panels.page.entity_id()
+        }
     }
 
     pub(in crate::ui) fn keyboard_scroll(
@@ -202,7 +211,7 @@ impl MusicApp {
             } else {
                 self.page_scroll.clone()
             };
-            let mut offset = handle.offset();
+            let mut offset = glide::destination(&handle, cx);
             let height = handle.bounds().size.height;
             offset.y = if edge {
                 if direction > 0. {
@@ -211,9 +220,9 @@ impl MusicApp {
                     px(0.)
                 }
             } else {
-                (offset.y - height * direction * 0.85).clamp(-handle.max_offset().y, px(0.))
+                offset.y - height * direction * 0.85
             };
-            handle.set_offset(offset);
+            return glide::to(&handle, offset, self.page_view(cx), window, cx);
         }
         cx.notify();
     }

@@ -10,7 +10,7 @@ use std::path::Path;
 const FILE: &str = "window.txt";
 const MINI_FILE: &str = "mini-window.txt";
 const DEFAULT: (f32, f32) = (1200., 800.);
-pub(super) const MINIMUM: (f32, f32) = (980., 640.);
+pub(super) const MINIMUM: (f32, f32) = (830., 640.);
 /// Enough of the title bar to grab the window with.
 const REACHABLE: f32 = 120.;
 

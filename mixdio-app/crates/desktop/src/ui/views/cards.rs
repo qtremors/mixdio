@@ -199,12 +199,18 @@ impl MusicApp {
         let artist = matches!(page, Page::Artist(_));
         let tile = cell - 14.;
         let artwork = if let Page::Playlist(id) = page {
-            if let Some(covers) = self.snapshot.overview.playlist_covers.get(&id)
+            if let Some([a, b, c, d]) = self
+                .snapshot
+                .overview
+                .playlist_covers
+                .get(&id)
+                .map(Vec::as_slice)
                 && !self
                     .snapshot
                     .artwork
                     .contains_key(&format!("playlist:{id}"))
             {
+                let covers = [a, b, c, d];
                 let mut collage = div()
                     .w_full()
                     .aspect_ratio(1.)

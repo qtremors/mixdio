@@ -131,6 +131,18 @@ impl MusicApp {
         for (index, root) in self.snapshot.roots.iter().enumerate() {
             let root = root.clone();
             let edit_root = root.clone();
+            let name = root.file_name().map_or_else(
+                || root.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            let holds = match self.snapshot.overview.folders.get(index) {
+                Some((0, _)) | None => "No tracks".to_owned(),
+                Some((tracks, seconds)) => format!(
+                    "{} · {}",
+                    count_label(*tracks, "track"),
+                    total_label(*seconds)
+                ),
+            };
             inner = inner.child(
                 div()
                     .flex()
@@ -160,10 +172,29 @@ impl MusicApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_xs()
-                            .child(root.display().to_string()),
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(root.display().to_string()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(holds),
+                            ),
                     )
                     .child(
                         Button::new(("folder-edit", index))

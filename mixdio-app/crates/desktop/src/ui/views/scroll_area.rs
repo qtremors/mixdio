@@ -22,6 +22,7 @@ pub(in crate::ui) fn scrolled(area: Stateful<Div>, handle: &ScrollHandle) -> Div
         .flex_1()
         .min_h_0()
         .child(area.size_full().track_scroll(handle))
+        .child(glide::wheel(handle))
         .child(above_dock(
             Scrollbar::vertical(handle),
             handle.max_offset().y,
@@ -38,6 +39,7 @@ pub(in crate::ui) fn list_scrollbar(handle: &UniformListScrollHandle) -> Div {
         base.max_offset().y,
         base.bounds(),
     )
+    .child(glide::wheel(&base))
 }
 
 fn above_dock(bar: Scrollbar, furthest: Pixels, view: Bounds<Pixels>) -> Div {

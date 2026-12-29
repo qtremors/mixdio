@@ -138,7 +138,7 @@ impl Library {
 
     pub fn preferences(&self) -> Result<Preferences> {
         let mut preferences: Preferences = read_json_setting(&self.connection, "preferences")?;
-        preferences.adopt_older_sorts();
+        preferences.adopt_older();
         Ok(preferences)
     }
 

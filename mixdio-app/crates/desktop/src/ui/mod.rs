@@ -14,6 +14,7 @@ mod covers;
 mod dialogs;
 mod dragging;
 mod file_tasks;
+mod glide;
 mod inputs;
 mod listening;
 mod lyric_editor;
@@ -100,6 +101,7 @@ actions!(
         ShowLyrics,
         Fullscreen,
         MiniPlayerMode,
+        ToggleSidebar,
         Back,
         Escape,
         PageUp,
@@ -303,6 +305,8 @@ struct MusicApp {
     /// What the side panel shows, also while it slides away.
     drawer_content: RightDrawer,
     drawer_motion: motion::Presence,
+    sidebar_motion: motion::Presence,
+    sidebar_scroll: ScrollHandle,
     /// The shade behind a dialog.
     shade: motion::Presence,
     notice_motion: motion::Presence,
@@ -548,6 +552,7 @@ pub fn run(
                 KeyBinding::new("ctrl-l", ShowLyrics, Some("Player && !Input && !PopupMenu")),
                 KeyBinding::new("ctrl-f", FilterPage, Some("Player && !PopupMenu")),
                 KeyBinding::new("ctrl-shift-m", MiniPlayerMode, Some("Player && !PopupMenu")),
+                KeyBinding::new("ctrl-b", ToggleSidebar, Some("Player && !PopupMenu")),
                 KeyBinding::new("f11", Fullscreen, Some("Player && !PopupMenu")),
                 KeyBinding::new("alt-left", Back, Some("Player && !Input && !PopupMenu")),
                 KeyBinding::new("escape", Escape, Some("Player && !PopupMenu")),

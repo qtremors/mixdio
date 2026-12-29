@@ -64,6 +64,7 @@ impl Render for MusicApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         covers::begin_frame(cx.entity_id(), cx);
         self.sync_window_title(window);
+        glide::allow(!self.preferences.reduce_motion, cx);
         let shade = self.shade.follow(
             self.overlay.is_some(),
             self.preferences.reduce_motion,
@@ -168,6 +169,7 @@ impl Render for MusicApp {
             } else {
                 "Player"
             })
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(|this, _: &PageUp, window, cx| {
                 this.keyboard_scroll(-1., false, window, cx)
             }))

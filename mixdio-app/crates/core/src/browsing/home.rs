@@ -143,8 +143,10 @@ pub struct Overview {
     pub lossless: usize,
     pub hires: usize,
     pub favorites: usize,
-    /// Four different covers per playlist for its collage. Playlists with fewer are left out.
-    pub playlist_covers: HashMap<i64, [PathBuf; 4]>,
+    /// Up to four different covers per playlist, for its collage.
+    pub playlist_covers: HashMap<i64, Vec<PathBuf>>,
+    /// Tracks and seconds of music in each music folder, in the order of the folders.
+    pub folders: Vec<(usize, f64)>,
     pub home: Vec<HomeSection>,
 }
 
@@ -165,7 +167,7 @@ impl Overview {
             playlist_covers: snapshot
                 .playlists
                 .iter()
-                .filter_map(|playlist| {
+                .map(|playlist| {
                     let mut covers: Vec<&PathBuf> = Vec::with_capacity(4);
                     for entry in &playlist.entries {
                         if let Some(cover) = by_id
@@ -179,8 +181,17 @@ impl Overview {
                             }
                         }
                     }
-                    let covers = <[&PathBuf; 4]>::try_from(covers).ok()?;
-                    Some((playlist.id, covers.map(PathBuf::clone)))
+                    (playlist.id, covers.into_iter().cloned().collect())
+                })
+                .collect(),
+            folders: snapshot
+                .roots
+                .iter()
+                .map(|root| {
+                    let inside = snapshot.songs.iter().filter(|s| s.path.starts_with(root));
+                    inside.fold((0, 0.), |(tracks, seconds), song| {
+                        (tracks + 1, seconds + song.duration)
+                    })
                 })
                 .collect(),
             home: home_sections(snapshot, today()),

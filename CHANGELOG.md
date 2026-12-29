@@ -1,5 +1,19 @@
 # Mixdio Changelog
 
+## [0.2.6] - 2026-12-29
+
+- Made music follow the output on Windows. It moves along when another device becomes the default, such as headphones that were just connected, and returns to the chosen device when that comes back.
+- Made playback pause and keep its place when its device is disconnected, instead of going on aloud elsewhere. Play continues on the device that is there.
+- Recovered by itself when the sound stops although the device is still there, for example after the computer slept or the format of the device was changed.
+- Let other apps use the device while music is paused in exclusive mode. It stayed locked until Mixdio was stopped or closed.
+- Gave the volume control a curve that fits hearing, so that half way sounds about half as loud. It did almost nothing in its upper half before. Saved volumes sound as loud as they did.
+- Made the mouse wheel, page keys, and the arrows of shelves on Home glide to their destination instead of jumping. Reduced motion turns that off.
+- Added a compact sidebar with icons only, with Ctrl+B or the button beside Back. Narrow windows use it by themselves, so Mixdio now fits into half of a smaller screen.
+- Showed the artwork of playlists in the sidebar.
+- Showed the name of each music folder and how much music it holds.
+- Shared the room of wide windows between titles, artists, albums, and genres instead of giving all of it to titles.
+- Named the page **Folders** like its link, and wrote the start page and totals in plainer words.
+
 ## [0.2.5] - 2026-12-29
 
 - Added crossfade between tracks, from 3 to 12 seconds. Tracks that follow each other on an album stay as they are.

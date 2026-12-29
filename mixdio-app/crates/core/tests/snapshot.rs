@@ -146,9 +146,24 @@ fn a_playlist_gets_a_collage_once_it_has_four_different_covers() {
     for (added, song) in covered.iter().enumerate() {
         library.add_to_playlist(playlist, song.id).unwrap();
         current = refresh(&library, &current, &Change::Curation).unwrap();
-        let covers = current.overview.playlist_covers.get(&playlist);
-        assert_eq!(covers.is_some(), added == 4);
+        let covers = &current.overview.playlist_covers[&playlist];
+        let mut different: Vec<_> = covered[..=added].iter().map(|s| s.cover.clone()).collect();
+        different.dedup();
+        assert_eq!(covers.len(), different.len().min(4));
     }
     let expected = [1, 2, 3, 4].map(|index| temp.path().join(format!("cover-{index}")));
     assert_eq!(current.overview.playlist_covers[&playlist], expected);
+}
+
+#[test]
+fn every_music_folder_knows_what_it_holds() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut library = library(temp.path());
+    let empty = temp.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    library.add_root(temp.path()).unwrap();
+    library.add_root(&empty).unwrap();
+    let snapshot = load(&library).unwrap();
+    assert_eq!(snapshot.roots.len(), 2);
+    assert_eq!(snapshot.overview.folders, [(3, 90.), (0, 0.)]);
 }

@@ -237,13 +237,11 @@ impl MusicApp {
                                                 >= scroll.max_offset().x - px(0.5)),
                                 )
                                 .on_click(cx.listener(
-                                    move |_, _, _, cx| {
-                                        let mut offset = handle.offset();
-                                        offset.x = (offset.x
-                                            - px(direction * (card_width + grid.gap) * leap))
-                                        .clamp(-handle.max_offset().x, px(0.));
-                                        handle.set_offset(offset);
-                                        cx.notify();
+                                    move |this, _, window, cx| {
+                                        let mut offset = glide::destination(&handle, cx);
+                                        offset.x -= px(direction * (card_width + grid.gap) * leap);
+                                        let view = this.panels.page.entity_id();
+                                        glide::to(&handle, offset, view, window, cx);
                                     },
                                 ))
                             }),
@@ -291,7 +289,9 @@ impl MusicApp {
                     ),
                 ));
             }
-            shelf = shelf.child(strip.horizontal_scrollbar(&scroll));
+            shelf = shelf
+                .child(strip.horizontal_scrollbar(&scroll))
+                .child(glide::wheel(&scroll));
             body = body.child(shelf);
         }
         scrolled(body, &self.page_scroll).into_any_element()
