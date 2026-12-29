@@ -3,7 +3,10 @@
 
 //! Overview of tags and files that deserve attention, linking to the affected tracks.
 
-use super::*;
+use super::{
+    scroll_area::{page_area, scrolled},
+    *,
+};
 use mixdio_core::checkup::{Finding, Issue};
 
 fn issue_icon(issue: Issue) -> IconName {
@@ -38,17 +41,7 @@ impl MusicApp {
         for finding in findings {
             list = list.child(self.render_finding(&finding, window, cx));
         }
-        div()
-            .id("checkup-content")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px_8()
-            .pb(px(columns::DOCK_SPACE + 16.))
-            .child(list)
-            .track_scroll(&self.page_scroll)
-            .vertical_scrollbar(&self.page_scroll)
-            .into_any_element()
+        scrolled(page_area("checkup-content").child(list), &self.page_scroll).into_any_element()
     }
 
     fn render_finding(

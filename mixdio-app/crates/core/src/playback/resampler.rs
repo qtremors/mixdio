@@ -24,9 +24,9 @@ impl ResamplerQuality {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Fast => "Fast Sinc (64-tap)",
-            Self::High => "High Sinc (128-tap)",
-            Self::Ultra => "Ultra Sinc (256-tap)",
+            Self::Fast => "Fast",
+            Self::High => "High",
+            Self::Ultra => "Highest",
         }
     }
 

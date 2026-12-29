@@ -1,5 +1,23 @@
 # Mixdio Changelog
 
+## [0.2.5] - 2026-12-29
+
+- Added crossfade between tracks, from 3 to 12 seconds. Tracks that follow each other on an album stay as they are.
+- Added going to an entry by typing the first letters of its name, in every list and grid.
+- Fixed seeking that landed beside the chosen place: up to five seconds away in MKA and WebM files, and up to an eighth of a second in MP3, AAC, and Ogg files. It is now exact in every format.
+- Fixed the short silence that encoders put around AAC and Opus tracks being played, which left gaps in albums. The length of MKA and WebM files is now known.
+- Fixed silence after going back in the last moments of an M4A or MKA file.
+- Fixed noise in DSD playback, and the end of incomplete DSD files playing as long silence.
+- Stopped damaged WAV, AIFF, and CAF files from silencing the player until it was restarted.
+- Skipped tracks that cannot be played, such as those on a disconnected drive, instead of stopping at the first one.
+- Applied loudness settings to the current track at once.
+- Loaded lyrics and most tags only when needed. Large libraries open faster and use less memory.
+- Added `lyrics:yes` and `lyrics:no` to search, and lyrics to the rules of smart mixes.
+- Fixed pages and dialogs that scrolled into empty space, and scroll bars that went on behind the dock.
+- Joined selected rows that touch into one block.
+- Described settings, the signal path, and themes in plainer words, and left out what is unknown from track details.
+- Grouped the digits of large numbers.
+
 ## [0.2.4] - 2026-12-28
 
 - Made volume, pause, equalizer, seeking, and skipping act at once instead of after the sound that was already buffered, and without clicks.

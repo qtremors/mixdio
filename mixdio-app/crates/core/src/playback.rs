@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 
+#[cfg(any(windows, target_os = "linux"))]
+mod crossfade;
 pub mod decoder;
 pub mod dsd;
 pub mod effects;
@@ -21,14 +23,17 @@ use std::{
     time::Duration,
 };
 
+/// What to play, and how.
 #[derive(Clone, Debug, PartialEq)]
-pub struct NextTrack {
+pub struct Track {
     pub song_id: i64,
     pub path: PathBuf,
     pub gain: f32,
     pub replay_gain_db: Option<f32>,
     pub segment_start: Duration,
     pub segment_end: Option<Duration>,
+    /// How long the track before fades into this one. Zero joins them without a gap.
+    pub crossfade: Duration,
     pub token: u64,
 }
 
@@ -89,18 +94,13 @@ impl SignalPath {
 #[derive(Debug)]
 pub enum AudioCommand {
     Load {
-        song_id: i64,
-        path: PathBuf,
         generation: u64,
+        track: Track,
         start: Duration,
-        gain: f32,
-        replay_gain_db: Option<f32>,
-        segment_start: Duration,
-        segment_end: Option<Duration>,
     },
     PrepareNext {
         generation: u64,
-        track: Option<NextTrack>,
+        track: Option<Track>,
     },
     Effects(effects::Effects),
     OutputConfig {
@@ -110,6 +110,12 @@ pub enum AudioCommand {
         resampler: resampler::ResamplerQuality,
     },
     Speed(f32),
+    /// Another loudness for the track being heard.
+    TrackGain {
+        song_id: i64,
+        gain: f32,
+        replay_gain_db: Option<f32>,
+    },
     Pause,
     Resume,
     Seek(Duration),
@@ -132,7 +138,7 @@ pub enum AudioEvent {
     },
     Advanced {
         generation: u64,
-        track: NextTrack,
+        track: Track,
         duration: Option<Duration>,
     },
     Loaded {
@@ -148,6 +154,11 @@ pub enum AudioEvent {
     },
     Finished {
         generation: u64,
+    },
+    /// The track of the last `Load` is missing or damaged. Others may still play.
+    Unplayable {
+        generation: u64,
+        reason: String,
     },
     Error {
         generation: u64,

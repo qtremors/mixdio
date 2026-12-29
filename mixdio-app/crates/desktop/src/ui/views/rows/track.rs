@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2025-2026 Tremors and contributors
+
+//! A track in a list.
+
+use super::*;
+use mixdio_core::checkup::Issue;
+
+struct TrackRow<'a> {
+    song: &'a Arc<Song>,
+    place: Place,
+    index: usize,
+    table: &'a columns::TableColumns,
+}
+
+impl MusicApp {
+    pub(super) fn render_track_row(
+        &mut self,
+        song: &Arc<Song>,
+        place: Place,
+        index: usize,
+        selected: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (queue_index, playlist) = (place.queue_index, place.playlist);
+        let playing = if let Some(qindex) = queue_index {
+            self.queue.current_index() == Some(qindex)
+        } else {
+            self.queue.current().is_some_and(|s| s.id == song.id)
+        };
+        let palette = self.studio_palette();
+        let table = self.table_columns(window);
+        let subtitle = self.track_subtitle(song, &table);
+        let compact = self.view().layout == Layout::Compact;
+        let group = SharedString::from(format!("track-row-{index}"));
+        let mut row = div()
+            .id(("track", index))
+            .group(group.clone())
+            .w_full()
+            .h(px(self.row_height()))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_3()
+            .map(|row| self.join_selected(row, index, selected))
+            .map(|row| highlight(row, playing, selected, palette.card, cx));
+        row = row
+            .when(self.selection.choosing, |row| {
+                row.child(self.selection_box(index, &song.title, selected, cx))
+            })
+            .child(self.play_cell(song, index, queue_index, playing, group.clone(), cx))
+            .when(self.row_artwork(), |row| {
+                row.child(cover_element(song.cover.clone(), 38., cx))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(compact, |d| d.flex().items_baseline().gap_2())
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(if playing {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .when(playing, |d| d.text_color(cx.theme().primary))
+                            .child(song.title.clone()),
+                    )
+                    .when_some(subtitle, |d, subtitle| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(subtitle),
+                        )
+                    }),
+            )
+            .children(
+                table
+                    .columns
+                    .iter()
+                    .map(|(column, width)| {
+                        self.render_song_cell(song, *column, *width, index, window, cx)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .child(
+                div()
+                    .w(px(columns::TIME))
+                    .flex_shrink_0()
+                    .text_right()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(duration_label(song.duration)),
+            );
+        let drag = self.drag_of(
+            Target::Track(Arc::clone(song), place),
+            &song.title,
+            selected,
+        );
+        row = row
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| this.point_at_entry(index, cx)),
+            )
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !this.click_entry(index, event, cx) && event.click_count() == 2 {
+                    this.play_row(index, queue_index, window, cx);
+                }
+            }))
+            .on_drag(drag, Drag::preview)
+            .when(self.can_reorder(), |row| {
+                let mark = cx.theme().primary;
+                row.drag_over::<Drag>(move |row, _, _, _| row.bg(mark.opacity(0.3)))
+                    .on_drop(cx.listener(move |this, drag: &Drag, _, cx| {
+                        if let Some((playlist, entry)) = playlist {
+                            this.drop_on_playlist(drag, playlist, Some(entry));
+                        } else {
+                            this.drop_on_queue(drag, queue_index);
+                        }
+                        cx.notify();
+                    }))
+            });
+        let track = TrackRow {
+            song,
+            place,
+            index,
+            table: &table,
+        };
+        let menu = self.track_menu(song, place, selected, cx);
+        row.child(self.track_actions(&track, group, menu.clone(), cx))
+            .context_menu(menu)
+            .into_any_element()
+    }
+
+    /// What the columns of the table do not say.
+    fn track_subtitle(&self, song: &Song, table: &columns::TableColumns) -> Option<String> {
+        match &self.page {
+            Page::Album(_, album_artist) => (!song.artist.is_empty()
+                && song.artist != *album_artist)
+                .then(|| song.artist.clone()),
+            // Copies and split albums are told apart by where they are.
+            Page::Issue(Issue::Duplicates | Issue::SplitAlbums) => song
+                .path
+                .parent()
+                .map(|folder| folder.display().to_string()),
+            _ if table.shows(Column::Artist) => None,
+            _ if table.shows(Column::Album) => Some(song.artist.clone()),
+            _ => Some(format!("{} · {}", song.artist, song.album)),
+        }
+    }
+
+    /// The buttons at the end of a track. Those for arranging appear under the pointer.
+    fn track_actions(
+        &self,
+        track: &TrackRow,
+        group: SharedString,
+        menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let &TrackRow {
+            song,
+            place,
+            index,
+            table,
+        } = track;
+        let (id, playlist) = (song.id, place.playlist);
+        let mut actions = apart(div())
+            .w(px(table.actions))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                Button::new(("favorite", index))
+                    .ghost()
+                    .small()
+                    .rounded_full()
+                    .icon(player::favorite_icon(song.favorite, cx))
+                    .accessibility_label(if song.favorite {
+                        format!("Remove {} from favorites", song.title)
+                    } else {
+                        format!("Add {} to favorites", song.title)
+                    })
+                    .toggled(song.favorite)
+                    .tooltip(if song.favorite {
+                        "Remove favorite"
+                    } else {
+                        "Favorite"
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.send_library(LibraryCommand::Favorite(id));
+                        cx.notify();
+                    })),
+            );
+        if place.queue_index.is_some() || playlist.is_some() {
+            // The track menu has these too, so the keyboard skips them.
+            let mut arrange = div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_around()
+                .invisible()
+                .group_hover(group, |d| d.visible());
+            if table.reorder {
+                let last = self.rows.len().saturating_sub(1);
+                for (label, up, icon) in [
+                    ("Move up", true, IconName::ChevronUp),
+                    ("Move down", false, IconName::ChevronDown),
+                ] {
+                    arrange = arrange.child(
+                        Button::new((label, index))
+                            .ghost()
+                            .small()
+                            .tab_stop(false)
+                            .icon(Icon::new(icon))
+                            .accessibility_label(label)
+                            .tooltip(label)
+                            .disabled(index == if up { 0 } else { last })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.move_row(place, if up { -1 } else { 1 }, cx);
+                            })),
+                    );
+                }
+            }
+            let label = if playlist.is_some() {
+                "Remove from playlist"
+            } else {
+                "Remove from queue"
+            };
+            arrange = arrange.child(
+                Button::new(("remove", index))
+                    .ghost()
+                    .small()
+                    .tab_stop(false)
+                    .icon(Icon::new(IconName::X))
+                    .accessibility_label(label)
+                    .tooltip(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.remove_place(place);
+                        cx.notify();
+                    })),
+            );
+            actions = actions.child(arrange);
+        }
+        actions.child(
+            Button::new(("track-menu", index))
+                .ghost()
+                .small()
+                .icon(Icon::new(IconName::Ellipsis))
+                .accessibility_label(format!("Track actions for {}", song.title))
+                .tooltip("Track actions")
+                .dropdown_menu(menu),
+        )
+    }
+}

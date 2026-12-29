@@ -3,7 +3,10 @@
 
 //! Artwork shelves derived exclusively from the local collection.
 
-use super::*;
+use super::{
+    scroll_area::{page_area, scrolled},
+    *,
+};
 
 /// Shelves this close to the visible part of the page are ready before they scroll into it.
 const READY: Pixels = px(480.);
@@ -39,14 +42,9 @@ impl MusicApp {
         let palette = self.studio_palette();
         let grid = self.grid(window, Layout::Grid);
         let card_width = grid.cell;
-        let mut body = div()
-            .id("home-content")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+        let mut body = page_area("home-content")
             .restrict_scroll_to_axis()
             .px_6()
-            .pb(px(columns::DOCK_SPACE + 16.))
             .flex()
             .flex_col()
             .gap_7();
@@ -296,20 +294,7 @@ impl MusicApp {
             shelf = shelf.child(strip.horizontal_scrollbar(&scroll));
             body = body.child(shelf);
         }
-        body.child(
-            div()
-                .px_2()
-                .pt_4()
-                .border_t_1()
-                .border_color(palette.hairline)
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child("Mixdio Studio · 100% Local & Offline · Pure-Rust Audio Pipeline"),
-        )
-        .track_scroll(&self.page_scroll)
-        .vertical_scrollbar(&self.page_scroll)
-        .into_any_element()
+        scrolled(body, &self.page_scroll).into_any_element()
     }
 
     pub(in crate::ui) fn render_search_start(
@@ -318,14 +303,8 @@ impl MusicApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = self.studio_palette();
-        let mut body = div()
-            .id("search-start")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
+        let body = page_area("search-start")
             .restrict_scroll_to_axis()
-            .px_8()
-            .pb(px(columns::DOCK_SPACE + 16.))
             .child({
                 let mut inner = div()
                     .w_full()
@@ -466,9 +445,6 @@ impl MusicApp {
                 }
                 inner
             });
-        body = body
-            .track_scroll(&self.page_scroll)
-            .vertical_scrollbar(&self.page_scroll);
-        body.into_any_element()
+        scrolled(body, &self.page_scroll).into_any_element()
     }
 }

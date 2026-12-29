@@ -407,7 +407,8 @@ fn replace_root_preserves_metadata_and_remaps_exclusions_and_offsets() {
     let after = library.full_snapshot().unwrap();
     assert_eq!(after.songs.len(), 1);
     assert_eq!(after.songs[0].path, new.join("song.wav"));
-    assert_eq!(after.songs[0].details.lyrics, "[00:01.00]Kept lyrics");
+    let kept = library.get_song(after.songs[0].id).unwrap().unwrap();
+    assert_eq!(kept.details.lyrics, "[00:01.00]Kept lyrics");
     assert_eq!(after.preferences.excluded_folders, vec![new.join("Hidden")]);
     assert_eq!(after.preferences.lyric_offsets[&new.join("song.wav")], 250);
 }

@@ -71,7 +71,7 @@ impl MusicApp {
                     // track from 0:00 instead of reloading the finished track near EOF.
                     self.prepared_next = None;
                     if self.queue.next(true).is_some() {
-                        self.load_current();
+                        self.load_following();
                     } else {
                         self.stop();
                     }
@@ -122,9 +122,18 @@ impl MusicApp {
                 {
                     self.expire_timer();
                 } else if self.queue.next(true).is_some() {
-                    self.load_current();
+                    self.load_following();
                 }
                 self.queue_changed();
+                changed = true;
+            }
+            AudioEvent::Unplayable { generation, reason } if generation == self.generation => {
+                self.status_error = Some(reason.clone());
+                self.status = reason;
+                self.loading = false;
+                self.loaded = false;
+                self.is_playing = false;
+                self.skip_unplayable();
                 changed = true;
             }
             AudioEvent::Error {

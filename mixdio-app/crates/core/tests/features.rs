@@ -156,7 +156,10 @@ fn database_persists_session_metadata_and_new_preferences() {
     drop(lib);
     let mut lib = Library::open(&path).unwrap();
     let snap = lib.snapshot().unwrap();
-    assert_eq!(snap.songs[0].details.lyrics, "[00:01]Saved");
+    // Lists only tell that there are lyrics.
+    assert!(snap.songs[0].details.has_lyrics && snap.songs[0].details.lyrics.is_empty());
+    let whole = lib.get_song(id).unwrap().unwrap();
+    assert_eq!(whole.details.lyrics, "[00:01]Saved");
     assert_eq!(snap.session.song_ids, vec![id, id]);
     assert!(snap.preferences.light_theme);
     assert_eq!(snap.preferences.view(ViewKind::Songs), view);

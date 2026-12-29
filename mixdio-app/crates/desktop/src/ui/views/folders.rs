@@ -3,7 +3,10 @@
 
 //! Music-folder management and scan diagnostics.
 
-use super::*;
+use super::{
+    scroll_area::{page_area, scrolled},
+    *,
+};
 
 impl MusicApp {
     pub(in crate::ui) fn render_folders(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -28,7 +31,7 @@ impl MusicApp {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("Supports FLAC, ALAC, WAV, AIFF, CAF, WavPack (.wv), Monkey's Audio (.ape), DSD (.dsf/.dff), Opus, Ogg Vorbis, MP3/MP2/MP1, AAC/M4A, MKA/WebM, and CUE sheets. Scanning never modifies your files."),
+                            .child("Plays FLAC, ALAC, WAV, AIFF, CAF, WavPack (.wv), Monkey's Audio (.ape), DSD (.dsf/.dff), Opus, Ogg Vorbis, MP3/MP2/MP1, AAC/M4A, MKA/WebM, and CUE sheets. Scanning never modifies your files."),
                     )
                     .child(
                         div()
@@ -230,16 +233,6 @@ impl MusicApp {
             }
             inner = inner.child(warn_card);
         }
-        div()
-            .id("folders-content")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px_8()
-            .pb(px(columns::DOCK_SPACE + 16.))
-            .child(inner)
-            .track_scroll(&self.page_scroll)
-            .vertical_scrollbar(&self.page_scroll)
-            .into_any_element()
+        scrolled(page_area("folders-content").child(inner), &self.page_scroll).into_any_element()
     }
 }

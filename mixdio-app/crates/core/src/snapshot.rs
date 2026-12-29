@@ -41,10 +41,10 @@ pub fn refresh(library: &Library, previous: &Snapshot, change: &Change) -> Resul
             let mut next = previous.clone();
             for song in &mut next.songs {
                 if ids.contains(&song.id) {
-                    let Some(updated) = library.get_song(song.id)? else {
+                    let Some(updated) = library.get_listed_song(song.id)? else {
                         return refresh(library, previous, &Change::Everything);
                     };
-                    *song = Arc::new(updated);
+                    *song = updated;
                 }
             }
             next

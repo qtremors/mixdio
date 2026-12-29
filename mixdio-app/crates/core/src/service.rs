@@ -40,6 +40,8 @@ pub enum LibraryCommand {
     ReadBackup(PathBuf),
     RestoreBackup(Box<crate::backup::Restore>),
     ReadMetadata(i64),
+    /// Everything about one track, including what lists leave out. Answered by `SongRead`.
+    ReadSong(i64),
     ReadLyrics(i64),
     SaveLyrics(crate::lyrics::file::Document),
     SaveMetadata(Box<crate::metadata::MetadataDocument>, Option<Receiver<()>>),
@@ -124,6 +126,7 @@ pub enum LibraryEvent {
     },
     ListeningReport(Box<crate::listening::Report>),
     CheckUp(Vec<crate::checkup::Finding>),
+    SongRead(Box<crate::model::Song>),
     LyricsLoaded(crate::lyrics::file::Document),
     LyricsSaved(crate::lyrics::file::Document),
     LyricsError(i64, String),

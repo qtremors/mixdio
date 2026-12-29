@@ -5,16 +5,57 @@
 
 use super::*;
 
+/// After this many tracks in a row that cannot be played, their drive is probably missing.
+const MOST_SKIPPED: usize = 20;
+
 impl MusicApp {
     pub(in crate::ui) fn cache_lyrics(&mut self) {
-        let source = self
-            .queue
-            .current()
-            .map(|song| (song.id, song.details.lyrics.clone()));
+        let source = self.queue.current().map(|song| LyricsSource {
+            song: song.id,
+            file: (song.details.modified_ns, song.details.sidecar_modified_ns),
+            exist: song.details.has_lyrics,
+        });
         if source == self.lyrics_source {
             return;
         }
-        let text = source.as_ref().map_or("", |(_, text)| text.as_str());
+        let same_song = source.as_ref().map(|source| source.song)
+            == self.lyrics_source.as_ref().map(|source| source.song);
+        let request = source.as_ref().filter(|source| source.exist);
+        self.lyrics_awaited = request.is_some();
+        if let Some(source) = request {
+            self.send_library(LibraryCommand::ReadSong(source.song));
+        }
+        // Edited lyrics stay until the new ones are here.
+        if !(same_song && self.lyrics_awaited) {
+            self.set_lyrics("");
+        }
+        self.lyrics_source = source;
+    }
+
+    /// Everything about a track arrived, which was asked for because of its lyrics or details.
+    pub(in crate::ui) fn receive_song(&mut self, song: Song) {
+        if self.lyrics_awaited
+            && self
+                .lyrics_source
+                .as_ref()
+                .is_some_and(|source| source.song == song.id)
+        {
+            self.lyrics_awaited = false;
+            self.set_lyrics(&song.details.lyrics);
+        }
+        if let Some(Overlay::Details(shown)) = &mut self.overlay
+            && shown.id == song.id
+        {
+            **shown = song;
+        }
+    }
+
+    /// Whether the current track has lyrics, even if they are still on their way.
+    pub(in crate::ui) fn has_lyrics(&self) -> bool {
+        self.lyrics_awaited || !(self.lyric_lines.is_empty() && self.lyric_plain_lines.is_empty())
+    }
+
+    fn set_lyrics(&mut self, text: &str) {
         self.lyric_lines = Arc::new(parse_lrc(text));
         self.lyric_plain_lines = Arc::new(text.lines().map(str::to_owned).collect());
         let count = if self.lyric_lines.is_empty() {
@@ -23,7 +64,6 @@ impl MusicApp {
             self.lyric_lines.len()
         };
         self.lyrics_scroll.reset(count);
-        self.lyrics_source = source;
         self.lyric_index = None;
         self.lyric_follow = true;
         self.drawer_line = None;
@@ -106,6 +146,7 @@ impl MusicApp {
         self.prepared_next = None;
         if let Some(song) = self.queue.current().cloned() {
             self.generation += 1;
+            self.may_skip = 0;
             self.position = position.max(0.).min(song.duration.max(0.));
             self.duration = song.duration;
             self.is_playing = false;
@@ -113,79 +154,88 @@ impl MusicApp {
             self.loaded = false;
             self.ended = false;
             self.seeking = false;
-            let (gain, replay_gain_db) = audio::replay_gain_info(
-                &song.details,
-                self.preferences.replay_gain,
-                self.preferences.album_replay_gain,
-            );
-            let segment_start = song
-                .details
-                .cue_start_secs
-                .and_then(|s| Duration::try_from_secs_f64(s.max(0.)).ok())
-                .unwrap_or_default();
-            let segment_end = song
-                .details
-                .cue_end_secs
-                .and_then(|s| Duration::try_from_secs_f64(s.max(0.)).ok());
             self.send_audio(AudioCommand::Load {
-                song_id: song.id,
-                path: song.audio_path().to_path_buf(),
                 generation: self.generation,
+                track: self.track_of(&song),
                 start: Duration::try_from_secs_f64(self.position).unwrap_or_default(),
-                gain,
-                replay_gain_db,
-                segment_start,
-                segment_end,
             });
             self.cache_lyrics();
             self.persist_queue();
         }
     }
 
+    /// What the audio thread needs to know about a track.
+    fn track_of(&self, song: &Song) -> audio::Track {
+        let (gain, replay_gain_db) = audio::replay_gain_info(
+            &song.details,
+            self.preferences.replay_gain,
+            self.preferences.album_replay_gain,
+        );
+        let time = |seconds: f64| Duration::try_from_secs_f64(seconds.max(0.)).ok();
+        audio::Track {
+            song_id: song.id,
+            path: song.audio_path().to_path_buf(),
+            gain,
+            replay_gain_db,
+            segment_start: song
+                .details
+                .cue_start_secs
+                .and_then(time)
+                .unwrap_or_default(),
+            segment_end: song.details.cue_end_secs.and_then(time),
+            crossfade: Duration::ZERO,
+            token: 0,
+        }
+    }
+
+    /// Let the playing and the following track follow the loudness settings.
+    pub(in crate::ui) fn sync_loudness(&mut self) {
+        if let Some(song) = self.queue.current().filter(|_| self.loaded) {
+            let track = self.track_of(song);
+            self.send_audio(AudioCommand::TrackGain {
+                song_id: track.song_id,
+                gain: track.gain,
+                replay_gain_db: track.replay_gain_db,
+            });
+        }
+        self.sync_preload();
+    }
+
+    /// The track to have ready for the end of this one, unless playback stops there.
+    fn following_track(&self) -> Option<audio::Track> {
+        let left = Duration::try_from_secs_f64(self.duration - self.position).unwrap_or_default();
+        // A little more than the longest fade between tracks.
+        let margin = Duration::from_secs(15);
+        let sleeps = self
+            .sleep_timer
+            .as_ref()
+            .is_some_and(|timer| timer.ends_within(Instant::now(), left + margin));
+        if !self.loaded || self.ended || sleeps || self.metadata_busy() {
+            return None;
+        }
+        let (current, next) = (self.queue.current()?, self.queue.peek_next(true)?);
+        let crossfade = if next.follows_on_album(current) {
+            0
+        } else {
+            self.preferences.crossfade
+        };
+        (self.preferences.gapless || crossfade > 0).then(|| audio::Track {
+            crossfade: Duration::from_secs(crossfade.into()),
+            ..self.track_of(next)
+        })
+    }
+
     pub(in crate::ui) fn sync_preload(&mut self) {
         if self.audio_edit_pending {
             return;
         }
-        let next = (self.preferences.gapless
-            && self.loaded
-            && !self.ended
-            && !self.metadata_busy()
-            && self.sleep_timer.is_none())
-        .then(|| self.queue.peek_next(true))
-        .flatten()
-        .map(|song| {
-            let (gain, replay_gain_db) = audio::replay_gain_info(
-                &song.details,
-                self.preferences.replay_gain,
-                self.preferences.album_replay_gain,
-            );
-            let segment_start = song
-                .details
-                .cue_start_secs
-                .and_then(|s| Duration::try_from_secs_f64(s.max(0.)).ok())
-                .unwrap_or_default();
-            let segment_end = song
-                .details
-                .cue_end_secs
-                .and_then(|s| Duration::try_from_secs_f64(s.max(0.)).ok());
-            audio::NextTrack {
-                song_id: song.id,
-                path: song.audio_path().to_path_buf(),
-                gain,
-                replay_gain_db,
-                segment_start,
-                segment_end,
-                token: 0,
-            }
+        let next = self.following_track();
+        let prepared = self.prepared_next.as_ref();
+        let ready = prepared.map(|track| audio::Track {
+            token: 0,
+            ..track.clone()
         });
-        if next
-            .as_ref()
-            .map(|n| (&n.path, n.song_id, n.gain, n.segment_start, n.segment_end))
-            == self
-                .prepared_next
-                .as_ref()
-                .map(|n| (&n.path, n.song_id, n.gain, n.segment_start, n.segment_end))
-        {
+        if next == ready {
             return;
         }
         self.next_token += 1;
@@ -237,9 +287,26 @@ impl MusicApp {
             self.extend_queue();
         }
         if self.queue.next(false).is_some() {
-            self.load_current();
+            self.load_following();
         }
         self.queue_changed();
+    }
+
+    /// Play the track that playback moved on to, or one after it if that is not possible.
+    pub(in crate::ui) fn load_following(&mut self) {
+        self.load_current();
+        self.may_skip = self.queue.len().min(MOST_SKIPPED);
+    }
+
+    /// Move on from a track that cannot be played, unless it was chosen itself. Each track gets one
+    /// chance, so a repeating queue comes to an end.
+    pub(in crate::ui) fn skip_unplayable(&mut self) {
+        let left = self.may_skip.saturating_sub(1);
+        if left > 0 && self.queue.next(false).is_some() {
+            self.load_current();
+            self.may_skip = left;
+            self.queue_changed();
+        }
     }
 
     pub(in crate::ui) fn previous(&mut self) {

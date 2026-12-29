@@ -27,11 +27,11 @@ impl MusicApp {
             let dialog = rfd::FileDialog::new();
             let path = match &task {
                 FileTask::Backup => dialog
-                    .add_filter("Library curation", &["mixdio-backup"])
+                    .add_filter("Mixdio backup", &["mixdio-backup"])
                     .set_file_name("library.mixdio-backup")
                     .save_file(),
                 FileTask::RestoreBackup => dialog
-                    .add_filter("Library curation", &["mixdio-backup", "tremors-backup"])
+                    .add_filter("Mixdio backup", &["mixdio-backup", "tremors-backup"])
                     .pick_file(),
                 FileTask::ImportPlaylist => dialog
                     .add_filter("Local playlists", &["m3u", "m3u8"])

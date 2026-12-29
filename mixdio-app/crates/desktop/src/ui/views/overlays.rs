@@ -52,7 +52,7 @@ impl MusicApp {
         let overlay = self.overlay.clone()?;
         let palette = self.studio_palette();
         let title = match &overlay {
-            Overlay::RestoreBackup => "Restore library curation",
+            Overlay::RestoreBackup => "Restore a backup",
             Overlay::SleepTimer => "Sleep timer",
             Overlay::CloseUnsaved => "Unsaved changes",
             Overlay::DiscardEdits(..) => "Unsaved changes",
@@ -177,11 +177,18 @@ impl MusicApp {
         );
         let content = content
             .track_scroll(&self.overlay_scroll)
-            .vertical_scrollbar(&self.overlay_scroll)
             .focus_trap("modal-focus", &self.overlay_focus)
             .into_any_element();
         let content = motion::enter(
-            div().child(content),
+            div().relative().child(content).child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_4()
+                    .bottom_4()
+                    .w(px(16.))
+                    .child(Scrollbar::vertical(&self.overlay_scroll)),
+            ),
             "dialog-enter",
             self.preferences.reduce_motion,
         );

@@ -101,8 +101,8 @@ impl MusicApp {
             list = list.child(self.output_device_row(row, cx));
         }
         card(
-            "Output Device (DAC / Interface)",
-            "Select a dedicated USB DAC, headphone amp, or audio interface without changing your OS default.",
+            "Output device",
+            "Play through a DAC, amplifier, or audio interface without changing the system default.",
             self.studio_palette(),
             cx,
         )
@@ -151,21 +151,21 @@ impl MusicApp {
             cx,
         );
         card(
-            "Playback Engine & Resampling",
-            "Exclusive / Direct Rate negotiates the track's native sample rate directly with your DAC (WASAPI Exclusive on Windows, native ALSA/PipeWire rate on Linux).",
+            "Output quality",
+            "How audio reaches the device, and how it is converted when the device needs another sample rate.",
             palette,
             cx,
         )
         .child(setting(
             "Output mode",
-            "Switch to Exclusive for native sample-rate switching and bit-perfect passthrough",
+            "Exclusive plays each track at its own sample rate and keeps other apps silent where the system allows it",
             modes,
             cx,
         ))
         .child(divider(palette))
         .child(setting(
-            "Sinc resampler quality",
-            "Rubato Blackman-Harris windowed-sinc filter used only when source and device rates differ",
+            "Sample rate conversion",
+            "Used only when the track and the device differ. Higher quality needs a little more processing",
             qualities,
             cx,
         ))
@@ -186,8 +186,8 @@ impl MusicApp {
         let palette = self.studio_palette();
         if let Some(sp) = &self.signal_path {
             card(
-                "Active Signal Path",
-                "Real-time audit of the current playback chain.",
+                "Signal path",
+                "What happens to the current track on its way to the device.",
                 palette,
                 cx,
             )
@@ -220,7 +220,7 @@ impl MusicApp {
                             .primary()
                             .rounded_full()
                             .px_4()
-                            .label("Inspect full chain")
+                            .label("Show every step")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_overlay(Overlay::SignalPath, window, cx);
                                 cx.notify();
@@ -229,8 +229,8 @@ impl MusicApp {
             )
         } else {
             card(
-                "Active Signal Path",
-                "Start playing a track to inspect live codec, DSP, resampling, and DAC output telemetry.",
+                "Signal path",
+                "Play a track to see each step from the file to your speakers.",
                 palette,
                 cx,
             )

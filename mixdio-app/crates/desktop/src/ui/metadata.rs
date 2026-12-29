@@ -238,7 +238,7 @@ impl MusicApp {
                 .set_description(if value.is_empty() { None } else { Some(value) });
         }
         editor.saving = true;
-        editor.message = "Saving metadata…".into();
+        editor.message = "Saving tags…".into();
         self.audio_edit_pending = true;
         let (ack, release) = mpsc::channel();
         self.send_audio(AudioCommand::ReleaseForEdit {

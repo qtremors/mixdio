@@ -5,102 +5,23 @@
 //!
 //! Everything here stays in the library database. Nothing is sent anywhere.
 
+mod calendar;
+mod tracker;
+
 use crate::library::Library;
 use anyhow::Result;
+use calendar::{civil_from_days, day_name, month_name, month_start};
 use rusqlite::params;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
 };
 
-/// Shorter encounters, such as skipping through a queue, are not worth remembering.
-const MINIMUM_SECONDS: f64 = 5.;
-/// Playback positions arrive several times a second, so a larger step is a seek.
-const LARGEST_STEP: f64 = 3.;
-/// Long tracks count as played after this much listening, even before the halfway point.
-const LONG_TRACK_SECONDS: f64 = 240.;
+pub use calendar::{age_label, time_label};
+pub use tracker::{Listen, Tracker};
+
+/// How many tracks, artists, and albums a report names.
 const RANKED: usize = 10;
-
-/// One period of listening to one track.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Listen {
-    pub song_id: i64,
-    /// Unix time when the track started.
-    pub started_at: i64,
-    /// Seconds of the track actually heard, excluding parts skipped by seeking.
-    pub seconds: f64,
-    /// Whether enough was heard to count as a play.
-    pub counted: bool,
-}
-
-/// Follows playback of the current track and decides when it counts as played: after half of it,
-/// or four minutes, whichever comes first.
-#[derive(Debug, Default)]
-pub struct Tracker {
-    current: Option<Listen>,
-    duration: f64,
-    position: f64,
-}
-
-impl Tracker {
-    /// Begin a track, returning what was heard of the previous one.
-    pub fn start(
-        &mut self,
-        song_id: i64,
-        duration: f64,
-        position: f64,
-        now: i64,
-    ) -> Option<Listen> {
-        if position > LARGEST_STEP
-            && self
-                .current
-                .as_ref()
-                .is_some_and(|current| current.song_id == song_id)
-        {
-            // The same track reloaded partway, such as after changing the output device.
-            self.position = position;
-            return None;
-        }
-        let finished = self.finish();
-        self.current = Some(Listen {
-            song_id,
-            started_at: now,
-            seconds: 0.,
-            counted: false,
-        });
-        self.duration = duration;
-        self.position = position;
-        finished
-    }
-
-    /// Follow the playback position. Returns the track the moment it counts as played.
-    pub fn advance(&mut self, position: f64) -> Option<i64> {
-        let step = position - self.position;
-        self.position = position;
-        let current = self.current.as_mut()?;
-        if !(step > 0. && step <= LARGEST_STEP) {
-            return None;
-        }
-        current.seconds += step;
-        let needed = if self.duration > 0. {
-            (self.duration / 2.).min(LONG_TRACK_SECONDS)
-        } else {
-            30.
-        };
-        if current.counted || current.seconds < needed {
-            return None;
-        }
-        current.counted = true;
-        Some(current.song_id)
-    }
-
-    /// End the current track. Returns nothing if it was barely heard.
-    pub fn finish(&mut self) -> Option<Listen> {
-        self.current
-            .take()
-            .filter(|listen| listen.counted || listen.seconds >= MINIMUM_SECONDS)
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Period {
@@ -487,165 +408,9 @@ impl Unit {
     }
 }
 
-/// A short age for a column, such as `5 h ago` or, further back, `Mar 2024`.
-pub fn age_label(time: i64, now: i64) -> String {
-    let seconds = (now - time).max(0);
-    let days = seconds / 86_400;
-    if seconds < 3600 {
-        "Just now".into()
-    } else if days == 0 {
-        format!("{} h ago", seconds / 3600)
-    } else if days < 14 {
-        format!("{} ago", crate::model::count_label(days as usize, "day"))
-    } else if days < 70 {
-        format!("{} weeks ago", days / 7)
-    } else {
-        let (year, month, _) = civil_from_days(time.div_euclid(86_400));
-        format!("{} {year}", month_name(month))
-    }
-}
-
-fn month_name(month: i64) -> &'static str {
-    const NAMES: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    NAMES[(month - 1).rem_euclid(12) as usize]
-}
-
-fn day_name(day: i64) -> String {
-    let (year, month, date) = civil_from_days(day);
-    format!("{date} {} {year}", month_name(month))
-}
-
-/// Year, month, and day of a day counted from 1970 in the proleptic Gregorian calendar.
-fn civil_from_days(days: i64) -> (i64, i64, i64) {
-    // Count from March so the leap day ends the year, in 400-year cycles of 146,097 days.
-    let shifted = days + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let date = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    (year_of_era + era * 400 + i64::from(month <= 2), month, date)
-}
-
-/// First day of a month. `month` may fall outside 1 to 12 to reach neighbouring years.
-fn month_start(year: i64, month: i64) -> i64 {
-    let year = year + (month - 1).div_euclid(12);
-    let month = (month - 1).rem_euclid(12) + 1;
-    let shifted_year = if month <= 2 { year - 1 } else { year };
-    let era = shifted_year.div_euclid(400);
-    let year_of_era = shifted_year.rem_euclid(400);
-    let shifted_month = (month + 9) % 12;
-    let day_of_year = (153 * shifted_month + 2) / 5;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
-/// `3 h 12 min`, `45 min`, or `30 s`.
-pub fn time_label(seconds: f64) -> String {
-    let seconds = seconds.max(0.).round() as u64;
-    match (seconds / 3600, seconds / 60 % 60) {
-        (0, 0) => format!("{seconds} s"),
-        (0, minutes) => format!("{minutes} min"),
-        (hours, 0) => format!("{hours} h"),
-        (hours, minutes) => format!("{hours} h {minutes} min"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn play(tracker: &mut Tracker, from: f64, to: f64) -> Option<i64> {
-        let mut counted = None;
-        let mut position = from;
-        while position < to {
-            position = (position + 0.5).min(to);
-            counted = counted.or(tracker.advance(position));
-        }
-        counted
-    }
-
-    #[test]
-    fn ages_stay_short_and_fall_back_to_the_month() {
-        const DAY: i64 = 86_400;
-        let now = 1_766_448_000; // 23 December 2025
-        for (age, label) in [
-            (-5, "Just now"),
-            (30, "Just now"),
-            (5 * 3600, "5 h ago"),
-            (DAY, "1 day ago"),
-            (13 * DAY, "13 days ago"),
-            (15 * DAY, "2 weeks ago"),
-            (100 * DAY, "Sep 2025"),
-        ] {
-            assert_eq!(super::age_label(now - age, now), label);
-        }
-    }
-
-    #[test]
-    fn half_a_track_counts_once_and_seeking_does_not() {
-        let mut tracker = Tracker::default();
-        assert_eq!(tracker.start(7, 100., 0., 1_000), None);
-        assert_eq!(play(&mut tracker, 0., 30.), None);
-        // Jumping ahead is not listening.
-        assert_eq!(tracker.advance(90.), None);
-        assert_eq!(play(&mut tracker, 90., 100.), None);
-        assert_eq!(tracker.advance(10.), None);
-        assert_eq!(play(&mut tracker, 10., 25.), Some(7));
-        assert_eq!(play(&mut tracker, 25., 60.), None);
-        let listen = tracker.finish().unwrap();
-        assert!(listen.counted);
-        assert_eq!(listen.started_at, 1_000);
-        assert!((listen.seconds - 90.).abs() < 1e-6, "{}", listen.seconds);
-        assert_eq!(tracker.finish(), None);
-    }
-
-    #[test]
-    fn long_tracks_count_after_four_minutes_and_brief_ones_are_forgotten() {
-        let mut tracker = Tracker::default();
-        tracker.start(1, 3_600., 0., 0);
-        assert_eq!(play(&mut tracker, 0., 239.), None);
-        assert_eq!(play(&mut tracker, 239., 241.), Some(1));
-        tracker.start(2, 200., 0., 0);
-        play(&mut tracker, 0., 3.);
-        assert_eq!(tracker.start(3, 200., 0., 0), None);
-        play(&mut tracker, 0., 20.);
-        let skipped = tracker.finish().unwrap();
-        assert!(!skipped.counted && skipped.song_id == 3);
-    }
-
-    #[test]
-    fn reloading_partway_continues_the_same_listen() {
-        let mut tracker = Tracker::default();
-        tracker.start(1, 100., 0., 5);
-        play(&mut tracker, 0., 40.);
-        assert_eq!(tracker.start(1, 100., 40., 60), None);
-        assert_eq!(play(&mut tracker, 40., 55.), Some(1));
-        // Starting over is a new listen.
-        let first = tracker.start(1, 100., 0., 90).unwrap();
-        assert_eq!((first.started_at, first.counted), (5, true));
-    }
-
-    #[test]
-    fn calendar_conversions_round_trip() {
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(day_name(20_809), "22 Dec 2026");
-        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
-        for (year, month) in [(1970, 1), (2000, 2), (2024, 3), (2100, 12)] {
-            assert_eq!(civil_from_days(month_start(year, month)), (year, month, 1));
-        }
-        assert_eq!(month_start(2026, -10), month_start(2025, 2));
-        assert_eq!(month_start(2026, 13), month_start(2027, 1));
-    }
 
     #[test]
     fn streaks_survive_a_silent_morning() {
@@ -654,13 +419,5 @@ mod tests {
         assert_eq!(streaks(&days, 22), (2, 3));
         assert_eq!(streaks(&days, 23), (0, 3));
         assert_eq!(streaks(&HashSet::new(), 5), (0, 0));
-    }
-
-    #[test]
-    fn listening_time_is_readable() {
-        assert_eq!(time_label(30.), "30 s");
-        assert_eq!(time_label(45. * 60.), "45 min");
-        assert_eq!(time_label(7_200.), "2 h");
-        assert_eq!(time_label(11_520.), "3 h 12 min");
     }
 }

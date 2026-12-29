@@ -58,6 +58,22 @@ fn choices(
     buttons
 }
 
+/// A plain round button with an icon. Its label is read out, and shown as a tooltip.
+pub(in crate::ui) fn round_button(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: impl Into<SharedString>,
+) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .ghost()
+        .small()
+        .rounded_full()
+        .icon(icon.size_4())
+        .accessibility_label(label.clone())
+        .tooltip(label)
+}
+
 pub(in crate::ui) fn divider(palette: theme::StudioPalette) -> Div {
     div().h(px(1.)).bg(palette.hairline)
 }

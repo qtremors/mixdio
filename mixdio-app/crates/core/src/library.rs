@@ -2,12 +2,12 @@
 // Copyright (C) 2025-2026 Tremors and contributors
 
 use crate::{
-    model::{Playlist, PlaylistEntry, Snapshot, Song, now},
+    model::{Playlist, PlaylistEntry, Snapshot, Song, TrackDetails, now},
     queue::QueueState,
     settings::Preferences,
 };
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, types::ValueRef};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+mod listed;
 mod music;
 mod paths;
 mod playlists;
@@ -30,6 +31,18 @@ pub struct Library {
 const SONG_COLUMNS: &str = "id,path,title,artist,album,album_artist,genre,year,track,disc,duration,cover,favorite,play_count,added_at,last_played,metadata";
 
 fn song_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Song> {
+    song_with_details(row, |text| {
+        text.as_str()
+            .ok()
+            .and_then(|text| serde_json::from_str(text).ok())
+            .unwrap_or_default()
+    })
+}
+
+fn song_with_details(
+    row: &rusqlite::Row<'_>,
+    details: impl FnOnce(ValueRef<'_>) -> TrackDetails,
+) -> rusqlite::Result<Song> {
     Ok(Song {
         id: row.get(0)?,
         path: decode_path(&row.get::<_, String>(1)?),
@@ -47,8 +60,12 @@ fn song_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Song> {
         play_count: row.get(13)?,
         added_at: row.get(14)?,
         last_played: row.get(15)?,
-        details: serde_json::from_str(&row.get::<_, String>(16)?).unwrap_or_default(),
+        details: details(row.get_ref(16)?),
     })
+}
+
+fn folded(text: &str) -> impl Iterator<Item = u8> {
+    text.bytes().map(|byte| byte.to_ascii_lowercase())
 }
 
 fn read_json_setting<T: serde::de::DeserializeOwned + Default>(
@@ -125,13 +142,27 @@ impl Library {
         Ok(preferences)
     }
 
+    /// A track with all that is known about it.
     pub fn get_song(&self, id: i64) -> Result<Option<Song>> {
+        self.song_with(id, song_from_row)
+    }
+
+    /// A track as it is in a snapshot.
+    pub(crate) fn get_listed_song(&self, id: i64) -> Result<Option<Arc<Song>>> {
+        self.song_with(id, listed::song)
+    }
+
+    fn song_with<T>(
+        &self,
+        id: i64,
+        read: fn(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> Result<Option<T>> {
         Ok(self
             .connection
             .query_row(
                 &format!("SELECT {SONG_COLUMNS} FROM songs WHERE id=?"),
                 [id],
-                song_from_row,
+                read,
             )
             .optional()?)
     }
@@ -141,13 +172,19 @@ impl Library {
     }
 
     fn songs(&self) -> Result<Vec<Arc<Song>>> {
-        Ok(self
+        let mut songs = self
             .connection
-            .prepare(&format!(
-                "SELECT {SONG_COLUMNS} FROM songs ORDER BY title COLLATE NOCASE,artist COLLATE NOCASE,id"
-            ))?
-            .query_map([], |row| song_from_row(row).map(Arc::new))?
-            .collect::<rusqlite::Result<Vec<_>>>()?)
+            .prepare(&format!("SELECT {SONG_COLUMNS} FROM songs"))?
+            .query_map([], listed::song)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        // Sorted here, because SQLite would copy every row with its lyrics to sort them.
+        songs.sort_by(|a, b| {
+            folded(&a.title)
+                .cmp(folded(&b.title))
+                .then_with(|| folded(&a.artist).cmp(folded(&b.artist)))
+                .then(a.id.cmp(&b.id))
+        });
+        Ok(songs)
     }
 
     /// Read everything except songs, which the caller already holds.

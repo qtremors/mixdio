@@ -34,6 +34,11 @@ impl SleepTimer {
         }
     }
 
+    /// Whether time is up before `duration` has passed.
+    pub fn ends_within(&self, now: Instant, duration: Duration) -> bool {
+        self.deadline.saturating_duration_since(now) <= duration
+    }
+
     pub fn state(
         &self,
         now: Instant,

@@ -4,7 +4,7 @@
 //! A small window with the playing track and its controls, shown instead of the main window. Both
 //! draw the same [`MusicApp`].
 
-use super::*;
+use super::{views::controls::round_button, *};
 use crate::native;
 use gpui_kit::{TitlebarOptions, WindowControlArea, WindowDecorations};
 
@@ -276,14 +276,13 @@ impl MusicApp {
                     .child(artist),
             );
         let expand = div().occlude().child(
-            Button::new("mini-expand")
-                .ghost()
-                .small()
-                .rounded_full()
-                .icon(Icon::new(IconName::Maximize).size_4())
-                .accessibility_label("Back to the full window")
-                .tooltip("Back to the full window · Ctrl+Shift+M")
-                .on_click(cx.listener(|this, _, window, cx| this.leave_mini_player(window, cx))),
+            round_button(
+                "mini-expand",
+                Icon::new(IconName::Maximize),
+                "Back to the full window",
+            )
+            .tooltip("Back to the full window · Ctrl+Shift+M")
+            .on_click(cx.listener(|this, _, window, cx| this.leave_mini_player(window, cx))),
         );
         let controls = div()
             .flex()

@@ -119,6 +119,7 @@ fn can_interrupt(command: &Command) -> bool {
             | Command::ClearListening
             | Command::CheckUp
             | Command::ReadLyrics(_)
+            | Command::ReadSong(_)
             | Command::ReadMetadata(_)
             | Command::LoadPicture(..)
             | Command::SetArtwork(..)
@@ -235,6 +236,12 @@ impl Worker {
             Command::CheckUp => {
                 self.tell(Event::CheckUp(crate::checkup::summary(&self.current.songs)))?;
             }
+            Command::ReadSong(id) => match self.library.get_song(id) {
+                Ok(Some(song)) => self.tell(Event::SongRead(Box::new(song)))?,
+                // The next snapshot shows that it is gone.
+                Ok(None) => {}
+                Err(error) => self.fail(&error)?,
+            },
             Command::Scan => self.scan()?,
             Command::AddFolderAndScan(folder) => {
                 let added = self.library.add_root(&folder);

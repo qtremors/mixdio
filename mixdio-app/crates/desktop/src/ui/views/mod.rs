@@ -7,6 +7,7 @@
 mod cards;
 mod checkup;
 pub(super) mod controls;
+mod dock;
 mod drawer;
 mod filters;
 mod folders;
@@ -21,6 +22,7 @@ mod notice;
 mod overlays;
 mod player;
 mod rows;
+pub(super) mod scroll_area;
 mod settings;
 mod sidebar;
 mod smart_mix;

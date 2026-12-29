@@ -121,10 +121,13 @@ impl Render for MusicApp {
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 // Buttons and fields keep these keys for themselves while they have the focus.
-                if this.overlay.is_some()
-                    || event.keystroke.modifiers.modified()
-                    || window.focused(cx).as_ref() != Some(&this.focus)
-                {
+                if this.overlay.is_some() || window.focused(cx).as_ref() != Some(&this.focus) {
+                    return;
+                }
+                if this.type_ahead(&event.keystroke, window, cx) {
+                    return cx.stop_propagation();
+                }
+                if event.keystroke.modifiers.modified() {
                     return;
                 }
                 match event.keystroke.key.as_str() {

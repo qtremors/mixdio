@@ -27,8 +27,8 @@ pub enum OutputMode {
 impl OutputMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Shared => "Shared (OS Mixer)",
-            Self::Exclusive => "Exclusive / Direct Rate",
+            Self::Shared => "Shared",
+            Self::Exclusive => "Exclusive",
         }
     }
 }
@@ -412,7 +412,7 @@ fn open_cpal(
     } else if mode == OutputMode::Exclusive {
         "Shared (Fallback)".into()
     } else {
-        "Shared (OS Mixer)".into()
+        "Shared".into()
     };
 
     Ok(AudioOutput {

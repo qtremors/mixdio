@@ -3,7 +3,11 @@
 
 //! The side panel: what plays next, or the lyrics.
 
-use super::{controls::*, *};
+use super::{
+    controls::*,
+    scroll_area::{list_scrollbar, page_area, scrolled},
+    *,
+};
 
 /// Height of a track in the side panel's queue.
 const DRAWER_ROW: f32 = 54.;
@@ -71,12 +75,7 @@ impl MusicApp {
                             })),
                     )
                     .child(
-                        Button::new("drawer-close")
-                            .ghost()
-                            .small()
-                            .rounded_full()
-                            .icon(Icon::new(IconName::X).size_4())
-                            .accessibility_label("Close side panel")
+                        round_button("drawer-close", Icon::new(IconName::X), "Close side panel")
                             .tooltip("Close · Esc")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.right_drawer = None;
@@ -232,7 +231,7 @@ impl MusicApp {
                     .flex_1()
                     .min_h_0()
                     .child(items)
-                    .child(Scrollbar::vertical(&self.drawer_queue_scroll)),
+                    .child(list_scrollbar(&self.drawer_queue_scroll)),
             );
         }
         // Anything dropped beside a track goes to the end.
@@ -246,18 +245,14 @@ impl MusicApp {
 
     fn drawer_lyrics(&self, cx: &mut Context<Self>) -> AnyElement {
         let synced = !self.lyric_lines.is_empty();
-        let mut col = div()
-            .id("drawer-lyrics-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .p_5()
-            .pb(px(columns::DOCK_SPACE + 16.))
+        let mut col = page_area("drawer-lyrics-scroll")
+            .px_5()
+            .pt_5()
             .flex()
             .flex_col()
             .gap_3();
 
-        if !synced && self.lyric_plain_lines.is_empty() {
+        if !self.has_lyrics() {
             col = col.child(nothing_here(
                 IconName::Mic,
                 "No lyrics for this track",
@@ -315,9 +310,7 @@ impl MusicApp {
                 );
             }
         }
-        col.track_scroll(&self.drawer_scroll)
-            .vertical_scrollbar(&self.drawer_scroll)
-            .into_any_element()
+        scrolled(col, &self.drawer_scroll).into_any_element()
     }
 
     fn render_drawer_track(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {

@@ -12,7 +12,11 @@ mod playback;
 mod shortcuts;
 mod sound;
 
-use super::{controls::*, *};
+use super::{
+    controls::*,
+    scroll_area::{page_area, scrolled},
+    *,
+};
 pub(super) use shortcuts::shortcut_list;
 
 impl MusicApp {
@@ -57,41 +61,33 @@ impl MusicApp {
             .flex()
             .flex_col()
             .child(tabs)
-            .child(
-                div()
-                    .id("settings-content")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_8()
-                    .pb(px(columns::DOCK_SPACE + 16.))
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(860.))
-                            .flex()
-                            .flex_col()
-                            .gap_5()
-                            .child(motion::enter(
-                                div().child(body),
-                                ("settings-enter", self.settings_tab as usize),
-                                self.preferences.reduce_motion,
-                            ))
-                            .child(
-                                div()
-                                    .pt_2()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(format!(
-                                        "Mixdio Studio · v{} · 100% Local & Offline · Pure-Rust Audio Pipeline",
-                                        env!("CARGO_PKG_VERSION")
-                                    )),
-                            ),
-                    )
-                    .track_scroll(&self.page_scroll)
-                    .vertical_scrollbar(&self.page_scroll),
-            )
+            .child(scrolled(
+                page_area("settings-content").child(
+                    div()
+                        .w_full()
+                        .max_w(px(860.))
+                        .flex()
+                        .flex_col()
+                        .gap_5()
+                        .child(motion::enter(
+                            div().child(body),
+                            ("settings-enter", self.settings_tab as usize),
+                            self.preferences.reduce_motion,
+                        ))
+                        .child(
+                            div()
+                                .pt_2()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!(
+                                    "Mixdio {} · Everything stays on this computer",
+                                    env!("CARGO_PKG_VERSION")
+                                )),
+                        ),
+                ),
+                &self.page_scroll,
+            ))
             .into_any_element()
     }
 }

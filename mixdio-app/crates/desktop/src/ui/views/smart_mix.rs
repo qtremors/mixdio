@@ -9,7 +9,7 @@ use mixdio_core::smart::{Query, SmartPlaylist};
 /// Tracks named in the preview.
 const PREVIEW: usize = 3;
 
-const RULES: [(&str, &str); 16] = [
+const RULES: [(&str, &str); 17] = [
     ("Favorites", "favorite:true"),
     ("Unplayed", "unplayed:true"),
     ("Added this month", "added<30d"),
@@ -21,6 +21,7 @@ const RULES: [(&str, &str); 16] = [
     ("CUE", "cue:true"),
     ("FLAC", "format:flac"),
     ("96 kHz+", "rate>=96000"),
+    ("With lyrics", "lyrics:yes"),
     ("No ReplayGain", "rg:missing"),
     ("Most played first", "sort:plays"),
     ("Newest first", "sort:added"),

@@ -2,7 +2,10 @@
 // Copyright (C) 2025-2026 Tremors and contributors
 
 //! Local lyric editing and per-track display offsets.
-use super::*;
+use super::{
+    views::scroll_area::{page_area, scrolled},
+    *,
+};
 use gpui_kit::component::input::TextareaState;
 pub(super) struct Editor {
     pub document: mixdio_core::lyrics::file::Document,
@@ -300,13 +303,7 @@ impl MusicApp {
                         "Plain lyrics".into()
                     }),
             );
-        div()
-            .id("lyric-editor")
-            .flex_1()
-            .min_h_0()
-            .px_8()
-            .pb(px(columns::DOCK_SPACE + 16.))
-            .overflow_y_scroll()
+        scrolled(page_area("lyric-editor")
             .child(
                 div()
                     .w_full()
@@ -330,7 +327,7 @@ impl MusicApp {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("Edit plain text, LRC timestamps, enhanced LRC word timing, or TTML. Saving changes this lyric sidecar only."),
+                            .child("Plain text, LRC with or without word timing, or TTML. Saving changes only the lyric file."),
                     )
                     .child(actions)
                     .when(!editor.message.is_empty(), |d| {
@@ -347,9 +344,7 @@ impl MusicApp {
                             .aria_label("Local lyric text")
                             .disabled(editor.saving),
                     ),
-            )
-            .track_scroll(&self.page_scroll)
-            .vertical_scrollbar(&self.page_scroll)
+            ), &self.page_scroll)
             .into_any_element()
     }
 }

@@ -3,7 +3,11 @@
 
 //! Listening history: totals, activity over time, and favorite music for a period.
 
-use super::{controls::segments, *};
+use super::{
+    controls::segments,
+    scroll_area::{page_area, scrolled},
+    *,
+};
 use gpui_kit::component::tooltip::Tooltip;
 use mixdio_core::listening::{Period, Ranked, Report, time_label};
 
@@ -83,17 +87,11 @@ impl MusicApp {
                     .child(self.render_rankings(&report, window, cx))
             };
         }
-        div()
-            .id("listening-content")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px_8()
-            .pb(px(columns::DOCK_SPACE + 16.))
-            .child(content)
-            .track_scroll(&self.page_scroll)
-            .vertical_scrollbar(&self.page_scroll)
-            .into_any_element()
+        scrolled(
+            page_area("listening-content").child(content),
+            &self.page_scroll,
+        )
+        .into_any_element()
     }
 
     fn render_period_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -177,13 +175,13 @@ impl MusicApp {
         for (icon, value, label, detail) in [
             (
                 IconName::Play,
-                report.plays.to_string(),
+                grouped(report.plays),
                 if report.plays == 1 { "play" } else { "plays" },
                 format!("{} skipped early", report.skips),
             ),
             (
                 IconName::Music,
-                report.tracks.to_string(),
+                grouped(report.tracks),
                 if report.tracks == 1 {
                     "track"
                 } else {

@@ -43,14 +43,14 @@ Windows builds include a per-user installer and a portable ZIP, with correspondi
 - **Open anything:** Open audio files, folders, CUE sheets, and M3U playlists from your file manager or drop them on the window. They play right away, in the library or not.
 - **Mini player:** Shrink Mixdio to a small window with artwork, controls, and seeking. On Windows it stays on top, and Mixdio can keep playing in the notification area after its window closes.
 - **Music folders:** Browse indexed directories and subfolders, play a whole subtree, or choose folders with a native picker or typed paths. Scan incrementally, watch for changes, cancel scans, and relocate folders while retaining matching records. Renamed and moved files keep their history.
-- **Playback:** Pure-Rust universal audio decoding (FLAC, ALAC, WAV, AIFF, CAF, WavPack, Monkey’s Audio, DSD `.dsf`/`.dff`, Opus, Ogg Vorbis, MP3, AAC/M4A, MKA/WebM, and single-file CUE sheets), gapless preloading, Shared/Exclusive output, Rubato Sinc resampling, 64-bit Graphic & Parametric EQ with AutoEQ `.txt` import, BS2B crossfeed, preamp, balance, and 0.5–2× speed.
+- **Playback:** Pure-Rust universal audio decoding (FLAC, ALAC, WAV, AIFF, CAF, WavPack, Monkey’s Audio, DSD `.dsf`/`.dff`, Opus, Ogg Vorbis, MP3, AAC/M4A, MKA/WebM, and single-file CUE sheets), gapless playback, crossfade, Shared/Exclusive output, Rubato Sinc resampling, 64-bit Graphic & Parametric EQ with AutoEQ `.txt` import, BS2B crossfeed, preamp, balance, and 0.5–2× speed.
 - **Queues and playlists:** Select tracks, albums, or whole pages with the mouse or keyboard, and drag them to playlists and the queue. Play next, add and reorder tracks, preserve duplicate entries, and create, rename, or delete playlists and offline Smart Mixes.
 - **Listening history:** See what you play over a week, a month, a year, or all time, with streaks, activity by day and hour, and your top tracks, artists, and albums. It stays on your device and can be turned off or cleared.
 - **Song radio:** Start a varied queue of related music from any track, and optionally keep playing similar music when a queue ends. Suggestions come only from your own library and its tags.
 - **Library check-up:** Find duplicate tracks, split albums, and missing tags or artwork, then fix them with batch editing.
 - **Resume listening:** Save your queue and position. Reopening restores playback paused.
 - **Lyrics:** Read plain lyrics, LRC, enhanced LRC word timing, common TTML timing, and millisecond ID3 SYLT. Follow or seek by line, adjust a saved per-track offset, and edit local lyric sidecars with conflict and unsaved-edit guards.
-- **Personalization:** Refined Dark Studio, true-black OLED, and Crisp Light themes, seven accents, reduced motion, artwork visibility, fullscreen playback, and keyboard shortcuts.
+- **Personalization:** Dark, black, and light themes, seven accents, reduced motion, artwork visibility, fullscreen playback, and keyboard shortcuts.
 - **Metadata editing:** Edit standard and extended tags, embedded lyrics, and artwork in each file’s supported format, or edit the tags and cover of several files together. Saving validates a temporary copy before replacing the original; library identity and curation are retained.
 - **Sleep timer:** Choose 5–90 minutes, an optional final fade, and whether to finish the current track.
 - **Portable playlists:** Import M3U/M3U8 files and export playlists with relative paths, preserving order, repeated tracks, and single tracks of CUE albums.
@@ -66,15 +66,15 @@ Windows builds include a per-user installer and a portable ZIP, with correspondi
 
 Use the **+** beside **Playlists** to create a mix, and the playlist’s **…** menu to rename or delete it. Use Play next, and reorder your queue with buttons or drag-and-drop. The **…** menu in Up Next saves the queue as a playlist, removes repeats, clears upcoming tracks, and turns Autoplay on. Removing playlists, playlist tracks, or queue tracks can be undone with Ctrl + Z. The queue and position are saved; reopening restores playback paused. Folder watching picks up changes automatically and can be disabled. Manual rescans, scan cancellation, and folder relocation are available in Music folders.
 
-Matching UTF-8 `.lrc`, `.ttml`, and `.txt` files take precedence over embedded lyrics, in that order. Timed lyrics highlight during playback; select a line to seek. **Lyrics → Edit lyrics** opens the local sidecar editor; **Save lyrics** writes only that sidecar. The timing controls delay or advance lyrics by 100 ms per step and save the offset for that track. TTML support covers clock-time paragraphs/spans and text; styling and frame/tick timing are not supported. To edit embedded tags, lyrics, or artwork, use **Edit metadata** in a track’s menu and choose **Save to file**. Music folders displays the local data directory; see [PRIVACY.md](PRIVACY.md) for storage and reset behavior.
+Matching UTF-8 `.lrc`, `.ttml`, and `.txt` files take precedence over embedded lyrics, in that order. Timed lyrics highlight during playback; select a line to seek. **Lyrics → Edit lyrics** opens the local sidecar editor; **Save lyrics** writes only that sidecar. The timing controls delay or advance lyrics by 100 ms per step and save the offset for that track. TTML support covers clock-time paragraphs/spans and text; styling and frame/tick timing are not supported. To edit embedded tags, lyrics, or artwork, use **Edit tags** in a track’s menu and choose **Save to file**. Music folders displays the local data directory; see [PRIVACY.md](PRIVACY.md) for storage and reset behavior.
 
 Home shelves scroll horizontally with their arrow controls or a horizontal gesture; vertical scrolling moves the page. Browsing positions and search queries are restored when you return. Scrolling timed lyrics pauses automatic following; choose **Resume following** to return to the current line.
 
-Choose **OLED** in **Settings → Appearance** for true-black surfaces. **Reduce motion** disables entry transitions. Open the clock button in the player for the sleep timer. Use **Import M3U** on All playlists and **Export M3U** within a playlist. Missing or unsupported import entries are reported under Music folders; valid entries retain their order. Exported relative paths require the music files to move with the playlist.
+Choose **Black** in **Settings → Appearance** for true-black surfaces. **Reduce motion** disables entry transitions. Open the clock button in the player for the sleep timer. Use **Import M3U** on All playlists and **Export M3U** within a playlist. Missing or unsupported import entries are reported under Music folders; valid entries retain their order. Exported relative paths require the music files to move with the playlist.
 
 **Browse folders** opens the indexed directory tree; **Music folders** manages scan roots and non-destructive duration/folder filters. Scans prefer embedded covers, then `cover.jpg`, `cover.png`, `folder.jpg`, or `folder.png` beside the music. Use **Artwork** on artist and playlist pages for a local image override.
 
-Click, Ctrl + click, and Shift + click select in every list and grid, and **Select** shows boxes to tick. A bar above the dock acts on the selection, and right-clicking opens the same actions. Drag a selection to a playlist in the sidebar or into Up Next. Folders, audio files, and M3U playlists can be dropped on the window. Selection is scoped to the current page and clears on navigation or a new search. In **Settings → DSP & EQ**, EQ, preamp, balance, crossfeed, and speed changes apply during playback; ReplayGain mode applies when a track starts. Gapless preloading yields to the sleep timer.
+Click, Ctrl + click, and Shift + click select in every list and grid, and **Select** shows boxes to tick. A bar above the dock acts on the selection, and right-clicking opens the same actions. Drag a selection to a playlist in the sidebar or into Up Next. Folders, audio files, and M3U playlists can be dropped on the window. Selection is scoped to the current page and clears on navigation or a new search. In **Settings → DSP & EQ**, every change applies during playback, and so does the loudness setting under **Playback**. Gapless preloading yields to the sleep timer.
 
 Use **Settings → Backup** for a `.mixdio-backup` file (legacy `.tremors-backup` archives are also accepted on restore). Restore adds playlists alongside existing ones, merges favorites and history without adding play counts twice, and optionally restores preferences. Scan your music first; map one original root to its new location if needed. Unmatched tracks are skipped and reported. Archives include local paths and custom images, exclude the music files, and are limited to 32 MiB.
 
@@ -91,7 +91,7 @@ Search ignores case and accents. Smart Mixes and search accept rules separated b
 | `duration<4m`, `duration>3:30` | Lengths |
 | `added<30d`, `lastplayed>6m` | Added in the last 30 days, or not heard for six months. Units are `d`, `w`, `m`, and `y` |
 | `favorite:true`, `unplayed:true`, `lossless:true`, `hires:true`, `dsd:true`, `cue:true` | Properties. Use `false` for the opposite |
-| `rg:missing`, `cover:missing` | Tracks without ReplayGain or artwork |
+| `rg:missing`, `cover:missing`, `lyrics:yes` | Tracks without ReplayGain, without artwork, or with lyrics |
 | `sort:plays`, `sort:-added`, `sort:random` | Order by `title`, `artist`, `album`, `year`, `added`, `lastplayed`, `plays`, `duration`, or a random order that changes daily. `-` reverses it |
 | `limit:50` | Only the first 50 |
 
@@ -110,6 +110,7 @@ Search ignores case and accents. Smart Mixes and search accept rules separated b
 | Up / Down | Move through a list |
 | Shift + Up / Down | Extend the selection |
 | Ctrl + A | Select everything listed |
+| Any letters | Go to what starts with them |
 | Enter | Play or open the selection |
 | Delete | Remove from a playlist or the queue |
 | Ctrl + F | Filter this page |

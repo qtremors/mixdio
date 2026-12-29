@@ -11,7 +11,7 @@ impl MusicApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.lyric_lines.is_empty() && self.lyric_plain_lines.is_empty() {
+        if !self.has_lyrics() {
             return self.render_empty(
                 "No lyrics for this song",
                 "Lyrics appear here when your track contains them. You can also place a matching .lrc, .ttml or .txt file beside your song.",

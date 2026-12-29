@@ -59,7 +59,7 @@ impl Issue {
             Self::Untagged => "Select tracks from one album and fill in the shared tags.",
             Self::NoTrackNumber => "These albums cannot play in order until tracks are numbered.",
             Self::NoArtwork => {
-                "Add a picture in Edit metadata, or place cover.jpg beside the music and scan."
+                "Add a picture with Edit tags, or place cover.jpg beside the music and scan."
             }
             Self::NoGenre => "Genres improve song radio and the Genres page.",
             Self::NoYear => "Years let albums sort by release and help smart mixes.",

@@ -17,7 +17,7 @@ impl MusicApp {
         };
         let themes = segments(
             "theme",
-            &["Match system", "Obsidian Dark", "Pure OLED", "Crisp Light"],
+            &["Match system", "Dark", "Black", "Light"],
             Some(current),
             |this, index, window, cx| {
                 this.preferences.follow_system = index == 0;
@@ -94,55 +94,50 @@ impl MusicApp {
             );
         }
 
-        card(
-            "Appearance & Interface",
-            "Refined surface depth, accent color, and motion preferences.",
-            palette,
-            cx,
-        )
-        .child(setting(
-            "Surface theme",
-            "Choose between Obsidian Dark, true-black OLED, or Crisp Light",
-            themes,
-            cx,
-        ))
-        .child(divider(palette))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child("Accent color"),
-                )
-                .child(accents),
-        )
-        .child(divider(palette))
-        .child(setting(
-            "Show artwork in song lists",
-            "Display album thumbnails in track tables",
-            preference(
-                "artwork-toggle",
-                self.preferences.show_artwork,
-                |preferences| &mut preferences.show_artwork,
+        card("Appearance", "Colors, artwork, and movement.", palette, cx)
+            .child(setting(
+                "Theme",
+                "Follow your system, or always use one",
+                themes,
                 cx,
-            ),
-            cx,
-        ))
-        .child(divider(palette))
-        .child(setting(
-            "Reduce motion",
-            "Disable page transitions and artwork entrance animations",
-            preference(
-                "reduce-motion",
-                self.preferences.reduce_motion,
-                |preferences| &mut preferences.reduce_motion,
+            ))
+            .child(divider(palette))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Accent color"),
+                    )
+                    .child(accents),
+            )
+            .child(divider(palette))
+            .child(setting(
+                "Show artwork in song lists",
+                "Small covers beside each track",
+                preference(
+                    "artwork-toggle",
+                    self.preferences.show_artwork,
+                    |preferences| &mut preferences.show_artwork,
+                    cx,
+                ),
                 cx,
-            ),
-            cx,
-        ))
+            ))
+            .child(divider(palette))
+            .child(setting(
+                "Reduce motion",
+                "Show pages and panels at once, without animation",
+                preference(
+                    "reduce-motion",
+                    self.preferences.reduce_motion,
+                    |preferences| &mut preferences.reduce_motion,
+                    cx,
+                ),
+                cx,
+            ))
     }
 }

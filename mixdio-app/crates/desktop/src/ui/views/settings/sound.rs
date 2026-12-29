@@ -80,8 +80,8 @@ impl MusicApp {
         }
 
         card(
-            "Headphone Crossfeed & Dynamics",
-            "BS2B acoustic crossfeed blends low frequencies naturally across stereo channels to reduce headphone listening fatigue.",
+            "Headphones and peaks",
+            "Crossfeed lets each ear hear a little of the other side, as with speakers, which makes headphones less tiring.",
             palette,
             cx,
         )
@@ -93,7 +93,7 @@ impl MusicApp {
                 |this, on, cx| this.change_effects(cx, |effects| effects.soft_limiter = on),
                 cx,
             )
-            .label("Soft-knee peak limiter (prevents digital clipping when boosting EQ)"),
+            .label("Limit peaks, so a boosted equalizer does not distort"),
         )
         .child(divider(palette))
         .child(sliders)
@@ -103,7 +103,7 @@ impl MusicApp {
                     .ghost()
                     .small()
                     .rounded_full()
-                    .label("Reset all DSP to bit-perfect bypass")
+                    .label("Reset all sound settings")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.preferences.audio_effects = Effects::default();
                         this.preferences.playback_speed = 1.;

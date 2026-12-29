@@ -28,7 +28,7 @@ impl MusicApp {
                 preferences,
                 warnings,
             } => {
-                self.status = "Library curation restored.".into();
+                self.status = "Backup restored.".into();
                 self.warnings = warnings;
                 if let Some(preferences) = preferences {
                     self.preferences = *preferences;
@@ -130,8 +130,9 @@ impl MusicApp {
                 current,
             } => {
                 self.rg_progress = Some((done, total, current.clone()));
-                self.status = format!("ReplayGain EBU R128: {done}/{total} · {current}");
+                self.status = format!("Measuring loudness: {done}/{total} · {current}");
             }
+            LibraryEvent::SongRead(song) => self.receive_song(*song),
             LibraryEvent::LyricsLoaded(document) => {
                 self.receive_lyrics(document, false, window, cx)
             }
@@ -188,6 +189,7 @@ impl MusicApp {
                 self.library_failed = Some(views::LibraryFailure { reason, copied_at });
             }
             LibraryEvent::Error(message) => {
+                self.lyrics_awaited = false;
                 self.rg_progress = None;
                 self.audio_edit_pending = false;
                 self.status = message.clone();

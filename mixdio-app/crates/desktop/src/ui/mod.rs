@@ -31,6 +31,7 @@ mod scrolling;
 mod selection;
 mod theme;
 mod timer;
+mod typing;
 mod undo;
 mod views;
 mod window_state;
@@ -55,7 +56,7 @@ use mixdio_core::{
         visible_songs,
     },
     lyrics::{active_line, parse_lrc},
-    model::{Snapshot, Song, count_label, duration_label, total_label},
+    model::{Snapshot, Song, count_label, duration_label, grouped, total_label},
     playback::{self as audio, AudioCommand, AudioEvent, AudioHandle},
     queue::Queue,
     service::{self, LibraryCommand, LibraryEvent, LibraryHandle},
@@ -172,6 +173,15 @@ pub(in crate::ui) enum RightDrawer {
     Lyrics,
 }
 
+/// Which lyrics are shown, to notice when others are needed.
+#[derive(PartialEq, Eq)]
+struct LyricsSource {
+    song: i64,
+    /// Times of the music file and of the lyrics beside it, which change with an edit.
+    file: (u64, u64),
+    exist: bool,
+}
+
 struct MusicApp {
     /// Wakes the interface. See `runtime::clock`.
     signal: Signal,
@@ -190,6 +200,7 @@ struct MusicApp {
     timer_finish_track: bool,
     timer_fade: bool,
     timer_label: String,
+    typed: typing::Typed,
     timer_gain: f32,
     page_revision: usize,
     paths: AppPaths,
@@ -244,9 +255,11 @@ struct MusicApp {
     _subscriptions: Vec<Subscription>,
     queue: Queue,
     generation: u64,
-    prepared_next: Option<audio::NextTrack>,
+    prepared_next: Option<audio::Track>,
     audio_edit_pending: bool,
     next_token: u64,
+    /// How many tracks may be passed over because they cannot be played.
+    may_skip: usize,
     sound: audio_settings::Controls,
     is_playing: bool,
     loading: bool,
@@ -312,7 +325,9 @@ struct MusicApp {
     dock_color: motion::Blend,
     lyrics_scroll: ListState,
     lyric_plain_lines: Arc<Vec<String>>,
-    lyrics_source: Option<(i64, String)>,
+    lyrics_source: Option<LyricsSource>,
+    /// The library was asked for the lyrics and did not answer yet.
+    lyrics_awaited: bool,
     lyric_follow: bool,
     /// Whether timing and editing controls are shown with the lyrics.
     lyric_tools: bool,

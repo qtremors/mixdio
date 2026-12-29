@@ -206,6 +206,7 @@ impl MusicApp {
             #[cfg(windows)]
             tray: None,
             selection: Default::default(),
+            typed: Default::default(),
             metadata: None,
             batch_editor: None,
             lyric_editor: None,
@@ -268,6 +269,7 @@ impl MusicApp {
             prepared_next: None,
             audio_edit_pending: false,
             next_token: 0,
+            may_skip: 0,
             sound: audio_settings::Controls::new(window, cx),
             is_playing: false,
             loading: false,
@@ -317,6 +319,7 @@ impl MusicApp {
             lyrics_scroll,
             lyric_plain_lines: Arc::new(Vec::new()),
             lyrics_source: None,
+            lyrics_awaited: false,
             lyric_follow: true,
             lyric_tools: false,
             lyric_index: None,

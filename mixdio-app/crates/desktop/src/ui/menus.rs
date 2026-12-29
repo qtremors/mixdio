@@ -63,7 +63,7 @@ fn track_entries(song: &Song, place: Place, movable: bool, current: bool) -> Vec
         vec![
             entry("Edit tags", Act::EditTags),
             entry("Edit lyrics", Act::EditLyrics),
-            entry("Scan ReplayGain", Act::ReplayGain),
+            entry("Measure loudness", Act::ReplayGain),
             entry("Track details", Act::Details),
         ],
     ]
@@ -133,7 +133,7 @@ fn collection_entries(page: &Page, custom_artwork: bool) -> Vec<Vec<Entry>> {
             groups.push(go);
             groups.push(vec![
                 entry("Edit album tags", Act::EditTags),
-                entry("Scan ReplayGain", Act::ReplayGain),
+                entry("Measure loudness", Act::ReplayGain),
             ]);
         }
         Page::Artist(_) => {
@@ -162,7 +162,7 @@ fn collection_entries(page: &Page, custom_artwork: bool) -> Vec<Vec<Entry>> {
         }
         Page::Folder(_) => groups.push(vec![
             entry("Open in file manager", Act::Reveal),
-            entry("Scan ReplayGain", Act::ReplayGain),
+            entry("Measure loudness", Act::ReplayGain),
         ]),
         _ => {}
     }
@@ -187,7 +187,7 @@ fn selection_entries(removable: Option<&'static str>) -> Vec<Vec<Entry>> {
         keep,
         vec![
             entry("Edit tags together", Act::EditTags),
-            entry("Scan ReplayGain", Act::ReplayGain),
+            entry("Measure loudness", Act::ReplayGain),
         ],
     ]
 }

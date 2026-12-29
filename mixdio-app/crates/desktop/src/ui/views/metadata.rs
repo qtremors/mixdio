@@ -2,7 +2,10 @@
 // Copyright (C) 2025-2026 Tremors and contributors
 
 //! A dedicated, scrollable metadata editor for local audio files.
-use super::*;
+use super::{
+    scroll_area::{page_area, scrolled},
+    *,
+};
 use crate::ui::file_tasks::FileTask;
 use mixdio_core::metadata::PictureType;
 
@@ -22,7 +25,7 @@ impl MusicApp {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Could not open file metadata"),
+                            .child("Could not read the tags of this file"),
                     )
                     .child(
                         div()
@@ -52,10 +55,7 @@ impl MusicApp {
                     )
                     .into_any_element();
             }
-            return div()
-                .px_8()
-                .child("Opening file metadata…")
-                .into_any_element();
+            return div().px_8().child("Reading tags…").into_any_element();
         };
         let id = editor.document.song_id;
         let saving = editor.saving;
@@ -281,13 +281,7 @@ impl MusicApp {
                     }),
             );
         let palette = self.studio_palette();
-        let body = div()
-            .id("metadata-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px_8()
-            .pb(px(columns::DOCK_SPACE + 16.))
+        let body = scrolled(page_area("metadata-scroll")
             .child(
                 div()
                     .w_full()
@@ -321,7 +315,7 @@ impl MusicApp {
                                         .bg(palette.pill)
                                         .text_xs()
                                         .child(
-                                            "This track has a local lyric sidecar. It takes priority over embedded lyrics during playback.",
+                                            "This track has a lyric file beside it, which is shown instead of the lyrics in the file.",
                                         ),
                                 )
                             })
@@ -398,9 +392,7 @@ impl MusicApp {
                             .text_color(cx.theme().muted_foreground)
                             .child("Available fields depend on the file format. Audio properties are read-only. Playback pauses if this track is open or preloaded while saving."),
                     ),
-            )
-            .track_scroll(&self.page_scroll)
-            .vertical_scrollbar(&self.page_scroll);
+            ), &self.page_scroll);
         div()
             .flex_1()
             .min_h_0()

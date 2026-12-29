@@ -5,27 +5,50 @@
 
 use super::*;
 
+/// Lengths to choose from, in seconds.
+const CROSSFADES: [(&str, u8); 5] = [("Off", 0), ("3 s", 3), ("5 s", 5), ("8 s", 8), ("12 s", 12)];
+
 impl MusicApp {
     pub(super) fn render_settings_playback(&self, cx: &mut Context<Self>) -> Div {
         let palette = self.studio_palette();
         let rg_status = if let Some((done, total, current)) = &self.rg_progress {
-            format!("Scanning {done}/{total} · {current}")
+            format!("Measuring {done}/{total} · {current}")
         } else {
-            "Computes ITU-R BS.1770 / EBU R128 loudness (-18 LUFS) & 4× true peak offline and writes standard ReplayGain 2.0 tags.".into()
+            "Listens through every album (EBU R128) and stores ReplayGain tags in the files".into()
         };
 
         let playback_card = card(
-            "Playback & ReplayGain",
-            "Control gapless preloading and offline loudness normalization.",
+            "Playback",
+            "How tracks follow each other, and how loud they are.",
             palette,
             cx,
         )
         .child(setting(
             "Gapless playback",
-            "Pre-decode the next local track in the queue for sample-accurate transitions",
+            "Let the next track begin exactly where this one ends",
             switch("gapless-playback", self.preferences.gapless, |this, on, _| { this.preferences.gapless = on;
                     this.persist_modes();
                     this.sync_preload(); }, cx),
+            cx,
+        ))
+        .child(divider(palette))
+        .child(setting(
+            "Crossfade",
+            "Fade each track into the next. Tracks that follow each other on an album stay as they are",
+            segments(
+                "crossfade",
+                &CROSSFADES.map(|(label, _)| label),
+                CROSSFADES
+                    .iter()
+                    .position(|(_, seconds)| *seconds == self.preferences.crossfade),
+                |this, index, _, _| {
+                    this.preferences.crossfade = CROSSFADES[index].1;
+                    this.persist_modes();
+                    this.sync_preload();
+                },
+                palette,
+                cx,
+            ),
             cx,
         ))
         .child(divider(palette))
@@ -46,26 +69,27 @@ impl MusicApp {
         })
         .child(divider(palette))
         .child(setting(
-            "Normalize with ReplayGain",
-            "Apply embedded ReplayGain track/album loudness tags with peak limiting",
+            "Even out loudness",
+            "Play all tracks about equally loud, using the loudness stored in their tags",
             switch("replaygain-toggle", self.preferences.replay_gain, |this, on, _| { this.preferences.replay_gain = on;
                     this.persist_modes();
-                    this.sync_preload();
-                    this.status = "ReplayGain applies on the next track start.".into(); }, cx),
+                    this.sync_loudness(); }, cx),
             cx,
         ))
         .child(divider(palette))
         .child(setting(
-            "Prefer album ReplayGain",
-            "Preserve intended track-to-track dynamics across full albums",
+            "Keep albums as they are mixed",
+            "Quiet tracks of an album stay quieter than loud ones",
             switch("album-replaygain", self.preferences.album_replay_gain, |this, on, _| { this.preferences.album_replay_gain = on;
                     this.persist_modes();
-                    this.sync_preload(); }, cx),
+                    this.sync_loudness(); }, cx)
+            .disabled(!self.preferences.replay_gain),
             cx,
-        ))
+        )
+        .opacity(if self.preferences.replay_gain { 1. } else { 0.6 }))
         .child(divider(palette))
         .child(setting(
-            "Offline EBU R128 ReplayGain scanner",
+            "Measure loudness",
             &rg_status,
             Button::new("scan-all-replaygain")
                 .small()
@@ -73,16 +97,16 @@ impl MusicApp {
                 .rounded_full()
                 .px_4()
                 .label(if self.rg_progress.is_some() {
-                    "Scanning…"
+                    "Measuring…"
                 } else {
-                    "Scan library albums"
+                    "Measure library"
                 })
                 .disabled(
                     self.scanning || self.rg_progress.is_some() || self.snapshot.songs.is_empty(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.library.cancel.store(false, Ordering::Relaxed);
-                    this.status = "Analyzing ReplayGain (EBU R128)…".into();
+                    this.status = "Measuring loudness…".into();
                     this.send_library(LibraryCommand::ScanReplayGain {
                         song_ids: Vec::new(),
                         album_mode: true,
@@ -121,7 +145,7 @@ impl MusicApp {
         ));
 
         let shortcuts = card(
-            "Keyboard Shortcuts",
+            "Keyboard shortcuts",
             "Press F1 or ? anywhere to see these.",
             palette,
             cx,

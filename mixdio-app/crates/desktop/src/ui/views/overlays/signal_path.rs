@@ -25,7 +25,7 @@ impl MusicApp {
                                 .size_5()
                                 .text_color(cx.theme().primary),
                         )
-                        .child(dialog_title("Audio Signal Path")),
+                        .child(dialog_title("Audio signal path")),
                 )
                 .when_some(self.signal_path.as_ref(), |d, sp| {
                     let (badge, fg, bg) = if sp.bit_perfect {
@@ -148,7 +148,7 @@ impl MusicApp {
             if let Some(rg_db) = sp.replay_gain_db {
                 chain = chain.child(connector()).child(stage_node(
                     IconName::Gauge,
-                    "REPLAYGAIN (EBU R128)",
+                    "LOUDNESS",
                     format!("{rg_db:+.2} dB applied (peak-protected)"),
                     palette.emerald,
                     palette.emerald_bg,
@@ -156,7 +156,7 @@ impl MusicApp {
             }
 
             let dsp_desc = if sp.dsp_stages.is_empty() {
-                "Bypassed — zero-touch direct pass".to_owned()
+                "Off, samples pass unchanged".to_owned()
             } else {
                 format!("64-bit float · {}", sp.dsp_stages.join(" → "))
             };
@@ -179,7 +179,7 @@ impl MusicApp {
             let resampler_desc = sp
                 .resampler
                 .clone()
-                .unwrap_or_else(|| "Bypassed — native sample rate matched".to_owned());
+                .unwrap_or_else(|| "Not needed, the sample rates match".to_owned());
             chain = chain.child(connector()).child(stage_node(
                 IconName::Cpu,
                 "SAMPLE RATE CONVERSION",
@@ -206,7 +206,7 @@ impl MusicApp {
             );
             chain = chain.child(connector()).child(stage_node(
                 IconName::Headphones,
-                "OUTPUT DEVICE (DAC)",
+                "OUTPUT DEVICE",
                 out_desc,
                 if sp.exclusive {
                     palette.gold
@@ -258,7 +258,7 @@ impl MusicApp {
                     .py_4()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Start playing a track to inspect live source codec, DSP chain, resampler, and DAC output telemetry."),
+                    .child("Play a track to see each step from the file to your speakers."),
             );
         }
         dialog

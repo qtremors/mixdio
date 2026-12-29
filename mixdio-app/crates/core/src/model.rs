@@ -41,7 +41,10 @@ pub struct TrackDetails {
     pub channels: Option<u8>,
     pub bit_depth: Option<u8>,
     pub format: String,
+    /// Empty in a list of tracks, like most of the tags. See [`TrackDetails::shorten`].
     pub lyrics: String,
+    #[serde(skip)]
+    pub has_lyrics: bool,
     pub tags: std::collections::BTreeMap<String, String>,
     pub composer: String,
     pub label: String,
@@ -51,6 +54,26 @@ pub struct TrackDetails {
     pub cue_audio_path: Option<PathBuf>,
     pub cue_start_secs: Option<f64>,
     pub cue_end_secs: Option<f64>,
+}
+
+impl TrackDetails {
+    /// Drop the long texts that only one track at a time is asked for. With them, a large library
+    /// would take many times the memory. The database keeps them.
+    pub(crate) fn shorten(&mut self) {
+        self.has_lyrics = !self.lyrics.trim().is_empty();
+        self.lyrics = String::new();
+        if self.composer.is_empty()
+            && let Some(composer) = self.tags.remove("Composer")
+        {
+            self.composer = composer;
+        }
+        self.tags.retain(|name, _| name.starts_with("ReplayGain"));
+    }
+
+    /// Whether [`TrackDetails::shorten`] makes use of a tag.
+    pub(crate) fn is_listed_tag(name: &str) -> bool {
+        name == "Composer" || name.starts_with("ReplayGain")
+    }
 }
 
 /// Split multi-value tag strings (`A; B`, `A / B`, `A, B` when semicolon/slash used) into trimmed distinct names.
@@ -100,6 +123,21 @@ impl Song {
 
     pub fn is_cue_track(&self) -> bool {
         self.details.cue_audio_path.is_some()
+    }
+
+    /// Whether this is the track right after another on the same album.
+    pub fn follows_on_album(&self, before: &Song) -> bool {
+        !self.album.is_empty()
+            && self.album == before.album
+            && self.album_artist == before.album_artist
+            && match (before.track, self.track) {
+                (Some(before_track), Some(track)) if self.disc == before.disc => {
+                    track == before_track + 1
+                }
+                // The first track of the next disc.
+                (_, Some(1)) => self.disc == before.disc.map(|disc| disc + 1),
+                _ => false,
+            }
     }
 
     pub fn is_lossless(&self) -> bool {
@@ -293,7 +331,21 @@ pub fn total_label(seconds: f64) -> String {
 
 /// Format the regular plurals used by library collection labels.
 pub fn count_label(count: usize, noun: &str) -> String {
-    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{} {noun}{plural}", grouped(count))
+}
+
+/// A number with its thousands set apart, such as `12,500`.
+pub fn grouped(number: usize) -> String {
+    let digits = number.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
 }
 
 /// The end of a message about a finished operation: nothing, or `, 2 warnings`.
@@ -306,7 +358,19 @@ pub fn warning_suffix(count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{total_label, warning_suffix};
+    use super::{grouped, total_label, warning_suffix};
+
+    #[test]
+    fn thousands_are_set_apart() {
+        for (number, text) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1,000"),
+            (1_234_567, "1,234,567"),
+        ] {
+            assert_eq!(grouped(number), text);
+        }
+    }
 
     #[test]
     fn warnings_are_only_mentioned_when_there_are_any() {

@@ -107,12 +107,12 @@ impl MusicApp {
         let restore = Button::new("apply-restore")
             .primary()
             .rounded_full()
-            .label("Restore curation")
+            .label("Restore")
             .disabled(self.scanning)
             .on_click(cx.listener(|this, _, window, cx| {
                 if let Some(restore) = this.restore_request(cx) {
                     this.send_library(LibraryCommand::RestoreBackup(Box::new(restore)));
-                    this.status = "Restoring library curation…".into();
+                    this.status = "Restoring the backup…".into();
                     this.close_overlay(window, cx);
                     cx.notify();
                 }
@@ -125,7 +125,7 @@ impl MusicApp {
                 div()
                     .text_xl()
                     .font_weight(FontWeight::EXTRA_BOLD)
-                    .child("Restore library curation"),
+                    .child("Restore a backup"),
             )
             .child(
                 div()

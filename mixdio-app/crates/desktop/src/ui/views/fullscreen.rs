@@ -4,7 +4,7 @@
 //! Fullscreen: artwork and controls in one half, lyrics in the other. Without lyrics, the artwork
 //! takes the middle.
 
-use super::*;
+use super::{controls::round_button, *};
 
 /// Room below the artwork for the title, seek bar, controls, and volume, and around the whole.
 const CONTROLS_HEIGHT: f32 = 300.;
@@ -17,7 +17,7 @@ impl MusicApp {
     ) -> AnyElement {
         let light = self.preferences.light_theme;
         let tint = self.active_artwork_tint(cx);
-        let has_lyrics = !self.lyric_lines.is_empty() || !self.lyric_plain_lines.is_empty();
+        let has_lyrics = self.has_lyrics();
         let viewport = window.viewport_size();
         let half = f32::from(viewport.width) * if has_lyrics { 0.5 } else { 1. };
         let cover_size = (f32::from(viewport.height) - CONTROLS_HEIGHT)
@@ -77,16 +77,13 @@ impl MusicApp {
                     })
                     .when(has_lyrics, |d| d.child(self.lyric_tools_button(cx)))
                     .child(
-                        Button::new("exit-fullscreen")
-                            .ghost()
-                            .small()
-                            .rounded_full()
-                            .icon(Icon::new(IconName::Minimize).size_4())
-                            .accessibility_label("Exit fullscreen")
-                            .tooltip("Exit fullscreen · Esc")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.fullscreen(window, cx)),
-                            ),
+                        round_button(
+                            "exit-fullscreen",
+                            Icon::new(IconName::Minimize),
+                            "Exit fullscreen",
+                        )
+                        .tooltip("Exit fullscreen · Esc")
+                        .on_click(cx.listener(|this, _, window, cx| this.fullscreen(window, cx))),
                     ),
             );
         motion::enter(root, "fullscreen-enter", self.preferences.reduce_motion)

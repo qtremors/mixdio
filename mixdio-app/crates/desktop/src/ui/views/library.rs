@@ -3,26 +3,7 @@
 
 //! Page-specific empty states and virtualized collection galleries and tables.
 
-use super::*;
-
-/// A list's scrollbar that stays clear of the dock floating over the end of the list. Lists inside
-/// the page margin move it out to the window's edge, away from their buttons.
-fn list_scrollbar(handle: &UniformListScrollHandle) -> Div {
-    let base = handle.0.borrow().base_handle.clone();
-    // The track is this much shorter than the view, and so is the length it stands for.
-    let length = base.max_offset().y + base.bounds().size.height - px(columns::DOCK_SPACE);
-    div()
-        .absolute()
-        .top_0()
-        .right_0()
-        .bottom(px(columns::DOCK_SPACE))
-        .w(px(16.))
-        .child(
-            Scrollbar::vertical(handle)
-                .viewport_from_layout()
-                .scroll_size(size(px(16.), length)),
-        )
-}
+use super::{scroll_area::list_scrollbar, *};
 
 impl MusicApp {
     pub(in crate::ui) fn render_content(

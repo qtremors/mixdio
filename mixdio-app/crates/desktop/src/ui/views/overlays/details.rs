@@ -5,32 +5,101 @@
 
 use super::*;
 
+/// What to show about a track, as far as it is known.
+fn facts(song: &Song) -> Vec<(&'static str, String)> {
+    let details = &song.details;
+    let tag = |names: [&str; 2]| {
+        names
+            .iter()
+            .find_map(|name| details.tags.get(*name))
+            .cloned()
+    };
+    // Parts that are known, with a dash when none is.
+    let join = |parts: Vec<Option<String>>| {
+        let known: Vec<_> = parts.into_iter().flatten().collect();
+        if known.is_empty() {
+            "—".to_owned()
+        } else {
+            known.join(" · ")
+        }
+    };
+    let rate = if details.is_dsd {
+        let rate = details.dsd_rate.unwrap_or(2_822_400);
+        Some(format!("{:.2} MHz (DSD)", f64::from(rate) / 1_000_000.))
+    } else {
+        details
+            .sample_rate
+            .map(|rate| format!("{} kHz", f64::from(rate) / 1000.))
+    };
+    let channels = details.channels.map(|channels| match channels {
+        1 => "Mono".to_owned(),
+        2 => "Stereo".to_owned(),
+        many => format!("{many} channels"),
+    });
+    let size = (details.file_size > 0)
+        .then(|| format!("{:.1} MiB", details.file_size as f64 / 1_048_576.));
+    let genre = song.genre.trim();
+    let mut facts = vec![
+        ("Format", details.format.clone()),
+        ("Sample rate", join(vec![rate])),
+        (
+            "Bit depth and channels",
+            join(vec![
+                details.bit_depth.map(|depth| format!("{depth}-bit")),
+                channels,
+            ]),
+        ),
+        (
+            "Bitrate and size",
+            join(vec![
+                details.bitrate.map(|rate| format!("{rate} kbps")),
+                size,
+            ]),
+        ),
+        (
+            "Loudness of the track",
+            tag(["ReplayGain track", "ReplayGainTrackGain"])
+                .unwrap_or_else(|| "Not measured".into()),
+        ),
+        (
+            "Loudness of the album",
+            tag(["ReplayGain album", "ReplayGainAlbumGain"])
+                .unwrap_or_else(|| "Not measured".into()),
+        ),
+        (
+            "Place and year",
+            join(vec![
+                song.track.map(|track| format!("Track {track}")),
+                song.disc.map(|disc| format!("Disc {disc}")),
+                song.year.map(|year| year.to_string()),
+            ]),
+        ),
+        (
+            "Genre and plays",
+            join(vec![
+                (!genre.is_empty()).then(|| genre.to_owned()),
+                Some(count_label(song.play_count as usize, "play")),
+            ]),
+        ),
+    ];
+    if !details.composer.is_empty() {
+        facts.push(("Composer", details.composer.clone()));
+    }
+    let label = format!("{} {}", details.label, details.catalog_number);
+    if !label.trim().is_empty() {
+        facts.push(("Label and catalog number", label.trim().to_owned()));
+    }
+    facts
+}
+
 impl MusicApp {
     pub(super) fn details_dialog(&self, song: Song, cx: &mut Context<Self>) -> Dialog {
         let mut dialog = Dialog::new();
         let palette = self.studio_palette();
-        let fmt_opt = |value: Option<u32>, suffix: &str| match value {
-            Some(v) => format!("{v}{suffix}"),
-            None => "—".to_owned(),
-        };
         let badge = song.format_badge();
         let hires = song.is_hires();
         let is_cue = song.is_cue_track();
         let mono = cx.theme().mono_font_family.clone();
-        let rg_track = song
-            .details
-            .tags
-            .get("ReplayGain track")
-            .or_else(|| song.details.tags.get("ReplayGainTrackGain"))
-            .cloned()
-            .unwrap_or_else(|| "Not scanned".into());
-        let rg_album = song
-            .details
-            .tags
-            .get("ReplayGain album")
-            .or_else(|| song.details.tags.get("ReplayGainAlbumGain"))
-            .cloned()
-            .unwrap_or_else(|| "—".into());
         let spec_cell = |label: &str, value: String| {
             div().w(relative(0.5)).px_1().pb_2().child(
                 div()
@@ -59,72 +128,11 @@ impl MusicApp {
             )
         };
 
-        let mut specs = div()
-            .flex()
-            .flex_wrap()
-            .mx_neg_1()
-            .child(spec_cell("Format", song.details.format.clone()))
-            .child(spec_cell(
-                "Sample Rate",
-                if song.details.is_dsd {
-                    format!(
-                        "{:.2} MHz (DSD)",
-                        song.details.dsd_rate.unwrap_or(2_822_400) as f64 / 1_000_000.0
-                    )
-                } else {
-                    fmt_opt(song.details.sample_rate, " Hz")
-                },
-            ))
-            .child(spec_cell(
-                "Bit Depth & Channels",
-                format!(
-                    "{} · {}",
-                    fmt_opt(song.details.bit_depth.map(u32::from), "-bit"),
-                    fmt_opt(song.details.channels.map(u32::from), " ch")
-                ),
-            ))
-            .child(spec_cell(
-                "Bitrate & Size",
-                format!(
-                    "{} · {:.1} MiB",
-                    fmt_opt(song.details.bitrate, " kbps"),
-                    song.details.file_size as f64 / 1048576.
-                ),
-            ))
-            .child(spec_cell("ReplayGain (Track)", rg_track))
-            .child(spec_cell("ReplayGain (Album)", rg_album))
-            .child(spec_cell(
-                "Track / Disc / Year",
-                format!(
-                    "#{} · Disc {} · {}",
-                    fmt_opt(song.track, ""),
-                    fmt_opt(song.disc, ""),
-                    fmt_opt(song.year, "")
-                ),
-            ))
-            .child(spec_cell(
-                "Genre & Plays",
-                format!(
-                    "{} · {} plays",
-                    if song.genre.trim().is_empty() {
-                        "—"
-                    } else {
-                        song.genre.as_str()
-                    },
-                    song.play_count
-                ),
-            ));
-        if !song.details.composer.is_empty() {
-            specs = specs.child(spec_cell("Composer", song.details.composer.clone()));
-        }
-        if !song.details.label.is_empty() || !song.details.catalog_number.is_empty() {
-            specs = specs.child(spec_cell(
-                "Label / Catalog",
-                format!("{} {}", song.details.label, song.details.catalog_number)
-                    .trim()
-                    .to_owned(),
-            ));
-        }
+        let specs = div().flex().flex_wrap().mx_neg_1().children(
+            facts(&song)
+                .into_iter()
+                .map(|(label, value)| spec_cell(label, value)),
+        );
 
         dialog = dialog
             .child(
@@ -189,12 +197,12 @@ impl MusicApp {
                         .small()
                         .rounded_full()
                         .px_4()
-                        .label("Edit metadata")
+                        .label("Edit tags")
                         .disabled(is_cue || song.is_outside())
                         .tooltip(if is_cue {
-                            "CUE virtual tracks are defined by their .cue sheet"
+                            "The .cue sheet names this track"
                         } else {
-                            "Edit tags & embedded artwork"
+                            "Edit tags and artwork"
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_metadata(id, window, cx)
@@ -204,11 +212,11 @@ impl MusicApp {
                     Button::new("details-scan-rg")
                         .small()
                         .rounded_full()
-                        .label("Scan ReplayGain")
+                        .label("Measure loudness")
                         .disabled(self.rg_progress.is_some() || song.is_outside())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.library.cancel.store(false, Ordering::Relaxed);
-                            this.status = format!("Scanning ReplayGain for {title_for_rg}…");
+                            this.status = format!("Measuring the loudness of {title_for_rg}…");
                             this.send_library(LibraryCommand::ScanReplayGain {
                                 song_ids: vec![id],
                                 album_mode: false,
@@ -234,7 +242,7 @@ impl MusicApp {
                         .text_xs()
                         .font_weight(FontWeight::BOLD)
                         .text_color(cx.theme().muted_foreground)
-                        .child("RAW FILE TAGS"),
+                        .child("TAGS IN THE FILE"),
                 );
             for (key, value) in song.details.tags {
                 raw_tags = raw_tags.child(

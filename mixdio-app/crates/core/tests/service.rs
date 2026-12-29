@@ -277,8 +277,16 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
         .commands
         .send(LibraryCommand::SaveLyrics(document))
         .unwrap();
-    let saved = snapshot(&handle);
-    assert!(saved.songs[0].details.lyrics.contains("Worker"));
+    assert!(snapshot(&handle).songs[0].details.has_lyrics);
+    handle.commands.send(LibraryCommand::ReadSong(id)).unwrap();
+    let whole = loop {
+        if let LibraryEvent::SongRead(song) =
+            handle.events.recv_timeout(Duration::from_secs(5)).unwrap()
+        {
+            break song;
+        }
+    };
+    assert!(whole.details.lyrics.contains("Worker"));
     assert!(music.with_extension("lrc").is_file());
     handle
         .commands

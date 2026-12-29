@@ -9,8 +9,8 @@ impl MusicApp {
     pub(super) fn render_settings_backup(&self, cx: &mut Context<Self>) -> Div {
         let palette = self.studio_palette();
         card(
-            "Local Curation Backup & Restore",
-            "Export playlists, smart mixes, favorites, play history, DSP/EQ presets, and custom artwork into a portable archive. Your audio files stay untouched.",
+            "Backup",
+            "Save playlists, smart mixes, favorites, play history, sound settings, and custom artwork in one file. Your audio files are not included.",
             palette,
             cx,
         )
@@ -35,7 +35,7 @@ impl MusicApp {
                     Button::new("restore-curation")
                         .small()
                         .rounded_full()
-                        .label("Review & restore backup…")
+                        .label("Restore a backup…")
                         .disabled(self.picking_file || self.scanning)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.pick_file(file_tasks::FileTask::RestoreBackup);

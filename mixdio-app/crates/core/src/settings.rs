@@ -49,6 +49,8 @@ pub struct Preferences {
     pub replay_gain: bool,
     pub album_replay_gain: bool,
     pub gapless: bool,
+    /// Seconds in which one track fades into the next. 0 is off.
+    pub crossfade: u8,
     /// Continue with similar music when the queue runs out.
     pub autoplay: bool,
     /// Keep playing in the notification area when the window is closed.
@@ -105,6 +107,7 @@ impl Default for Preferences {
             replay_gain: false,
             album_replay_gain: false,
             gapless: true,
+            crossfade: 0,
             autoplay: false,
             close_to_tray: false,
             remember_listening: true,
@@ -124,6 +127,8 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub const LONGEST_CROSSFADE: u8 = 12;
+
     pub fn normalize_excluded_folder(path: &std::path::Path) -> Option<PathBuf> {
         if path.as_os_str().is_empty() {
             return None;
@@ -146,6 +151,7 @@ impl Preferences {
         for offset in self.lyric_offsets.values_mut() {
             *offset = (*offset).clamp(-10_000, 10_000);
         }
+        self.crossfade = self.crossfade.min(Self::LONGEST_CROSSFADE);
         self.adopt_older_sorts();
         self
     }

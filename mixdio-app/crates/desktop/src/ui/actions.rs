@@ -186,7 +186,7 @@ impl MusicApp {
                 } else {
                     self.library.cancel.store(false, Ordering::Relaxed);
                     self.status = format!(
-                        "Scanning ReplayGain for {}…",
+                        "Measuring the loudness of {}…",
                         count_label(song_ids.len(), "track")
                     );
                     self.send_library(LibraryCommand::ScanReplayGain {
@@ -197,6 +197,8 @@ impl MusicApp {
             }
             Act::Details => {
                 if let Target::Track(song, _) = target {
+                    // Its remaining tags follow in a moment.
+                    self.send_library(LibraryCommand::ReadSong(song.id));
                     self.open_overlay(Overlay::Details(Box::new((**song).clone())), window, cx);
                 }
             }

@@ -6,14 +6,16 @@
 //! The track being decoded can be ahead of the one being heard, because a following track joins
 //! the same buffer without a gap. Everything reported concerns the one being heard.
 
+mod source;
+
 use super::{
-    decoder::UniversalDecoder,
     effects::Effects,
     output::{AudioOutput, OutputMode, Sound},
-    resampler::{ResamplerQuality, SincResampler, remix_channels},
+    resampler::ResamplerQuality,
     *,
 };
 use anyhow::Result;
+use source::{BLOCK, Leaving, Source, Target, is_changed};
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -23,117 +25,13 @@ use std::{
 const REST_AFTER: Duration = Duration::from_secs(3);
 /// How often the buffer is topped up, which leaves most of it as a reserve for a busy system.
 const TOP_UP: Duration = Duration::from_millis(100);
-/// Frames decoded at once.
-const BLOCK: usize = 2048;
 /// Closest together that positions and warnings about clipping are reported.
 const POSITION_EVERY: Duration = Duration::from_millis(40);
 const CLIPPING_EVERY: Duration = Duration::from_secs(1);
 
-/// A track being decoded.
-struct Source {
-    track: NextTrack,
-    decoder: UniversalDecoder,
-    duration: Option<Duration>,
-    resampler: Option<SincResampler>,
-    /// The decoder has nothing left. The resampler can still hold the end of the track.
-    ended: bool,
-}
-
-/// What the device converts to.
-#[derive(Clone, Copy)]
-struct Target {
-    rate: u32,
-    channels: u16,
-    speed: f32,
-    quality: ResamplerQuality,
-}
-
-impl Source {
-    fn open(track: NextTrack) -> Result<Self> {
-        let decoder =
-            UniversalDecoder::open_segment(&track.path, track.segment_start, track.segment_end)?;
-        Ok(Self {
-            duration: decoder.total_duration(),
-            track,
-            decoder,
-            resampler: None,
-            ended: false,
-        })
-    }
-
-    fn seek(&mut self, position: Duration) -> Result<()> {
-        self.decoder.seek(position)?;
-        self.ended = false;
-        if let Some(resampler) = &mut self.resampler {
-            resampler.reset();
-        }
-        Ok(())
-    }
-
-    fn convert_for(&mut self, target: Target) -> Result<()> {
-        let rate = self.decoder.sample_rate();
-        self.resampler = (rate != target.rate || is_changed(target.speed))
-            .then(|| {
-                SincResampler::new(
-                    target.channels as usize,
-                    rate,
-                    target.rate,
-                    target.speed,
-                    target.quality,
-                )
-            })
-            .transpose()?;
-        Ok(())
-    }
-
-    /// Decode the next block for the device, or mark the end of the track.
-    fn read(&mut self, channels: u16, raw: &mut Vec<f32>, out: &mut Vec<f32>) {
-        out.clear();
-        let source_channels = self.decoder.channels() as usize;
-        let channels = channels as usize;
-        while !self.ended {
-            if let Some(resampler) = &mut self.resampler
-                && resampler.available() > 0
-            {
-                out.extend_from_slice(resampler.take(BLOCK * channels));
-                return;
-            }
-            let count = self.decoder.read_samples(raw, BLOCK * source_channels);
-            if count == 0 {
-                self.ended = true;
-                return;
-            }
-            remix_channels(&raw[..count], source_channels, channels, out);
-            if self.track.gain != 1. {
-                out.iter_mut().for_each(|sample| *sample *= self.track.gain);
-            }
-            let Some(resampler) = &mut self.resampler else {
-                return;
-            };
-            resampler.push_input(out);
-            out.clear();
-            if let Err(error) = resampler.process_available() {
-                log::error!("Could not convert the sample rate: {error:#}");
-                self.ended = true;
-            }
-        }
-    }
-
-    /// The end of the track that is still in the resampler.
-    fn flush(&mut self, out: &mut Vec<f32>) {
-        out.clear();
-        if let Some(resampler) = &mut self.resampler {
-            if let Err(error) = resampler.finish() {
-                log::error!("Could not finish a track: {error:#}");
-            }
-            out.extend_from_slice(resampler.take(usize::MAX / 2));
-        }
-    }
-}
-
 /// The track being heard.
 struct Heard {
-    track: NextTrack,
+    track: Track,
     duration: Option<Duration>,
     seconds: f64,
 }
@@ -142,12 +40,24 @@ struct Heard {
 struct Handover {
     /// Frames to play before it begins.
     frames: u64,
-    track: NextTrack,
+    track: Track,
     duration: Option<Duration>,
 }
 
-fn is_changed(speed: f32) -> bool {
-    (speed - 1.).abs() > 1e-4
+/// What is to blame when a track cannot start.
+enum LoadError {
+    Track(anyhow::Error),
+    Output(anyhow::Error),
+}
+
+fn why_unplayable(path: &Path, error: &anyhow::Error) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy();
+    if path.exists() {
+        format!("Cannot play {name}: {error:#}")
+    } else {
+        format!("Cannot find {name}. It was moved, or its drive is not connected.")
+    }
 }
 
 fn safe_gain(gain: f32) -> f32 {
@@ -171,7 +81,7 @@ fn same_audio_path(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether both play the same part of the same file.
-fn same_audio(a: &NextTrack, b: &NextTrack) -> bool {
+fn same_audio(a: &Track, b: &Track) -> bool {
     same_audio_path(&a.path, &b.path)
         && a.segment_start == b.segment_start
         && a.segment_end == b.segment_end
@@ -186,6 +96,8 @@ struct Player {
     source: Option<Source>,
     heard: Option<Heard>,
     handover: Option<Handover>,
+    /// The track before, while it fades out.
+    leaving: Option<Leaving>,
     /// The following track, opened and waiting for the end of this one.
     prepared: Option<Source>,
 
@@ -199,6 +111,7 @@ struct Player {
 
     raw: Vec<f32>,
     block: Vec<f32>,
+    leaving_block: Vec<f32>,
     reported_path: SignalPath,
     reported_position: Instant,
     reported_clipping: Instant,
@@ -240,6 +153,7 @@ impl Player {
             source: None,
             heard: None,
             handover: None,
+            leaving: None,
             prepared: None,
             volume: 0.7,
             fade: 1.,
@@ -250,6 +164,7 @@ impl Player {
             quality: ResamplerQuality::default(),
             raw: Vec::new(),
             block: Vec::new(),
+            leaving_block: Vec::new(),
             reported_path: SignalPath::default(),
             reported_position: now,
             reported_clipping: now,
@@ -315,6 +230,7 @@ impl Player {
         self.source = None;
         self.heard = None;
         self.handover = None;
+        self.leaving = None;
         self.prepared = None;
     }
 
@@ -334,26 +250,13 @@ impl Player {
     fn handle(&mut self, command: AudioCommand) {
         match command {
             AudioCommand::Load {
-                song_id,
-                path,
                 generation,
+                mut track,
                 start,
-                gain,
-                replay_gain_db,
-                segment_start,
-                segment_end,
             } => {
                 self.generation = generation;
-                let track = NextTrack {
-                    song_id,
-                    path,
-                    gain: safe_gain(gain),
-                    replay_gain_db,
-                    segment_start,
-                    segment_end,
-                    token: 0,
-                };
-                let path = track.path.clone();
+                track.gain = safe_gain(track.gain);
+                let (song_id, path) = (track.song_id, track.path.clone());
                 match self.load(track, start) {
                     Ok(duration) => {
                         self.send(AudioEvent::Loaded {
@@ -368,7 +271,15 @@ impl Player {
                         if let Some(out) = &self.output {
                             out.ring.clear(false);
                         }
-                        self.fail(format!("Cannot play {}: {error:#}", path.display()), true);
+                        match error {
+                            LoadError::Track(error) => self.send(AudioEvent::Unplayable {
+                                generation,
+                                reason: why_unplayable(&path, &error),
+                            }),
+                            LoadError::Output(error) => {
+                                self.fail(format!("Cannot use this output: {error:#}"), true);
+                            }
+                        }
                     }
                 }
             }
@@ -411,6 +322,27 @@ impl Player {
                     self.convert_again();
                 }
             }
+            AudioCommand::TrackGain {
+                song_id,
+                gain,
+                replay_gain_db,
+            } => {
+                let gain = safe_gain(gain);
+                if let Some(heard) = &mut self.heard
+                    && heard.track.song_id == song_id
+                    && heard.track.gain != gain
+                {
+                    heard.track.gain = gain;
+                    heard.track.replay_gain_db = replay_gain_db;
+                    if self.handover.is_none()
+                        && let Some(source) = &mut self.source
+                    {
+                        source.track = heard.track.clone();
+                    }
+                    // What is buffered still has the old loudness.
+                    self.convert_again();
+                }
+            }
             AudioCommand::Pause => self.set_paused(true),
             AudioCommand::Resume => self.set_paused(false),
             AudioCommand::Seek(position) => {
@@ -447,9 +379,13 @@ impl Player {
                 let _ = done.send(());
             }
             AudioCommand::ReleaseForEdit { path, ack } => {
-                let holds = |track: &NextTrack| same_audio_path(&track.path, &path);
+                let holds = |track: &Track| same_audio_path(&track.path, &path);
                 let released = self.source.as_ref().is_some_and(|s| holds(&s.track))
-                    || self.heard.as_ref().is_some_and(|heard| holds(&heard.track));
+                    || self.heard.as_ref().is_some_and(|heard| holds(&heard.track))
+                    || self
+                        .leaving
+                        .as_ref()
+                        .is_some_and(|l| holds(&l.source.track));
                 if released {
                     self.forget_track();
                     self.silence();
@@ -484,7 +420,7 @@ impl Player {
         }
     }
 
-    fn load(&mut self, track: NextTrack, start: Duration) -> Result<Option<Duration>> {
+    fn load(&mut self, track: Track, start: Duration) -> Result<Option<Duration>, LoadError> {
         // The next track is usually open already.
         let prepared = self
             .prepared
@@ -496,13 +432,16 @@ impl Player {
                 source.track = track;
                 source
             }
-            None => Source::open(track)?,
+            None => Source::open(track).map_err(LoadError::Track)?,
         };
         if !start.is_zero() {
-            source.seek(start)?;
+            source.seek(start).map_err(LoadError::Track)?;
         }
-        self.open_device(source.decoder.sample_rate(), source.decoder.channels())?;
-        source.convert_for(self.target())?;
+        self.open_device(source.decoder.sample_rate(), source.decoder.channels())
+            .map_err(LoadError::Output)?;
+        source
+            .convert_for(self.target())
+            .map_err(LoadError::Track)?;
         if let Some(out) = &self.output {
             out.ring.clear(!start.is_zero());
             out.ring.set_paused(false);
@@ -518,7 +457,7 @@ impl Player {
         Ok(duration)
     }
 
-    fn prepare(&mut self, track: Option<NextTrack>) {
+    fn prepare(&mut self, track: Option<Track>) {
         self.prepared = None;
         let Some(mut track) = track else {
             return;
@@ -526,12 +465,8 @@ impl Player {
         track.gain = safe_gain(track.gain);
         match Source::open(track) {
             Ok(source) => self.prepared = Some(source),
-            Err(error) => {
-                self.fail(
-                    format!("Next track could not be preloaded: {error:#}"),
-                    false,
-                );
-            }
+            // It fails again when it is its turn, which is early enough to say so.
+            Err(error) => log::warn!("Could not prepare the next track: {error:#}"),
         }
     }
 
@@ -623,13 +558,17 @@ impl Player {
         let Some(heard) = &mut self.heard else {
             return Ok(());
         };
+        self.leaving = None;
         if self.handover.is_some() {
             // The next track is being decoded already, so return to this one.
             let mut source = Source::open(heard.track.clone())?;
             source.seek(position)?;
             self.handover = None;
-            self.prepared = None;
-            self.source = Some(source);
+            // It is needed again when this one ends.
+            self.prepared = self.source.replace(source).and_then(|mut next| {
+                next.resampler = None;
+                next.seek(Duration::ZERO).is_ok().then_some(next)
+            });
             let target = self.target();
             if let Some(source) = &mut self.source {
                 source.convert_for(target)?;
@@ -706,21 +645,88 @@ impl Player {
     }
 
     fn fill(&mut self) {
-        while let (Some(source), Some(out)) = (&mut self.source, &self.output) {
+        while let (Some(_), Some(out)) = (&self.source, &self.output) {
             let room = BLOCK * usize::from(out.info.channels);
             if out.ring.free_samples() < room {
                 return;
             }
-            if source.ended && !self.join_next() {
-                return;
+            if !self.fade_to_next() && self.source.as_ref().is_some_and(|source| source.ended) {
+                self.leaving = None;
+                if !self.join_next() {
+                    return;
+                }
             }
             let (Some(source), Some(out)) = (&mut self.source, &self.output) else {
                 return;
             };
-            source.read(out.info.channels, &mut self.raw, &mut self.block);
-            out.ring.set_boosted(source.track.gain > 1.);
+            let channels = out.info.channels;
+            source.read(channels, &mut self.raw, &mut self.block);
+            // Two tracks at once can be louder than either.
+            out.ring
+                .set_boosted(source.track.gain > 1. || self.leaving.is_some());
+            if let Some(leaving) = &mut self.leaving
+                && !leaving.mix(
+                    &mut self.block,
+                    channels,
+                    &mut self.raw,
+                    &mut self.leaving_block,
+                )
+            {
+                self.leaving = None;
+            }
             out.ring.push(&self.block);
         }
+    }
+
+    /// Begin the following track over the end of this one, once that is near enough. From then on
+    /// it is the one that counts, and this one only fades away.
+    fn fade_to_next(&mut self) -> bool {
+        let target = self.target();
+        let (Some(source), Some(out), Some(next)) = (&self.source, &self.output, &self.prepared)
+        else {
+            return false;
+        };
+        let wanted = next.track.crossfade;
+        let suits = !wanted.is_zero()
+            && !source.ended
+            && self.handover.is_none()
+            && self.leaving.is_none()
+            // An exclusive device plays one rate at a time.
+            && (self.mode != OutputMode::Exclusive
+                || next.decoder.sample_rate() == target.rate);
+        // A short track is not over before the one ahead of it.
+        let longest = next.duration.map_or(wanted, |all| wanted.min(all / 2));
+        let Some(length) = source
+            .left(self.speed)
+            .filter(|left| suits && *left <= longest && !left.is_zero())
+        else {
+            return false;
+        };
+        let frames = out.ring.waiting_frames();
+        let (Some(mut next), Some(source)) = (self.prepared.take(), self.source.take()) else {
+            return false;
+        };
+        if let Err(error) = next.convert_for(target) {
+            self.source = Some(source);
+            self.fail(format!("Next track could not be played: {error:#}"), false);
+            return false;
+        }
+        self.leaving = Some(Leaving::new(
+            source,
+            (length.as_secs_f64() * f64::from(target.rate)) as u64,
+        ));
+        self.follow_with(next, frames);
+        true
+    }
+
+    /// Decode `next` from now on. It is heard once the frames before it were played.
+    fn follow_with(&mut self, next: Source, frames: u64) {
+        self.handover = Some(Handover {
+            frames,
+            track: next.track.clone(),
+            duration: next.duration,
+        });
+        self.source = Some(next);
     }
 
     /// Let the following track join the buffer behind the end of this one.
@@ -758,12 +764,7 @@ impl Player {
                 return false;
             }
         }
-        self.handover = Some(Handover {
-            frames,
-            track: next.track.clone(),
-            duration: next.duration,
-        });
-        self.source = Some(next);
+        self.follow_with(next, frames);
         true
     }
 
@@ -798,7 +799,7 @@ impl Player {
                 self.report_path();
                 self.fill();
             }
-            Err(error) => {
+            Err(LoadError::Track(error) | LoadError::Output(error)) => {
                 log::error!("Could not continue with the next track: {error:#}");
                 self.forget_track();
                 self.send(AudioEvent::Finished {
@@ -853,6 +854,7 @@ impl Player {
             dsp_stages.insert(0, format!("64-bit FIR DSD→PCM ({rate:.1} kHz)"));
         }
         let bit_perfect = !info.is_dsd
+            && self.leaving.is_none()
             && !resampled
             && info.channels == out.info.channels
             && (source.track.gain - 1.).abs() < 1e-4

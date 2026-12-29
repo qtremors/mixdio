@@ -9,21 +9,21 @@ impl MusicApp {
     pub(super) fn render_settings_library(&self, cx: &mut Context<Self>) -> Div {
         let palette = self.studio_palette();
         let lib_card = card(
-            "Library Monitoring & Formats",
-            "Supports FLAC, ALAC, WAV, AIFF, CAF, WavPack (.wv), Monkey's Audio (.ape), DSD (.dsf/.dff), Opus, Ogg Vorbis, MP3/MP2/MP1, AAC/M4A, MKA/WebM, and CUE sheets.",
+            "Music folders",
+            "Plays FLAC, ALAC, WAV, AIFF, CAF, WavPack (.wv), Monkey's Audio (.ape), DSD (.dsf/.dff), Opus, Ogg Vorbis, MP3/MP2/MP1, AAC/M4A, MKA/WebM, and CUE sheets.",
             palette,
             cx,
         )
         .child(setting(
-            "Automatically watch music folders",
-            "Detect added, modified, or removed audio files and CUE sheets in the background",
+            "Watch music folders",
+            "Notice new, changed, and removed files as they happen",
             preference("watch-toggle", self.preferences.watch_folders, |preferences| &mut preferences.watch_folders, cx),
             cx,
         ))
         .child(divider(palette))
         .child(setting(
-            "Manage music folders & exclusions",
-            "Add folders, relocate drives, or configure minimum track duration filters",
+            "Manage music folders",
+            "Add or move folders, and leave out short tracks",
             Button::new("goto-folders")
                 .small()
                 .rounded_full()
@@ -48,24 +48,24 @@ impl MusicApp {
         ))
         .child(divider(palette))
         .child(setting(
-            "Clean unused artwork cache",
-            "Remove orphaned thumbnail PNGs from the local cover cache",
+            "Clean up artwork",
+            "Remove stored covers that no track uses anymore",
             Button::new("clean-covers")
                 .small()
                 .rounded_full()
-                .label("Clean cache")
+                .label("Clean up")
                 .disabled(self.scanning)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.send_library(LibraryCommand::CleanArtwork);
-                    this.status = "Unused artwork cleanup requested.".into();
+                    this.status = "Cleaning up artwork…".into();
                     cx.notify();
                 })),
             cx,
         ));
 
         let reset_card = card(
-            "Reset Library Database",
-            "Clears indexed tracks, playlists, favorites, and play history. Your audio files on disk are never deleted.",
+            "Reset library",
+            "Forgets all tracks, playlists, favorites, and play history. Your audio files are never deleted.",
             palette,
             cx,
         )

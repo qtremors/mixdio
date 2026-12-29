@@ -91,7 +91,7 @@ impl MusicApp {
                     |this, on, cx| this.change_effects(cx, |effects| effects.enabled = on),
                     cx,
                 )
-                .label("Enable 64-bit Equalizer"),
+                .label("Equalizer"),
             )
             .child(
                 div()
@@ -100,7 +100,7 @@ impl MusicApp {
                     .gap_2()
                     .child(segments(
                         "equalizer-mode",
-                        &["10-Band Graphic", "Parametric (PEQ)"],
+                        &["Graphic, 10 bands", "Parametric"],
                         MODES.iter().position(|mode| *mode == effects.mode),
                         |this, index, _, cx| {
                             this.change_effects(cx, |effects| effects.mode = MODES[index]);
@@ -113,7 +113,7 @@ impl MusicApp {
                             .small()
                             .rounded_full()
                             .icon(Icon::new(IconName::Download).size_3())
-                            .label("Import AutoEQ .txt")
+                            .label("Import AutoEq preset…")
                             .disabled(self.picking_file)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.pick_file(file_tasks::FileTask::ImportAutoEq);
@@ -240,7 +240,7 @@ impl MusicApp {
                     .text_xs()
                     .text_color(cx.theme().foreground)
                     .child(format!(
-                        "Loaded AutoEQ Profile: {} ({} filters)",
+                        "AutoEq preset loaded: {} ({} filters)",
                         fx.parametric_profile,
                         fx.parametric.len()
                     )),
@@ -440,16 +440,16 @@ impl MusicApp {
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child("FREQUENCY RESPONSE · 64-BIT BIQUAD")
+                    .child("FREQUENCY RESPONSE")
                     .child(if fx.is_bit_perfect_bypass() {
-                        "Bit-Perfect Bypass"
+                        "Off"
                     } else if fx.enabled {
                         match fx.mode {
-                            EqMode::Graphic => "Graphic EQ Active",
-                            EqMode::Parametric => "Parametric EQ Active",
+                            EqMode::Graphic => "Graphic",
+                            EqMode::Parametric => "Parametric",
                         }
                     } else {
-                        "EQ Off"
+                        "Off"
                     }),
             )
             .child(

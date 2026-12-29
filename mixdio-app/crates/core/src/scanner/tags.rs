@@ -162,6 +162,7 @@ fn read_song_in(path: &Path, covers: &Path, surroundings: &Surroundings) -> Resu
                 .flatten()
                 .or_else(|| tag.and_then(embedded_lyrics))
                 .unwrap_or_default(),
+            has_lyrics: false,
             tags: KEPT_TAGS
                 .iter()
                 .filter_map(|(name, key)| Some(((*name).into(), tag?.get_string(*key)?.into())))

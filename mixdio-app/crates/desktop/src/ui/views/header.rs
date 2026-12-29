@@ -3,7 +3,10 @@
 
 //! Streamlined studio top bar and editorial collection / page headers.
 
-use super::{controls::segments, *};
+use super::{
+    controls::{round_button, segments},
+    *,
+};
 
 impl MusicApp {
     pub(in crate::ui) fn play_songs(
@@ -74,18 +77,16 @@ impl MusicApp {
             .child(div().flex_1())
             .when(!self.snapshot.roots.is_empty(), |d| {
                 d.child(
-                    Button::new("toolbar-rescan")
-                        .ghost()
-                        .small()
-                        .rounded_full()
-                        .icon(Icon::new(IconName::FolderSync).size_4())
-                        .accessibility_label("Rescan music folders")
-                        .tooltip("Rescan music folders")
-                        .disabled(self.scanning)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.start_scan();
-                            cx.notify();
-                        })),
+                    round_button(
+                        "toolbar-rescan",
+                        Icon::new(IconName::FolderSync),
+                        "Rescan music folders",
+                    )
+                    .disabled(self.scanning)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.start_scan();
+                        cx.notify();
+                    })),
                 )
             })
             .child(
@@ -137,7 +138,7 @@ impl MusicApp {
                 if !self.initialized {
                     String::new()
                 } else if self.snapshot.songs.is_empty() {
-                    "Offline studio library".to_owned()
+                    "Your music, on this computer".to_owned()
                 } else {
                     format!(
                         "{} · {} · {} lossless",
@@ -164,22 +165,22 @@ impl MusicApp {
             ),
             Page::Albums => format!("{} in library", count_label(self.rows.len(), "album")),
             Page::Artists => format!("{} in library", count_label(self.rows.len(), "artist")),
-            Page::Genres => format!("{} indexed", count_label(self.rows.len(), "genre")),
+            Page::Genres => count_label(self.rows.len(), "genre"),
             Page::Playlists => format!(
                 "{} curated locally",
                 count_label(self.snapshot.playlists.len(), "playlist")
             ),
             Page::Favorites => format!("{track_count} · {}", total_label(total)),
             Page::Recent => format!("{track_count} · Recently imported"),
-            Page::LyricsEditor(_) => "Plain, LRC, enhanced word-timed LRC, or TTML sidecar".into(),
+            Page::LyricsEditor(_) => "Plain text, LRC, or TTML in a file beside the track".into(),
             Page::Metadata(_) => "Native file tags & embedded artwork".into(),
             Page::BatchMetadata(ids) => count_label(ids.len(), "track"),
             Page::RecentlyPlayed => format!("{track_count} · Listening history"),
             Page::MostPlayed => format!("{track_count} · Most played"),
-            Page::FolderBrowser => "Directory hierarchy across your indexed roots".into(),
+            Page::FolderBrowser => "Your music as it is stored on disk".into(),
             Page::Folder(path) => path.display().to_string(),
             Page::Folders => "Indexed music folders, exclusions, and scan diagnostics".into(),
-            Page::Settings => "Audio output, 64-bit DSP, playback, and appearance".into(),
+            Page::Settings => "Sound, playback, library, and appearance".into(),
             Page::Listening => "What you play, kept only on this computer".into(),
             Page::CheckUp => {
                 "Tags and files worth a look. Checking never changes your music.".into()

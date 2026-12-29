@@ -19,6 +19,7 @@ pub(in crate::ui) fn shortcut_list(palette: theme::StudioPalette, cx: &App) -> D
         ("Ctrl + R", "Repeat"),
         ("Ctrl + D", "Favorite the playing track"),
         ("Up / Down", "Move through a list"),
+        ("Any letters", "Go to what starts with them"),
         ("Enter", "Play or open the selection"),
         ("Ctrl or Shift + click", "Select several"),
         ("Shift + Up / Down", "Extend the selection"),

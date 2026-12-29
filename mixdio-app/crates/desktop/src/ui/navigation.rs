@@ -294,7 +294,7 @@ impl MusicApp {
     pub(in crate::ui) fn page_title(&self, page: &Page) -> String {
         match page {
             Page::LyricsEditor(_) => "Edit local lyrics".into(),
-            Page::Metadata(_) => "Edit metadata".into(),
+            Page::Metadata(_) => "Edit tags".into(),
             Page::BatchMetadata(_) => "Edit tags together".into(),
             Page::RecentlyPlayed => "Recently played".into(),
             Page::Home => "Home".into(),

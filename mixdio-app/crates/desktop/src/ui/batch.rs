@@ -4,7 +4,10 @@
 //! Editing the tags of several files together. Fields start with what the files share, and only
 //! those that were changed are written, so nothing is lost where files differ.
 
-use super::*;
+use super::{
+    views::scroll_area::{page_area, scrolled},
+    *,
+};
 use mixdio_core::metadata::BatchMetadataPatch;
 use std::collections::BTreeSet;
 
@@ -411,17 +414,11 @@ impl MusicApp {
             .child(cover)
             .child(div().flex().flex_wrap().mx_neg_2().children(fields))
             .child(buttons);
-        div()
-            .id("batch-metadata-scroll")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px_8()
-            .pb(px(columns::DOCK_SPACE + 16.))
-            .child(card)
-            .track_scroll(&self.page_scroll)
-            .vertical_scrollbar(&self.page_scroll)
-            .into_any_element()
+        scrolled(
+            page_area("batch-metadata-scroll").child(card),
+            &self.page_scroll,
+        )
+        .into_any_element()
     }
 }
 
