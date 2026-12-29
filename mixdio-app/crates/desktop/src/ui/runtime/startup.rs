@@ -86,26 +86,7 @@ impl MusicApp {
                     )
                 {
                     let query = state.read(cx).value().to_string();
-                    if query == this.query {
-                        return;
-                    }
-                    if !query.trim().is_empty() && this.page != Page::Search {
-                        this.remember_scroll();
-                        if this.history.len() >= 100 {
-                            this.history.remove(0);
-                        }
-                        this.history.push(this.page.clone());
-                        this.future.clear();
-                        this.page = Page::Search;
-                        this.restore_scroll();
-                        this.page_revision += 1;
-                    }
-                    this.selection.clear();
-                    this.query = query;
-                    this.table_scroll = UniformListScrollHandle::new();
-                    this.gallery_scroll = UniformListScrollHandle::new();
-                    this.rebuild();
-                    cx.notify();
+                    this.search_for(query, cx);
                 }
             }),
             cx.subscribe_in(&filter_input, window, |this, state, event, _, cx| {
@@ -206,6 +187,8 @@ impl MusicApp {
             #[cfg(windows)]
             tray: None,
             selection: Default::default(),
+            popup: None,
+            popup_closing: false,
             typed: Default::default(),
             metadata: None,
             batch_editor: None,

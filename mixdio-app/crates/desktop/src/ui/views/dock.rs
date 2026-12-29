@@ -87,7 +87,7 @@ impl MusicApp {
                 queue_index: self.queue.current_index(),
                 playlist: None,
             };
-            self.track_menu(song, place, false, cx)
+            MenuOf::track(song, place, false)
         });
         let playing = current.is_some();
         let artist_page = current
@@ -175,7 +175,7 @@ impl MusicApp {
             );
 
         match menu {
-            Some(menu) => left.context_menu(menu).into_any_element(),
+            Some(menu) => popup::with_menu(left, menu, false, cx).into_any_element(),
             None => left.into_any_element(),
         }
     }

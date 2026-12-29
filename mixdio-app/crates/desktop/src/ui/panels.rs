@@ -93,12 +93,18 @@ pub(super) fn show<V: Render>(
     window: &Window,
 ) -> AnyElement {
     if window.is_a11y_active() {
-        let mut holder = div();
-        *holder.style() = style;
-        holder.child(region.clone()).into_any_element()
+        show_anew(region, style)
     } else {
         region.clone().cached(style).into_any_element()
     }
+}
+
+/// Show a region that draws with every frame. Regions inside it can still be reused, which they
+/// cannot inside one from [`show`]. Scrolling it leaves the regions beside it alone.
+pub(super) fn show_anew<V: Render>(region: &Entity<V>, style: StyleRefinement) -> AnyElement {
+    let mut holder = div();
+    *holder.style() = style;
+    holder.child(region.clone()).into_any_element()
 }
 
 pub(super) struct Panels {
@@ -225,9 +231,7 @@ impl MusicApp {
                 .since
                 .is_some_and(|since| since.elapsed() < ENTER);
         if entering {
-            let mut holder = div();
-            *holder.style() = style;
-            holder.child(cell).into_any_element()
+            show_anew(&cell, style)
         } else {
             show(&cell, style, window)
         }

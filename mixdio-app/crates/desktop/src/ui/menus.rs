@@ -5,7 +5,7 @@
 
 use super::*;
 
-type Entry = (SharedString, Act);
+pub(super) type Entry = (SharedString, Act);
 
 fn entry(label: impl Into<SharedString>, act: Act) -> Entry {
     (label.into(), act)
@@ -192,110 +192,127 @@ fn selection_entries(removable: Option<&'static str>) -> Vec<Vec<Entry>> {
     ]
 }
 
-impl MusicApp {
-    /// A menu that applies its entries to a target. Entries are worked out when it opens, because
-    /// every visible row has a menu and hardly any are used.
-    fn menu_of<E: Fn(&Self) -> Vec<Vec<Entry>> + Clone + 'static>(
-        target: Target,
-        entries: E,
-        cx: &mut Context<Self>,
-    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static + use<E>
-    {
-        let view = cx.entity().downgrade();
-        move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
-            let groups = view
-                .upgrade()
-                .map_or_else(Vec::new, |view| entries(view.read(cx)));
-            let mut menu = menu.scrollable(true).max_h(px(520.));
-            for (index, group) in groups.into_iter().enumerate() {
-                if index > 0 {
-                    menu = menu.separator();
-                }
-                for (label, act) in group {
-                    let (view, target) = (view.clone(), target.clone());
-                    menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            this.act(act.clone(), &target, window, cx);
-                        });
-                    }));
-                }
-            }
-            menu
+/// What a menu is about. Its entries are worked out when it opens, because every visible row has a
+/// menu and hardly any are used. An entry that is part of a larger selection speaks for all of it.
+#[derive(Clone)]
+pub(super) enum MenuOf {
+    Track {
+        song: Arc<Song>,
+        place: Place,
+        selected: bool,
+    },
+    Collection {
+        page: Page,
+        selected: bool,
+    },
+    Selection,
+}
+
+impl MenuOf {
+    pub fn track(song: &Arc<Song>, place: Place, selected: bool) -> Self {
+        Self::Track {
+            song: Arc::clone(song),
+            place,
+            selected,
         }
     }
 
-    /// Menu of a track. A track that is part of a larger selection speaks for all of it.
-    pub(in crate::ui) fn track_menu(
-        &self,
-        song: &Arc<Song>,
-        place: Place,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static + use<>
-    {
-        let several = selected && self.selection.len() > 1;
-        let song = Arc::clone(song);
-        let target = if several {
-            Target::Selection
-        } else {
-            Target::Track(Arc::clone(&song), place)
-        };
-        let entries = move |this: &Self| {
-            if several {
-                return selection_entries(this.removable_label());
-            }
-            // The queue always has its own order, wherever its tracks are shown.
-            let movable =
-                place.queue_index.is_some() || (place.playlist.is_some() && this.can_reorder());
-            let current = match place.queue_index {
-                Some(index) => this.queue.current_index() == Some(index),
-                None => this
-                    .queue
-                    .current()
-                    .is_some_and(|other| other.id == song.id),
-            };
-            let current = current && this.is_playing;
-            if song.is_outside() {
-                outside_entries(&song, place, current)
-            } else {
-                track_entries(&song, place, movable, current)
-            }
-        };
-        Self::menu_of(target, entries, cx)
+    pub fn collection(page: &Page, selected: bool) -> Self {
+        Self::Collection {
+            page: page.clone(),
+            selected,
+        }
     }
 
-    pub(in crate::ui) fn collection_menu(
-        &self,
-        page: &Page,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static + use<>
-    {
-        let several = selected && self.selection.len() > 1;
-        let page = page.clone();
-        let target = if several {
-            Target::Selection
-        } else {
-            Target::Collection(page.clone())
-        };
-        let entries = move |this: &Self| {
-            if several {
-                return selection_entries(this.removable_label());
+    /// The same menu, or that of everything selected if this is only one of several.
+    pub fn resolved(&self, app: &MusicApp) -> Self {
+        match self {
+            Self::Track { selected: true, .. } | Self::Collection { selected: true, .. }
+                if app.selection.len() > 1 =>
+            {
+                Self::Selection
             }
-            let artwork = &this.snapshot.artwork;
-            let custom = actions::artwork_key(&page).is_some_and(|key| artwork.contains_key(&key));
-            collection_entries(&page, custom)
-        };
-        Self::menu_of(target, entries, cx)
+            menu => menu.clone(),
+        }
     }
 
-    pub(in crate::ui) fn selection_menu(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static + use<>
-    {
-        let entries = |this: &Self| selection_entries(this.removable_label());
-        Self::menu_of(Target::Selection, entries, cx)
+    pub fn target(self) -> Target {
+        match self {
+            Self::Track { song, place, .. } => Target::Track(song, place),
+            Self::Collection { page, .. } => Target::Collection(page),
+            Self::Selection => Target::Selection,
+        }
+    }
+
+    pub fn entries(&self, app: &MusicApp) -> Vec<Vec<Entry>> {
+        match self {
+            Self::Track { song, place, .. } => {
+                // The queue always has its own order, wherever its tracks are shown.
+                let movable =
+                    place.queue_index.is_some() || (place.playlist.is_some() && app.can_reorder());
+                let current = match place.queue_index {
+                    Some(index) => app.queue.current_index() == Some(index),
+                    None => app.queue.current().is_some_and(|other| other.id == song.id),
+                };
+                let current = current && app.is_playing;
+                if song.is_outside() {
+                    outside_entries(song, *place, current)
+                } else {
+                    track_entries(song, *place, movable, current)
+                }
+            }
+            Self::Collection { page, .. } => {
+                let artwork = &app.snapshot.artwork;
+                let custom =
+                    actions::artwork_key(page).is_some_and(|key| artwork.contains_key(&key));
+                collection_entries(page, custom)
+            }
+            Self::Selection => selection_entries(app.removable_label()),
+        }
+    }
+}
+
+/// Fill a menu with entries that apply to a target.
+pub(super) fn fill(
+    mut menu: PopupMenu,
+    groups: Vec<Vec<Entry>>,
+    target: &Target,
+    view: &WeakEntity<MusicApp>,
+) -> PopupMenu {
+    for (index, group) in groups.into_iter().enumerate() {
+        if index > 0 {
+            menu = menu.separator();
+        }
+        for (label, act) in group {
+            let (view, target) = (view.clone(), target.clone());
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.act(act.clone(), &target, window, cx);
+                });
+            }));
+        }
+    }
+    menu
+}
+
+impl MusicApp {
+    /// The menu of an entry of the current list.
+    pub(super) fn menu_of_entry(&self, index: usize) -> Option<MenuOf> {
+        let row = self.listed().get(index)?;
+        let selected = self.selection.contains(row);
+        match row {
+            Row::Song {
+                song,
+                entry,
+                queue_index,
+            } => Some(MenuOf::track(
+                song,
+                self.place_of(*entry, *queue_index),
+                selected,
+            )),
+            Row::Group { page, .. } => Some(MenuOf::collection(page, selected)),
+            Row::Heading(_) => None,
+        }
     }
 
     /// What removing means on this page, if anything.

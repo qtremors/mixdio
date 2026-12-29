@@ -4,6 +4,7 @@
 //! Building blocks that several pages share, so that they look and behave alike.
 
 use super::*;
+use gpui_kit::component::tooltip::Tooltip;
 use std::rc::Rc;
 
 /// What a control does with the entry or value that was chosen.
@@ -72,6 +73,66 @@ pub(in crate::ui) fn round_button(
         .icon(icon.size_4())
         .accessibility_label(label.clone())
         .tooltip(label)
+}
+
+/// A plain button like [`round_button`], for the entries of lists. They are drawn anew with every
+/// step of scrolling, and this takes a fraction of the elements.
+pub(in crate::ui) fn slim_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    tip: &'static str,
+    cx: &App,
+) -> Stateful<Div> {
+    slim_base(id, label, cx).tooltip(move |window, cx| Tooltip::new(tip).build(window, cx))
+}
+
+/// A [`slim_button`] with three dots that opens a menu.
+pub(in crate::ui) fn dots_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    menu: MenuOf,
+    anchor: Anchor,
+    app: &MusicApp,
+    cx: &mut Context<MusicApp>,
+) -> Stateful<Div> {
+    let label = label.into();
+    let button = slim_base(id, label, cx)
+        .child(Icon::new(IconName::Ellipsis).size_3p5())
+        // It would cover the menu.
+        .when(app.popup.is_none(), |button| {
+            button.tooltip(|window, cx| Tooltip::new("More actions").build(window, cx))
+        });
+    popup::menu_button(button, menu, anchor, cx)
+}
+
+fn slim_base(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    let theme = cx.theme();
+    let ring = theme.ring;
+    let over = theme.accent_foreground;
+    let pointed = theme
+        .accent
+        .opacity(if theme.mode.is_dark() { 0.5 } else { 1. });
+    let pressed = theme.accent;
+    div()
+        .id(id)
+        .size_6()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(rgba(0x00000000))
+        .line_height(relative(1.25))
+        .role(gpui_kit::accesskit::Role::Button)
+        .aria_label(label)
+        .focusable()
+        .tab_index(0)
+        .focus_visible(move |d| d.border_color(ring))
+        .hover(move |d| d.bg(pointed).text_color(over))
+        .active(move |d| d.bg(pressed))
+        // Pressing a button leaves the focus where it was.
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 pub(in crate::ui) fn divider(palette: theme::StudioPalette) -> Div {

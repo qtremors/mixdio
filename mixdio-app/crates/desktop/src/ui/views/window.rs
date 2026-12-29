@@ -80,6 +80,7 @@ impl Render for MusicApp {
                     .into_any_element()
             })
         });
+        let popup = self.render_popup();
         let content = if self.immersive {
             let panels = &self.panels;
             panels.hide(
@@ -237,23 +238,17 @@ impl Render for MusicApp {
                 this.go_back(window, cx);
             }))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.overlay.is_some() {
-                    this.close_overlay(window, cx);
-                } else if this.immersive {
-                    this.fullscreen(window, cx);
-                } else if this.filter_open {
-                    this.close_filter(window, cx);
-                } else if window.focused(cx).as_ref() != Some(&this.focus) {
-                    // Leave a field or button before anything closes.
-                    window.focus(&this.focus, cx);
-                } else if this.selection.choosing || this.selection.len() > 0 {
-                    this.selection.clear();
-                } else if this.right_drawer.is_some() {
-                    this.right_drawer = None;
-                }
+                this.escape(window, cx);
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &FindCurrent, window, cx| {
+                this.find_current(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenMenu, window, cx| {
+                this.open_cursor_menu(window, cx);
             }))
             .child(content)
             .children(overlay)
+            .children(popup)
     }
 }

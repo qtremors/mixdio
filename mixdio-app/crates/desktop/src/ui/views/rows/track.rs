@@ -132,10 +132,9 @@ impl MusicApp {
             index,
             table: &table,
         };
-        let menu = self.track_menu(song, place, selected, cx);
-        row.child(self.track_actions(&track, group, menu.clone(), cx))
-            .context_menu(menu)
-            .into_any_element()
+        let menu = MenuOf::track(song, place, selected);
+        let row = row.child(self.track_actions(&track, group, menu.clone(), cx));
+        popup::with_menu(row, menu, false, cx).into_any_element()
     }
 
     /// What the columns of the table do not say.
@@ -160,7 +159,7 @@ impl MusicApp {
         &self,
         track: &TrackRow,
         group: SharedString,
-        menu: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+        menu: MenuOf,
         cx: &mut Context<Self>,
     ) -> Div {
         let &TrackRow {
@@ -177,26 +176,26 @@ impl MusicApp {
             .items_center()
             .justify_between()
             .child(
-                Button::new(("favorite", index))
-                    .ghost()
-                    .small()
-                    .rounded_full()
-                    .icon(player::favorite_icon(song.favorite, cx))
-                    .accessibility_label(if song.favorite {
+                slim_button(
+                    ("favorite", index),
+                    if song.favorite {
                         format!("Remove {} from favorites", song.title)
                     } else {
                         format!("Add {} to favorites", song.title)
-                    })
-                    .toggled(song.favorite)
-                    .tooltip(if song.favorite {
+                    },
+                    if song.favorite {
                         "Remove favorite"
                     } else {
                         "Favorite"
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.send_library(LibraryCommand::Favorite(id));
-                        cx.notify();
-                    })),
+                    },
+                    cx,
+                )
+                .aria_toggled(song.favorite.into())
+                .child(player::favorite_icon(song.favorite, cx).size_3p5())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.send_library(LibraryCommand::Favorite(id));
+                    cx.notify();
+                })),
             );
         if place.queue_index.is_some() || playlist.is_some() {
             // The track menu has these too, so the keyboard skips them.
@@ -213,18 +212,17 @@ impl MusicApp {
                     ("Move up", true, IconName::ChevronUp),
                     ("Move down", false, IconName::ChevronDown),
                 ] {
+                    let nowhere = index == if up { 0 } else { last };
                     arrange = arrange.child(
-                        Button::new((label, index))
-                            .ghost()
-                            .small()
+                        slim_button((label, index), label, label, cx)
                             .tab_stop(false)
-                            .icon(Icon::new(icon))
-                            .accessibility_label(label)
-                            .tooltip(label)
-                            .disabled(index == if up { 0 } else { last })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.move_row(place, if up { -1 } else { 1 }, cx);
-                            })),
+                            .child(Icon::new(icon).size_3p5())
+                            .when(nowhere, |button| button.opacity(0.4))
+                            .when(!nowhere, |button| {
+                                button.on_click(cx.listener(move |this, _, _, cx| {
+                                    this.move_row(place, if up { -1 } else { 1 }, cx);
+                                }))
+                            }),
                     );
                 }
             }
@@ -234,13 +232,9 @@ impl MusicApp {
                 "Remove from queue"
             };
             arrange = arrange.child(
-                Button::new(("remove", index))
-                    .ghost()
-                    .small()
+                slim_button(("remove", index), label, label, cx)
                     .tab_stop(false)
-                    .icon(Icon::new(IconName::X))
-                    .accessibility_label(label)
-                    .tooltip(label)
+                    .child(Icon::new(IconName::X).size_3p5())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.remove_place(place);
                         cx.notify();
@@ -248,14 +242,13 @@ impl MusicApp {
             );
             actions = actions.child(arrange);
         }
-        actions.child(
-            Button::new(("track-menu", index))
-                .ghost()
-                .small()
-                .icon(Icon::new(IconName::Ellipsis))
-                .accessibility_label(format!("Track actions for {}", song.title))
-                .tooltip("Track actions")
-                .dropdown_menu(menu),
-        )
+        actions.child(dots_button(
+            ("track-menu", index),
+            format!("Track actions for {}", song.title),
+            menu,
+            Anchor::TopRight,
+            self,
+            cx,
+        ))
     }
 }

@@ -7,7 +7,10 @@ mod cells;
 mod collection;
 mod track;
 
-use super::*;
+use super::{
+    controls::{dots_button, slim_button},
+    *,
+};
 
 /// Around controls inside a row or card, so that using them does not also click what holds them.
 pub(super) fn apart(content: Div) -> Div {
@@ -141,7 +144,7 @@ impl MusicApp {
     }
 
     /// Where an entry of the current page is stored.
-    pub(super) fn place_of(&self, entry: Option<i64>, queue_index: Option<usize>) -> Place {
+    pub(in crate::ui) fn place_of(&self, entry: Option<i64>, queue_index: Option<usize>) -> Place {
         Place {
             queue_index,
             playlist: match (&self.page, entry) {

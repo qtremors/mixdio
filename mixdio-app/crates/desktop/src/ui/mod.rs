@@ -16,6 +16,7 @@ mod dragging;
 mod file_tasks;
 mod glide;
 mod inputs;
+mod keys;
 mod listening;
 mod lyric_editor;
 mod menus;
@@ -26,6 +27,8 @@ mod navigation;
 mod opening;
 mod panels;
 mod playback;
+mod popup;
+mod position;
 mod queue_tools;
 mod runtime;
 mod scrolling;
@@ -45,12 +48,14 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState},
-    menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
+    menu::{DropdownMenu, PopupMenu, PopupMenuItem},
     scroll::{ScrollableElement, Scrollbar},
     slider::{Slider, SliderEvent, SliderState, SliderValue},
     switch::Switch,
 };
 use gpui_kit::{prelude::*, *};
+use keys::*;
+use menus::MenuOf;
 use mixdio_core::{
     browsing::{
         BrowsePage as Page, BrowseRow as Row, add_headings, artist_albums, build_rows, song_index,
@@ -70,49 +75,6 @@ use std::{
     sync::{Arc, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
-
-actions!(
-    mixdio,
-    [
-        TogglePlayback,
-        NextTrack,
-        PreviousTrack,
-        FocusSearch,
-        FilterPage,
-        MoveUp,
-        MoveDown,
-        MoveLeft,
-        MoveRight,
-        ExtendUp,
-        ExtendDown,
-        SelectAll,
-        ToggleShuffle,
-        CycleRepeat,
-        FavoriteCurrent,
-        NewPlaylist,
-        OpenSettings,
-        Forward,
-        VolumeUp,
-        VolumeDown,
-        Mute,
-        SeekForward,
-        SeekBackward,
-        ShowQueue,
-        ShowLyrics,
-        Fullscreen,
-        MiniPlayerMode,
-        ToggleSidebar,
-        Back,
-        Escape,
-        PageUp,
-        PageDown,
-        ScrollTop,
-        ScrollBottom,
-        ActivateCollection,
-        ShowShortcuts,
-        Undo
-    ]
-);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum SettingsTab {
@@ -191,6 +153,9 @@ struct MusicApp {
     cells: panels::Cells,
     backup_review: Option<backup::BackupReview>,
     selection: selection::Selection,
+    popup: Option<popup::Popup>,
+    /// The mouse button is down where the open menu came from, which only closes it.
+    popup_closing: bool,
     metadata: Option<metadata::MetadataEditor>,
     batch_editor: Option<batch::Editor>,
     lyric_editor: Option<lyric_editor::Editor>,
@@ -479,97 +444,7 @@ pub fn run(
             register_bundled_fonts(cx);
             gpui_kit::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
-            cx.bind_keys([
-                KeyBinding::new("enter", ActivateCollection, Some("CollectionCard")),
-                KeyBinding::new("space", ActivateCollection, Some("CollectionCard")),
-                KeyBinding::new(
-                    "ctrl-right",
-                    NextTrack,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new(
-                    "ctrl-left",
-                    PreviousTrack,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new("ctrl-k", FocusSearch, Some("Player && !PopupMenu")),
-                KeyBinding::new("/", FocusSearch, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new(
-                    "shift-right",
-                    SeekForward,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new(
-                    "shift-left",
-                    SeekBackward,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new("up", MoveUp, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("down", MoveDown, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("left", MoveLeft, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("right", MoveRight, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("shift-up", ExtendUp, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new(
-                    "shift-down",
-                    ExtendDown,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new("ctrl-up", VolumeUp, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new(
-                    "ctrl-down",
-                    VolumeDown,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new("ctrl-a", SelectAll, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new(
-                    "ctrl-s",
-                    ToggleShuffle,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new(
-                    "ctrl-r",
-                    CycleRepeat,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new(
-                    "ctrl-d",
-                    FavoriteCurrent,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new(
-                    "ctrl-n",
-                    NewPlaylist,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new(
-                    "ctrl-,",
-                    OpenSettings,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-                KeyBinding::new("alt-right", Forward, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("ctrl-m", Mute, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("ctrl-q", ShowQueue, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("ctrl-l", ShowLyrics, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("ctrl-f", FilterPage, Some("Player && !PopupMenu")),
-                KeyBinding::new("ctrl-shift-m", MiniPlayerMode, Some("Player && !PopupMenu")),
-                KeyBinding::new("ctrl-b", ToggleSidebar, Some("Player && !PopupMenu")),
-                KeyBinding::new("f11", Fullscreen, Some("Player && !PopupMenu")),
-                KeyBinding::new("alt-left", Back, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("escape", Escape, Some("Player && !PopupMenu")),
-                KeyBinding::new("escape", Escape, Some("PlayerModal && !PopupMenu")),
-                KeyBinding::new("pageup", PageUp, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("pagedown", PageDown, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("home", ScrollTop, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("end", ScrollBottom, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("ctrl-z", Undo, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new("f1", ShowShortcuts, Some("Player && !PopupMenu")),
-                KeyBinding::new("?", ShowShortcuts, Some("Player && !Input && !PopupMenu")),
-                KeyBinding::new(
-                    "shift-/",
-                    ShowShortcuts,
-                    Some("Player && !Input && !PopupMenu"),
-                ),
-            ]);
+            keys::bind(cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

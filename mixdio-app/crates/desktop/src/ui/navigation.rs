@@ -94,6 +94,30 @@ impl MusicApp {
         }
     }
 
+    /// Choose the playing track in the current list, or else on its album.
+    pub(in crate::ui) fn find_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(playing) = self.queue.current().map(|song| song.id) else {
+            return;
+        };
+        if self.immersive {
+            self.fullscreen(window, cx);
+        }
+        let listed = self
+            .listed()
+            .iter()
+            .any(|row| matches!(row, Row::Song { song, .. } if song.id == playing));
+        if listed {
+            window.focus(&self.focus, cx);
+            self.choose_song(playing, cx);
+        } else if playing < 0 {
+            // A file that is not in the library has no album.
+            self.navigate(Page::Queue, window, cx);
+            self.choose_song(playing, cx);
+        } else {
+            self.show_current(window, cx);
+        }
+    }
+
     /// Show an album with the playing track chosen.
     pub(in crate::ui) fn show_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(song) = self.queue.current().cloned() else {
@@ -125,6 +149,56 @@ impl MusicApp {
                     .any(|p| p.id == *id)
             }
             _ => true,
+        }
+    }
+
+    /// Show what matches a search, on a page of its own.
+    pub(in crate::ui) fn search_for(&mut self, query: String, cx: &mut Context<Self>) {
+        if query == self.query {
+            return;
+        }
+        if !query.trim().is_empty() && self.page != Page::Search {
+            self.remember_scroll();
+            if self.history.len() >= 100 {
+                self.history.remove(0);
+            }
+            self.history.push(self.page.clone());
+            self.future.clear();
+            self.page = Page::Search;
+            self.restore_scroll();
+            self.page_revision += 1;
+        }
+        self.selection.clear();
+        self.query = query;
+        self.table_scroll = UniformListScrollHandle::new();
+        self.gallery_scroll = UniformListScrollHandle::new();
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// Leave one thing at a time, from what lies on top to what lies below.
+    pub(in crate::ui) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let searching = self.search.focus_handle(cx).is_focused(window);
+        if self.overlay.is_some() {
+            self.close_overlay(window, cx);
+        } else if self.immersive {
+            self.fullscreen(window, cx);
+        } else if searching && !self.query.is_empty() {
+            // A mistyped search is cleared, to type another.
+            self.search
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.search_for(String::new(), cx);
+        } else if searching && self.page == Page::Search && !self.history.is_empty() {
+            self.go_back(window, cx);
+        } else if self.filter_open {
+            self.close_filter(window, cx);
+        } else if window.focused(cx).as_ref() != Some(&self.focus) {
+            // Leave a field or button before anything closes.
+            window.focus(&self.focus, cx);
+        } else if self.selection.choosing || self.selection.len() > 0 {
+            self.selection.clear();
+        } else if self.right_drawer.is_some() {
+            self.right_drawer = None;
         }
     }
 

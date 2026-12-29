@@ -8,6 +8,8 @@ use super::*;
 
 /// How long something takes to appear.
 const APPEAR: Duration = Duration::from_millis(180);
+/// How long a menu takes to appear. It was asked for, so it hardly lets anyone wait.
+const UNFOLD: Duration = Duration::from_millis(110);
 /// How long a side panel takes to slide.
 pub(super) const SLIDE: Duration = Duration::from_millis(220);
 /// How long the shade behind a dialog and a notice take to come and go.
@@ -34,6 +36,26 @@ pub(super) fn enter(element: Div, key: impl Into<ElementId>, reduced: bool) -> A
                     .relative()
                     .top(px(6. * (1. - shown)))
                     .opacity(0.4 + 0.6 * shown)
+            },
+        )
+        .into_any_element()
+}
+
+/// Let a menu appear from where it was opened.
+pub(super) fn unfold(element: Div, below: bool, reduced: bool) -> AnyElement {
+    if reduced {
+        return element.into_any_element();
+    }
+    let from = if below { -4. } else { 4. };
+    element
+        .with_animation(
+            "unfold",
+            Animation::new(UNFOLD).with_easing(ease_out),
+            move |element, shown| {
+                element
+                    .relative()
+                    .top(px(from * (1. - shown)))
+                    .opacity(shown)
             },
         )
         .into_any_element()

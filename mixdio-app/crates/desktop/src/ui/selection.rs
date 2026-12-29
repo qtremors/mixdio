@@ -4,7 +4,7 @@
 //! Choosing entries of the current list with the pointer or the keyboard. A selection belongs to
 //! its page, and survives sorting, filtering, and library updates.
 
-use super::{views::controls::round_button, *};
+use super::*;
 use std::collections::HashSet;
 
 /// Identifies an entry while the list around it changes.
@@ -63,7 +63,7 @@ impl Selection {
         *self = Self::default();
     }
 
-    fn only(&mut self, rows: &[Row], index: usize) {
+    pub(super) fn only(&mut self, rows: &[Row], index: usize) {
         self.keys.clear();
         self.keys.extend(rows.get(index).and_then(Key::of));
         self.anchor = Some(index);
@@ -138,7 +138,7 @@ impl Selection {
 
 impl MusicApp {
     /// Change the selection with the current list at hand.
-    fn choose<R>(&mut self, change: impl FnOnce(&mut Selection, &[Row]) -> R) -> R {
+    pub(super) fn choose<R>(&mut self, change: impl FnOnce(&mut Selection, &[Row]) -> R) -> R {
         let mut selection = std::mem::take(&mut self.selection);
         let result = change(&mut selection, self.listed());
         self.selection = selection;
@@ -249,29 +249,6 @@ impl MusicApp {
         true
     }
 
-    /// Choose a track of the current list and bring it into view.
-    pub(in crate::ui) fn choose_song(&mut self, id: i64, cx: &mut Context<Self>) {
-        let place = self
-            .listed()
-            .iter()
-            .position(|row| matches!(row, Row::Song { song, .. } if song.id == id));
-        if let Some(index) = place {
-            self.choose(|selection, rows| selection.only(rows, index));
-            self.table_scroll
-                .scroll_to_item(index, ScrollStrategy::Center);
-            self.gallery_scroll
-                .scroll_to_item(index / self.gallery_columns.max(1), ScrollStrategy::Center);
-            cx.notify();
-        }
-    }
-
-    /// Choose an entry and bring it into view.
-    pub(in crate::ui) fn go_to_entry(&mut self, index: usize, window: &Window) {
-        self.choose(|selection, rows| selection.only(rows, index));
-        // Among its neighbours, when it is not in view already.
-        self.scroll_to(index, 0.5, window);
-    }
-
     /// Open or play what the keyboard is on.
     pub(in crate::ui) fn activate_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.selection.cursor else {
@@ -282,67 +259,6 @@ impl MusicApp {
             Some(Row::Group { page, .. }) => self.navigate(page, window, cx),
             _ => {}
         }
-    }
-
-    /// Height of one line of the current list.
-    fn line_height(&self, window: &Window) -> f32 {
-        let layout = self.view().layout;
-        if layout.is_grid() {
-            self.grid(window, layout).cell + columns::CARD_TEXT
-        } else {
-            self.row_height()
-        }
-    }
-
-    fn list_handle(&self) -> ScrollHandle {
-        let list = if self.view().layout.is_grid() {
-            &self.gallery_scroll
-        } else {
-            &self.table_scroll
-        };
-        list.0.borrow().base_handle.clone()
-    }
-
-    /// First entry that is completely visible.
-    fn first_shown(&self, window: &Window) -> usize {
-        let scrolled = -f32::from(self.list_handle().offset().y);
-        let line = (scrolled / self.line_height(window)).ceil().max(0.) as usize;
-        let columns = if self.view().layout.is_grid() {
-            self.gallery_columns
-        } else {
-            1
-        };
-        (line * columns).min(self.listed().len().saturating_sub(1))
-    }
-
-    /// Scroll just far enough to show an entry above the dock.
-    pub(in crate::ui) fn reveal(&mut self, index: usize, window: &Window) {
-        self.scroll_to(index, 0., window);
-    }
-
-    /// Bring an entry into view, with a part of the free space beyond it.
-    fn scroll_to(&mut self, index: usize, beyond: f32, window: &Window) {
-        let height = self.line_height(window);
-        let line = if self.view().layout.is_grid() {
-            index / self.gallery_columns.max(1)
-        } else {
-            index
-        };
-        let handle = self.list_handle();
-        let view = f32::from(handle.bounds().size.height) - columns::DOCK_SPACE;
-        let mut offset = handle.offset();
-        let (top, bottom) = (line as f32 * height, (line + 1) as f32 * height);
-        let scrolled = -f32::from(offset.y);
-        let beyond = (view - height).max(0.) * beyond;
-        let wanted = if top < scrolled {
-            top - beyond
-        } else if bottom > scrolled + view {
-            bottom - view + beyond
-        } else {
-            return;
-        };
-        offset.y = px(-wanted.max(0.));
-        handle.set_offset(offset);
     }
 
     /// Tracks of everything selected, in the order they are listed.
@@ -392,109 +308,6 @@ impl MusicApp {
             _ => return,
         }
         self.selection.clear();
-    }
-
-    pub(in crate::ui) fn selection_bar_shown(&self) -> bool {
-        self.selection.choosing || self.selection.len() > 1
-    }
-
-    /// Floats above the dock, so choosing entries never moves them.
-    pub(in crate::ui) fn render_selection_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let palette = self.studio_palette();
-        let nothing = self.selection.len() == 0;
-        let button = |id: &'static str, label: &'static str, icon: Icon, act: Act| {
-            round_button(id, icon, label)
-                .disabled(nothing)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.act(act.clone(), &Target::Selection, window, cx);
-                }))
-        };
-        let mut bar = div()
-            .occlude()
-            .h(px(44.))
-            .pl_4()
-            .pr_2()
-            .rounded_full()
-            .bg(palette.card_high)
-            .border_1()
-            .border_color(palette.outline)
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(
-                div()
-                    .mr_2()
-                    .text_sm()
-                    .font_weight(FontWeight::BOLD)
-                    .child(format!("{} selected", self.selection.len())),
-            )
-            .child(button(
-                "selected-play",
-                "Play",
-                assets::Solid::Play.icon(),
-                Act::Play,
-            ))
-            .child(button(
-                "selected-next",
-                "Play next",
-                Icon::new(IconName::ListStart),
-                Act::PlayNext,
-            ))
-            .child(button(
-                "selected-queue",
-                "Add to queue",
-                Icon::new(IconName::ListEnd),
-                Act::Enqueue,
-            ))
-            .child(button(
-                "selected-playlist",
-                "Add to playlist",
-                Icon::new(IconName::ListPlus),
-                Act::AddToPlaylist,
-            ))
-            .child(button(
-                "selected-favorite",
-                "Add to favorites",
-                Icon::new(IconName::Heart),
-                Act::Favorite(true),
-            ));
-        if let Some(label) = self.removable_label() {
-            bar = bar.child(button(
-                "selected-remove",
-                label,
-                Icon::new(IconName::Minus),
-                Act::Remove,
-            ));
-        }
-        bar.child(
-            round_button(
-                "selected-more",
-                Icon::new(IconName::Ellipsis),
-                "More actions",
-            )
-            .disabled(nothing)
-            .dropdown_menu_with_anchor(Anchor::BottomRight, self.selection_menu(cx)),
-        )
-        .child(div().w(px(1.)).h(px(18.)).mx_1().bg(palette.hairline))
-        .child(
-            Button::new("select-all")
-                .ghost()
-                .small()
-                .rounded_full()
-                .label("All")
-                .accessibility_label("Select all")
-                .tooltip("Select all · Ctrl+A")
-                .on_click(cx.listener(|this, _, _, cx| this.select_all(cx))),
-        )
-        .child(
-            round_button("selection-done", Icon::new(IconName::X), "Clear selection")
-                .tooltip("Clear selection · Esc")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.selection.clear();
-                    cx.notify();
-                })),
-        )
-        .into_any_element()
     }
 }
 

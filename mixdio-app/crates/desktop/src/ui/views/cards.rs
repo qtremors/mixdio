@@ -108,7 +108,7 @@ impl MusicApp {
         let play = play.when(sounding, |button| {
             button.icon(crate::ui::assets::Solid::Pause.icon().size_4())
         });
-        let menu = self.track_menu(&song, place, selected, cx);
+        let menu = MenuOf::track(&song, place, selected);
         div()
             .id(("song-card", index))
             .group(group)
@@ -165,7 +165,7 @@ impl MusicApp {
                 }
             }))
             .on_drag(drag, Drag::preview)
-            .context_menu(menu)
+            .map(|card| popup::with_menu(card, menu, false, cx))
             .into_any_element()
     }
 
@@ -194,7 +194,7 @@ impl MusicApp {
         else {
             return div().into_any_element();
         };
-        let menu = self.collection_menu(&page, selected, cx);
+        let menu = MenuOf::collection(&page, selected);
         let drag = self.drag_of(Target::Collection(page.clone()), &title, selected);
         let artist = matches!(page, Page::Artist(_));
         let tile = cell - 14.;
@@ -243,6 +243,7 @@ impl MusicApp {
             collection_artwork(cover, tile, artist, cx)
         };
         let focus = self.collection_focus(&key, target, window, cx);
+        let keyboard = focus.is_focused(window);
         let keyboard_page = page.clone();
         let play_page = page.clone();
         let label = format!("{title}, {subtitle}");
@@ -316,7 +317,7 @@ impl MusicApp {
                 }
             }))
             .on_drag(drag, Drag::preview)
-            .context_menu(menu)
+            .map(|card| popup::with_menu(card, menu, keyboard, cx))
             .into_any_element()
     }
 }

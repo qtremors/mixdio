@@ -1,5 +1,17 @@
 # Mixdio Changelog
 
+## [0.2.7] - 2026-12-29
+
+- Made scrolling through long lists smoother. Each step takes the interface a third less time, because only the list is drawn again, not the sidebar, the dock, and the side panel, and because its rows are lighter.
+- Opened menus with the Menu key or Shift+F10, for the selection, a focused cover, or a link in the sidebar.
+- Let menus appear smoothly, and stopped the hint of a button from covering the menu it opened.
+- Kept pages from scrolling behind an open menu.
+- Kept the filter field in its place when nothing matches.
+- Added a button to clear the search. Escape clears it too, and pressed again returns to the page before.
+- Added Ctrl+J to find the playing track in the current list, or on its album.
+- Described empty pages in words instead of "0 tracks · 0 s".
+- Split the page header, the listening page, the key bindings, and the selection into smaller files.
+
 ## [0.2.6] - 2026-12-29
 
 - Made music follow the output on Windows. It moves along when another device becomes the default, such as headphones that were just connected, and returns to the chosen device when that comes back.

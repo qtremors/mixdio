@@ -20,19 +20,25 @@ mod lyrics;
 mod metadata;
 mod notice;
 mod overlays;
+mod page_actions;
 mod player;
 mod rows;
 pub(super) mod scroll_area;
+mod selection_bar;
 mod settings;
 mod sidebar;
 mod smart_mix;
+mod toolbar;
 mod unavailable;
 mod view_options;
 mod window;
 
 pub(super) use unavailable::LibraryFailure;
 
-use super::{panels::show, *};
+use super::{
+    panels::{show, show_anew},
+    *,
+};
 
 impl MusicApp {
     pub(in crate::ui) fn render_page(
@@ -66,19 +72,12 @@ impl MusicApp {
                 .h_full()
                 .flex_shrink_0()
         };
-        // A list draws here, so that its entries can be reused one by one.
+        // A list is drawn anew with each frame, so that its entries can be reused one by one.
+        let style = StyleRefinement::default().flex_1().min_w_0().h_full();
         let page = if self.page_has_cells() {
-            self.panels.hide(&[&self.panels.page], cx);
-            let page = self.render_page(window, cx);
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .child(page)
-                .into_any_element()
+            show_anew(&self.panels.page, style)
         } else {
             self.clear_cells(cx);
-            let style = StyleRefinement::default().flex_1().min_w_0().h_full();
             show(&self.panels.page, style, window)
         };
         // The page takes its new width at once, and only the side panel and the dock move.

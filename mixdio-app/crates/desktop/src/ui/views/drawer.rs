@@ -323,7 +323,7 @@ impl MusicApp {
             queue_index: Some(index),
             playlist: None,
         };
-        let menu = self.track_menu(song, place, false, cx);
+        let menu = MenuOf::track(song, place, false);
         let drag = Drag {
             target: Target::Track(Arc::clone(song), place),
             title: song.title.clone().into(),
@@ -427,7 +427,7 @@ impl MusicApp {
                 this.queue_changed();
                 cx.notify();
             }))
-            .context_menu(menu)
+            .map(|row| popup::with_menu(row, menu, false, cx))
             .into_any_element()
     }
 }

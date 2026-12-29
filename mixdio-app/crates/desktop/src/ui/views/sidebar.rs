@@ -49,7 +49,7 @@ impl MusicApp {
                 | Page::Playlist(_)
                 | Page::SmartPlaylist(_)
         );
-        let menu = playable.then(|| self.collection_menu(&page, false, cx));
+        let menu = playable.then(|| MenuOf::collection(&page, false));
         let keyboard_page = page.clone();
         let drop_page = page.clone();
         let accepts = matches!(page, Page::Playlist(_) | Page::Playlists | Page::Favorites);
@@ -153,7 +153,7 @@ impl MusicApp {
                 cx.listener(move |this, _, window, cx| this.navigate(page.clone(), window, cx)),
             );
         match menu {
-            Some(menu) => link.context_menu(menu).into_any_element(),
+            Some(menu) => popup::with_menu(link, menu, true, cx).into_any_element(),
             None => link.into_any_element(),
         }
     }

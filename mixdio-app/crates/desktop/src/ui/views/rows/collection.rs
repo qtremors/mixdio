@@ -37,7 +37,7 @@ impl MusicApp {
         else {
             return div().into_any_element();
         };
-        let menu = self.collection_menu(&page, selected, cx);
+        let menu = MenuOf::collection(&page, selected);
         let drag = self.drag_of(Target::Collection(page.clone()), &title, selected);
         let focus = self.collection_focus(
             &format!("table-{}-{index}", self.page_revision),
@@ -45,6 +45,7 @@ impl MusicApp {
             window,
             cx,
         );
+        let keyboard = focus.is_focused(window);
         let palette = self.studio_palette();
         let compact = self.view().layout == Layout::Compact;
         let collections = self
@@ -165,15 +166,8 @@ impl MusicApp {
         element
             .child(
                 apart(div().flex_shrink_0()).child(
-                    Button::new(("group-play", index))
-                        .ghost()
-                        .size(px(24.))
-                        .p_0()
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .icon(crate::ui::assets::Solid::Play.icon().size_3())
-                        .accessibility_label(format!("Play {title}"))
-                        .tooltip("Play")
+                    slim_button(("group-play", index), format!("Play {title}"), "Play", cx)
+                        .child(crate::ui::assets::Solid::Play.icon().size_3())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.play_songs(this.songs_of(&play_page), false, cx);
                         })),
@@ -195,7 +189,7 @@ impl MusicApp {
                 }
             }))
             .on_drag(drag, Drag::preview)
-            .context_menu(menu)
+            .map(|row| popup::with_menu(row, menu, keyboard, cx))
             .into_any_element()
     }
 }

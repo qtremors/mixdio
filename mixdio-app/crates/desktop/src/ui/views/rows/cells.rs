@@ -41,50 +41,49 @@ impl MusicApp {
                 .into_any_element()
         };
         apart(div().flex_shrink_0()).child(
-            Button::new(("play-track", index))
-                .ghost()
-                .small()
-                .rounded_full()
-                .w(px(columns::NUMBER))
-                .px_0()
-                .accessibility_label(format!("{label} {}", song.title))
-                .tooltip(label)
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .group_hover(group.clone(), |d| d.invisible())
-                                .child(at_rest),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .invisible()
-                                .group_hover(group, |d| d.visible())
-                                .child(
-                                    if sounding { Solid::Pause } else { Solid::Play }
-                                        .icon()
-                                        .size_3(),
-                                ),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if playing {
-                        this.toggle();
-                        this.queue_changed();
-                        cx.notify();
-                    } else {
-                        this.play_row(index, queue_index, window, cx);
-                    }
-                })),
+            slim_button(
+                ("play-track", index),
+                format!("{label} {}", song.title),
+                label,
+                cx,
+            )
+            .w(px(columns::NUMBER))
+            .child(
+                div()
+                    .relative()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .group_hover(group.clone(), |d| d.invisible())
+                            .child(at_rest),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .invisible()
+                            .group_hover(group, |d| d.visible())
+                            .child(
+                                if sounding { Solid::Pause } else { Solid::Play }
+                                    .icon()
+                                    .size_3(),
+                            ),
+                    ),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if playing {
+                    this.toggle();
+                    this.queue_changed();
+                    cx.notify();
+                } else {
+                    this.play_row(index, queue_index, window, cx);
+                }
+            })),
         )
     }
 

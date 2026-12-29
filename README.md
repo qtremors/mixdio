@@ -107,11 +107,13 @@ Search ignores case and accents. Smart Mixes and search accept rules separated b
 | Ctrl + M | Mute / unmute |
 | Ctrl + S / Ctrl + R | Shuffle / repeat |
 | Ctrl + D | Favorite the playing track |
+| Ctrl + J | Find the playing track in the list, or on its album |
 | Up / Down | Move through a list |
 | Shift + Up / Down | Extend the selection |
 | Ctrl + A | Select everything listed |
 | Any letters | Go to what starts with them |
 | Enter | Play or open the selection |
+| Menu, or Shift + F10 | Open the menu of the selection |
 | Delete | Remove from a playlist or the queue |
 | Ctrl + F | Filter this page |
 | Ctrl + K, or / | Search the library |
@@ -127,7 +129,7 @@ Search ignores case and accents. Smart Mixes and search accept rules separated b
 | Alt + Left / Right | Go back / forward |
 | Page Up / Page Down | Scroll the current page |
 | Home / End | Go to the beginning / end |
-| Escape | Clear a filter or selection, close an overlay, or leave fullscreen |
+| Escape | Clear a search, filter, or selection, close an overlay, or leave fullscreen |
 
 Playback shortcuts are disabled while editing text. Ctrl + K, F1, F11, and Escape remain available in inputs.
 

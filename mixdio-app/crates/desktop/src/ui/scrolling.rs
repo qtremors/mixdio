@@ -146,18 +146,9 @@ impl MusicApp {
             let handle = &self.page_scroll;
             let mut offset = glide::destination(handle, cx);
             offset.y -= px(STEP * rows as f32);
-            return glide::to(handle, offset, self.page_view(cx), window, cx);
+            return glide::to(handle, offset, self.panels.page.entity_id(), window, cx);
         }
         cx.notify();
-    }
-
-    /// The view that draws the page. Lists are part of the window itself.
-    fn page_view(&self, cx: &Context<Self>) -> EntityId {
-        if self.page_has_cells() {
-            cx.entity_id()
-        } else {
-            self.panels.page.entity_id()
-        }
     }
 
     pub(in crate::ui) fn keyboard_scroll(
@@ -222,7 +213,7 @@ impl MusicApp {
             } else {
                 offset.y - height * direction * 0.85
             };
-            return glide::to(&handle, offset, self.page_view(cx), window, cx);
+            return glide::to(&handle, offset, self.panels.page.entity_id(), window, cx);
         }
         cx.notify();
     }
