@@ -4,6 +4,7 @@
 //! The menus of tracks, collections, and the selection.
 
 use super::*;
+use mixdio_core::trash;
 
 pub(super) type Entry = (SharedString, Act);
 
@@ -56,7 +57,7 @@ fn track_entries(song: &Song, place: Place, movable: bool, current: bool) -> Vec
         entry(label, Act::Go(Page::Artist(artist)))
     }));
     go.push(entry("Show in folder", Act::Reveal));
-    vec![
+    let mut groups = vec![
         play,
         keep,
         go,
@@ -66,7 +67,16 @@ fn track_entries(song: &Song, place: Place, movable: bool, current: bool) -> Vec
             entry("Measure loudness", Act::ReplayGain),
             entry("Track details", Act::Details),
         ],
-    ]
+    ];
+    // Tracks of a sheet share one file.
+    if !song.is_cue_track() {
+        groups.push(vec![discard_entry()]);
+    }
+    groups
+}
+
+fn discard_entry() -> Entry {
+    entry(format!("Move to {}…", trash::NAME), Act::Discard)
 }
 
 /// Groups of menu entries for a track the library does not have.
@@ -82,6 +92,7 @@ fn outside_entries(song: &Song, place: Place, current: bool) -> Vec<Vec<Entry>> 
                     | Act::EditTags
                     | Act::EditLyrics
                     | Act::ReplayGain
+                    | Act::Discard
             )
         });
     }
@@ -135,6 +146,7 @@ fn collection_entries(page: &Page, custom_artwork: bool) -> Vec<Vec<Entry>> {
                 entry("Edit album tags", Act::EditTags),
                 entry("Measure loudness", Act::ReplayGain),
             ]);
+            groups.push(vec![discard_entry()]);
         }
         Page::Artist(_) => {
             let mut group = Vec::new();
@@ -170,14 +182,14 @@ fn collection_entries(page: &Page, custom_artwork: bool) -> Vec<Vec<Entry>> {
 }
 
 /// Groups of menu entries for several things at once.
-fn selection_entries(removable: Option<&'static str>) -> Vec<Vec<Entry>> {
+fn selection_entries(removable: Option<&'static str>, discardable: bool) -> Vec<Vec<Entry>> {
     let mut keep = vec![
         entry("Add to playlist…", Act::AddToPlaylist),
         entry("Add to favorites", Act::Favorite(true)),
         entry("Remove from favorites", Act::Favorite(false)),
     ];
     keep.extend(removable.map(|label| entry(label, Act::Remove)));
-    vec![
+    let mut groups = vec![
         vec![
             entry("Play", Act::Play),
             entry("Shuffle", Act::Shuffle),
@@ -189,7 +201,11 @@ fn selection_entries(removable: Option<&'static str>) -> Vec<Vec<Entry>> {
             entry("Edit tags together", Act::EditTags),
             entry("Measure loudness", Act::ReplayGain),
         ],
-    ]
+    ];
+    if discardable {
+        groups.push(vec![discard_entry()]);
+    }
+    groups
 }
 
 /// What a menu is about. Its entries are worked out when it opens, because every visible row has a
@@ -267,7 +283,7 @@ impl MenuOf {
                     actions::artwork_key(page).is_some_and(|key| artwork.contains_key(&key));
                 collection_entries(page, custom)
             }
-            Self::Selection => selection_entries(app.removable_label()),
+            Self::Selection => selection_entries(app.removable_label(), app.selects_files()),
         }
     }
 }
@@ -383,6 +399,30 @@ mod tests {
     }
 
     #[test]
+    fn only_files_can_go_to_the_trash() {
+        let discards = |groups: Vec<Vec<Entry>>| {
+            let mut entries = groups.into_iter().flatten();
+            entries.any(|(_, act)| matches!(act, Act::Discard))
+        };
+        let mut sheet = Song::default();
+        sheet.details.cue_audio_path = Some("album.flac".into());
+        assert!(!discards(track_entries(
+            &sheet,
+            Place::default(),
+            false,
+            false
+        )));
+        assert!(!discards(collection_entries(&Page::Playlist(1), false)));
+        assert!(!discards(outside_entries(
+            &Song::default(),
+            Place::default(),
+            false
+        )));
+        assert!(!discards(selection_entries(None, false)));
+        assert!(discards(selection_entries(None, true)));
+    }
+
+    #[test]
     fn track_menus_offer_what_their_place_allows() {
         let song = Song {
             artist: "First; Second".into(),
@@ -392,11 +432,12 @@ mod tests {
         assert!(
             !library
                 .iter()
-                .any(|label| label.starts_with("Remove") || label.starts_with("Move"))
+                .any(|label| label.starts_with("Remove") || label == "Move up")
         );
         assert!(
             library.contains(&"Go to First".into()) && library.contains(&"Go to Second".into())
         );
+        assert_eq!(library.last(), Some(&discard_entry().0.to_string()));
         let queued = Place {
             queue_index: Some(0),
             playlist: None,

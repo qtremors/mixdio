@@ -109,7 +109,7 @@ impl Worker {
     }
 
     fn tag(&mut self, result: &ReplayGainResult) -> Result<()> {
-        write_replaygain_tags(result)?;
+        write_replaygain_tags(result, &self.holder)?;
         let song = scanner::read_song(&result.path, &self.paths.covers)
             .context("Could not read the new tags")?;
         self.library.store(&[song])

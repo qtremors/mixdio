@@ -7,7 +7,7 @@ pub(super) mod editing;
 mod playlists;
 
 use super::{LibraryCommand as Command, LibraryEvent as Event};
-use crate::{backup, library::Library, settings::AppPaths};
+use crate::{backup, library::Library, playback::holding::Holder, settings::AppPaths};
 use anyhow::Result;
 
 /// How an operation went, and what it touched.
@@ -65,6 +65,7 @@ pub(super) fn execute(
     command: &Command,
     library: &mut Library,
     paths: &AppPaths,
+    holder: &Holder,
 ) -> Result<Outcome> {
     match command {
         Command::Backup(path) => {
@@ -87,9 +88,7 @@ pub(super) fn execute(
         Command::ReadLyrics(id) => editing::read_lyrics(*id, library),
         Command::SaveLyrics(document) => editing::save_lyrics(document, library, paths),
         Command::ReadMetadata(id) => editing::read_tags(*id, library, paths),
-        Command::SaveMetadata(document, release) => {
-            editing::save_tags(document, release.as_ref(), library, paths)
-        }
+        Command::SaveMetadata(document) => editing::save_tags(document, library, paths, holder),
         Command::LoadPicture(id, path) => editing::load_picture(*id, path, paths),
         Command::SetArtwork(key, path) => {
             editing::set_artwork(key, path.as_deref(), library, paths)

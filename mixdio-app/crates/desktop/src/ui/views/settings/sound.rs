@@ -6,6 +6,22 @@
 use super::*;
 use mixdio_core::playback::effects::{CrossfeedMode, Effects};
 
+/// A double click anywhere on a control puts its neutral value back.
+pub(super) fn resettable(
+    control: Div,
+    reset: impl Fn(&mut Preferences) + 'static,
+    cx: &mut Context<MusicApp>,
+) -> Div {
+    control.capture_any_mouse_down(
+        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            if event.button == MouseButton::Left && event.click_count == 2 {
+                this.set_sound(&reset, window, cx);
+                cx.stop_propagation();
+            }
+        }),
+    )
+}
+
 impl MusicApp {
     pub(super) fn render_settings_sound(&self, cx: &mut Context<Self>) -> Div {
         div()
@@ -41,21 +57,29 @@ impl MusicApp {
         };
 
         let mut sliders = div().flex().flex_col().gap_3();
-        for (label, input, value) in [
+        let rows: [(_, _, _, fn(&mut Preferences)); 3] = [
             (
                 "Preamp",
                 &self.sound.preamp,
                 format!("{:+.1} dB", fx.preamp_db),
+                |preferences| preferences.audio_effects.preamp_db = 0.,
             ),
-            ("Balance", &self.sound.balance, balance_label),
+            (
+                "Balance",
+                &self.sound.balance,
+                balance_label,
+                |preferences| preferences.audio_effects.balance = 0.,
+            ),
             (
                 "Playback speed",
                 &self.sound.speed,
                 format!("{:.2}×", self.preferences.playback_speed),
+                |preferences| preferences.playback_speed = 1.,
             ),
-        ] {
+        ];
+        for (label, input, value, reset) in rows {
             sliders = sliders.child(
-                div()
+                resettable(div(), reset, cx)
                     .flex()
                     .items_center()
                     .gap_4()
@@ -98,18 +122,18 @@ impl MusicApp {
         .child(divider(palette))
         .child(sliders)
         .child(
-            div().flex().justify_end().child(
+            div().flex().items_center().justify_between().child(hint("Double-click a fader or slider to reset it.", cx)).child(
                 Button::new("reset-sound")
                     .ghost()
                     .small()
                     .rounded_full()
                     .label("Reset all sound settings")
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.preferences.audio_effects = Effects::default();
-                        this.preferences.playback_speed = 1.;
-                        this.initialize_sound(window, cx);
-                        this.persist_modes();
-                        cx.notify();
+                        let reset = |preferences: &mut Preferences| {
+                            preferences.audio_effects = Effects::default();
+                            preferences.playback_speed = 1.;
+                        };
+                        this.set_sound(reset, window, cx);
                     })),
             ),
         )

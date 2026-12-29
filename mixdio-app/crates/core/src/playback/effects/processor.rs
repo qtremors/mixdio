@@ -3,7 +3,7 @@
 
 //! Applies effects to audio on its way to the device.
 
-use super::{CrossfeedMode, Effects, EqMode, FREQUENCIES, FilterType};
+use super::{CrossfeedMode, Effects, Filter, FilterType};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy)]
@@ -41,14 +41,16 @@ impl Biquad {
     }
 
     /// Standard Robert Bristow-Johnson Audio EQ Cookbook biquad design in `f64`.
-    pub(super) fn set_filter(
-        &mut self,
-        kind: FilterType,
-        frequency: f64,
-        gain_db: f64,
-        q: f64,
-        rate: f64,
-    ) {
+    pub(super) fn set(&mut self, filter: Option<Filter>, rate: f64) {
+        let Some(Filter {
+            kind,
+            frequency,
+            gain_db,
+            q,
+        }) = filter
+        else {
+            return self.set_identity();
+        };
         if rate <= 0. || frequency <= 0. || frequency >= rate * 0.495 {
             self.set_identity();
             return;
@@ -260,41 +262,11 @@ impl Processor {
         self.preamp = 10_f64.powf(self.effects.preamp_db as f64 / 20.);
         self.crossfeed.configure(self.effects.crossfeed, self.rate);
 
-        let filter_count = match self.effects.mode {
-            EqMode::Graphic => 10,
-            EqMode::Parametric => self.effects.parametric.len(),
-        };
+        let count = self.effects.filters().count();
         for channel in &mut self.filters {
-            if channel.len() != filter_count {
-                channel.resize(filter_count, Biquad::default());
-            }
-            match self.effects.mode {
-                EqMode::Graphic => {
-                    for (i, filter) in channel.iter_mut().enumerate() {
-                        filter.set_filter(
-                            FilterType::Peak,
-                            FREQUENCIES[i] as f64,
-                            self.effects.bands[i] as f64,
-                            1.0,
-                            self.rate as f64,
-                        );
-                    }
-                }
-                EqMode::Parametric => {
-                    for (band, filter) in self.effects.parametric.iter().zip(channel.iter_mut()) {
-                        if band.enabled {
-                            filter.set_filter(
-                                band.filter_type,
-                                band.freq_hz as f64,
-                                band.gain_db as f64,
-                                band.q as f64,
-                                self.rate as f64,
-                            );
-                        } else {
-                            filter.set_identity();
-                        }
-                    }
-                }
+            channel.resize(count, Biquad::default());
+            for (biquad, filter) in channel.iter_mut().zip(self.effects.filters()) {
+                biquad.set(filter, self.rate.into());
             }
         }
     }

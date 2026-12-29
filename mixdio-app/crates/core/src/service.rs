@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 
+mod discarding;
 mod operations;
 mod replaygain;
 mod scan;
@@ -13,6 +14,7 @@ pub use work::{FileProgress, Task};
 
 use crate::{
     model::Snapshot,
+    playback::holding::Holder,
     queue::QueueState,
     scanner::ScanProgress,
     settings::{AppPaths, Preferences},
@@ -48,16 +50,14 @@ pub enum LibraryCommand {
     ReadSong(i64),
     ReadLyrics(i64),
     SaveLyrics(crate::lyrics::file::Document),
-    SaveMetadata(Box<crate::metadata::MetadataDocument>, Option<Receiver<()>>),
-    ApplyBatchMetadata(
-        Vec<i64>,
-        crate::metadata::BatchMetadataPatch,
-        Option<Receiver<()>>,
-    ),
+    SaveMetadata(Box<crate::metadata::MetadataDocument>),
+    ApplyBatchMetadata(Vec<i64>, crate::metadata::BatchMetadataPatch),
     ScanReplayGain {
         song_ids: Vec<i64>,
         album_mode: bool,
     },
+    /// Move the files of these tracks to the trash.
+    Discard(Vec<i64>),
     LoadPicture(i64, PathBuf),
     SetArtwork(String, Option<PathBuf>),
     ImportPlaylist(PathBuf),
@@ -155,13 +155,15 @@ pub struct LibraryHandle {
     pub cancel: Arc<AtomicBool>,
 }
 
-/// Start the library's own thread. It raises `signal` whenever it has something to tell.
-pub fn spawn(paths: AppPaths, signal: &Signal) -> LibraryHandle {
+/// Start the library's own thread. It raises `signal` whenever it has something to tell, and asks
+/// `holder` for files that it replaces.
+pub fn spawn(paths: AppPaths, signal: &Signal, holder: Holder) -> LibraryHandle {
     let (commands, inbox) = mpsc::channel();
     let (events, receiver) = signal.channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let context = worker::Context {
         paths,
+        holder,
         inbox,
         own_commands: commands.clone(),
         events,

@@ -4281,7 +4281,7 @@ dependencies = [
 
 [[package]]
 name = "mixdio"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -4299,7 +4299,7 @@ dependencies = [
 
 [[package]]
 name = "mixdio-core"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "anyhow",
  "ape-decoder",
@@ -4326,6 +4326,7 @@ dependencies = [
  "url",
  "walkdir",
  "wasapi",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

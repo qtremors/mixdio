@@ -50,6 +50,8 @@ pub(super) enum Act {
     Delete,
     Artwork,
     ResetArtwork,
+    /// Move the music files to the trash, after a question.
+    Discard,
 }
 
 impl MusicApp {
@@ -190,6 +192,10 @@ impl MusicApp {
                         song_ids,
                     });
                 }
+            }
+            Act::Discard => {
+                let songs = self.target_songs(target);
+                self.ask_to_discard(songs, window, cx);
             }
             Act::Details => {
                 if let Target::Track(song, _) = target {

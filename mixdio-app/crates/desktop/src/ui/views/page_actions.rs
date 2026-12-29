@@ -4,6 +4,7 @@
 //! The buttons below the title of a page.
 
 use super::{controls::segments, *};
+use mixdio_core::checkup::{Issue, redundant_copies};
 
 impl MusicApp {
     pub(in crate::ui) fn play_songs(
@@ -76,6 +77,22 @@ impl MusicApp {
                     .on_click(cx.listener(|this, _, window, cx| {
                         let query = this.query.trim().to_owned();
                         this.edit_smart_mix(None, query, window, cx);
+                    })),
+            );
+        }
+
+        if self.page == Page::Issue(Issue::Duplicates) && count > 0 {
+            actions = actions.child(
+                Button::new("select-copies")
+                    .small()
+                    .rounded_full()
+                    .label("Select extra copies")
+                    .tooltip("Select every copy but the best one of each track")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let copies = redundant_copies(&this.snapshot.songs);
+                        this.choose(|selection, rows| selection.only_songs(rows, &copies));
+                        window.focus(&this.focus, cx);
+                        cx.notify();
                     })),
             );
         }

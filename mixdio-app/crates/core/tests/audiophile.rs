@@ -10,6 +10,7 @@ use mixdio_core::{
     model::{Snapshot, Song},
     playback::{
         decoder::UniversalDecoder,
+        holding::Holder,
         replaygain::{scan_group, write_replaygain_tags},
     },
     queue::Queue,
@@ -258,7 +259,7 @@ fn offline_replaygain_and_batch_metadata_preserve_untouched_tags() {
     assert_eq!(rg.len(), 2);
     assert!(rg[0].album_gain_db.is_some());
     for r in &rg {
-        write_replaygain_tags(r).unwrap();
+        write_replaygain_tags(r, &Holder::default()).unwrap();
     }
 
     // Apply batch metadata patch across both files.
@@ -271,8 +272,8 @@ fn offline_replaygain_and_batch_metadata_preserve_untouched_tags() {
         ..Default::default()
     };
     let edit = BatchEdit::new(patch, cache.path()).unwrap();
-    edit.apply(&track1).unwrap();
-    edit.apply(&track2).unwrap();
+    edit.apply(&track1, &Holder::default()).unwrap();
+    edit.apply(&track2, &Holder::default()).unwrap();
 
     let s1 = scanner::read_song(&track1, cache.path()).unwrap();
     let s2 = scanner::read_song(&track2, cache.path()).unwrap();
@@ -348,7 +349,7 @@ fn smart_playlist_queries_filter_hires_and_formats() {
 
 fn apply(patch: BatchMetadataPatch, file: &Path) {
     let edit = BatchEdit::new(patch, file.parent().unwrap()).unwrap();
-    edit.apply(file).unwrap();
+    edit.apply(file, &Holder::default()).unwrap();
 }
 
 #[test]

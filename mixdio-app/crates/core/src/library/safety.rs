@@ -77,7 +77,10 @@ pub fn copy(database: &Path) -> Result<()> {
         "VACUUM INTO ?",
         [unfinished.to_str().context("Unusual folder name")?],
     )?;
-    std::fs::File::open(&unfinished)?.sync_all()?;
+    // Windows only lets those who may write to a file wait until it is on the disk.
+    let written = std::fs::OpenOptions::new().write(true).open(&unfinished)?;
+    written.sync_all()?;
+    drop(written);
     std::fs::rename(&unfinished, copy_of(database))?;
     Ok(())
 }

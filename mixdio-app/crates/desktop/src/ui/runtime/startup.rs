@@ -34,8 +34,8 @@ impl MusicApp {
         });
         let (media, media_rx) = crate::media::open(window, &signal);
         let preferences = mixdio_core::library::saved_preferences(&paths.database);
-        let library = service::spawn(paths.clone(), &signal);
         let audio = audio::spawn(&signal);
+        let library = service::spawn(paths.clone(), &signal, audio.holder());
         let search = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Search library, or try format:flac rate>=96000…")
@@ -229,7 +229,6 @@ impl MusicApp {
             queue: Queue::default(),
             generation: 0,
             prepared_next: None,
-            audio_edit_pending: false,
             next_token: 0,
             may_skip: 0,
             sound: audio_settings::Controls::new(window, cx),

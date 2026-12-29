@@ -14,6 +14,7 @@ mod covers;
 #[cfg(any(windows, target_os = "linux"))]
 mod devices;
 mod dialogs;
+mod discarding;
 mod drafts;
 mod dragging;
 mod file_tasks;
@@ -130,6 +131,8 @@ enum Overlay {
     RenamePlaylist(i64),
     AddToPlaylist(Vec<i64>),
     DeletePlaylist(i64),
+    /// Move the files of these tracks to the trash.
+    Discard(Vec<Arc<Song>>),
     RemoveFolder(PathBuf),
     Reset(bool),
     Details(Box<Song>),
@@ -224,7 +227,6 @@ struct MusicApp {
     queue: Queue,
     generation: u64,
     prepared_next: Option<audio::Track>,
-    audio_edit_pending: bool,
     next_token: u64,
     /// How many tracks may be passed over because they cannot be played.
     may_skip: usize,

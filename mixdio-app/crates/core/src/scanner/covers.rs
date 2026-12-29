@@ -3,7 +3,7 @@
 
 //! The cache of cover pictures, and what the interface makes of them.
 
-use crate::{model::Song, picture};
+use crate::{file_io, model::Song, picture, playback::holding::Holder};
 use anyhow::{Context, Result};
 use std::{
     borrow::Borrow,
@@ -44,8 +44,7 @@ pub(crate) fn cache_cover(bytes: &[u8], covers: &Path) -> Result<PathBuf> {
         std::fs::create_dir_all(covers)?;
         let mut temporary = tempfile::NamedTempFile::new_in(covers)?;
         temporary.write_all(&picture::encode_png(&image)?)?;
-        temporary.as_file().sync_all()?;
-        temporary.persist(&target).map_err(|e| e.error)?;
+        file_io::replace(&target, temporary, &Holder::default())?;
     }
     Ok(target)
 }

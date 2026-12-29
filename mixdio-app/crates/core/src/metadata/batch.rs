@@ -7,7 +7,7 @@ use super::{
     writer::{replace, write_copy},
     *,
 };
-use crate::scanner::fingerprint;
+use crate::{playback::holding::Holder, scanner::fingerprint};
 use anyhow::ensure;
 use lofty::tag::TagExt;
 use std::path::Path;
@@ -82,7 +82,7 @@ impl BatchEdit {
         })
     }
 
-    pub fn apply(&self, path: &Path) -> Result<()> {
+    pub fn apply(&self, path: &Path, holder: &Holder) -> Result<()> {
         if self.values.is_empty() && self.picture.is_none() {
             return Ok(());
         }
@@ -139,6 +139,6 @@ impl BatchEdit {
                 label(*key)
             );
         }
-        replace(path, temporary, stamp)
+        replace(path, temporary, stamp, holder)
     }
 }

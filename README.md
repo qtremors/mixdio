@@ -27,7 +27,7 @@
 
 ## Why Mixdio
 
-Mixdio gives your local music collection a home without accounts, ads, telemetry, or cloud services. Your library stays on your device. Music files change only when you save edits in the metadata editor.
+Mixdio gives your local music collection a home without accounts, ads, telemetry, or cloud services. Your library stays on your device. Music files change only when you save edits, and are only moved when you send them to the trash yourself.
 
 ## Download
 
@@ -47,7 +47,7 @@ Windows builds include a per-user installer and a portable ZIP, with correspondi
 - **Queues and playlists:** Select tracks, albums, or whole pages with the mouse or keyboard, and drag them to playlists and the queue. Play next, add and reorder tracks, preserve duplicate entries, and create, rename, or delete playlists and offline Smart Mixes.
 - **Listening history:** See what you play over a week, a month, a year, or all time, with streaks, activity by day and hour, and your top tracks, artists, and albums. It stays on your device and can be turned off or cleared.
 - **Song radio:** Start a varied queue of related music from any track, and optionally keep playing similar music when a queue ends. Suggestions come only from your own library and its tags.
-- **Library check-up:** Find duplicate tracks, split albums, and missing tags or artwork, then fix them with batch editing.
+- **Library check-up:** Find duplicate tracks, split albums, and missing tags or artwork, then fix them with batch editing, or move extra copies to the trash.
 - **Resume listening:** Save your queue and position. Reopening restores playback paused.
 - **Lyrics:** Read plain lyrics, LRC, enhanced LRC word timing, common TTML timing, and millisecond ID3 SYLT. Follow or seek by line, adjust a saved per-track offset, and edit local lyric sidecars with conflict and unsaved-edit guards.
 - **Personalization:** Dark, black, and light themes, seven accents, reduced motion, artwork visibility, fullscreen playback, and keyboard shortcuts.
@@ -114,7 +114,7 @@ Search ignores case and accents. Smart Mixes and search accept rules separated b
 | Any letters | Go to what starts with them |
 | Enter | Play or open the selection |
 | Menu, or Shift + F10 | Open the menu of the selection |
-| Delete | Remove from a playlist or the queue |
+| Delete | Remove from a playlist or the queue. Elsewhere, move the selected files to the trash, after asking |
 | Ctrl + F | Filter this page |
 | Ctrl + K, or / | Search the library |
 | Ctrl + N | New playlist |
@@ -145,7 +145,7 @@ Playback shortcuts are disabled while editing text. Ctrl + K, F1, F11, and Escap
 
 ## Privacy
 
-The desktop app processes music locally, with no accounts, telemetry, uploads, cloud sync, online metadata lookups, or automatic update checks. Music files change only when you explicitly save metadata; lyric sidecars change only when you choose **Save lyrics**.
+The desktop app processes music locally, with no accounts, telemetry, uploads, cloud sync, online metadata lookups, or automatic update checks. Music files change only when you explicitly save metadata; lyric sidecars change only when you choose **Save lyrics**. **Move to trash** in the menu of a track or album asks first, and puts the files into the trash or Recycle Bin of the system.
 
 Read [PRIVACY.md](PRIVACY.md) for stored data, local diagnostics, desktop integration, backup and removal, and the separate requests made by the project website.
 

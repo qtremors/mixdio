@@ -7,6 +7,7 @@ use super::{
     controls::{dots_button, round_button},
     *,
 };
+use mixdio_core::checkup::Issue;
 
 impl MusicApp {
     pub(in crate::ui) fn selection_bar_shown(&self) -> bool {
@@ -79,6 +80,19 @@ impl MusicApp {
                 label,
                 Icon::new(IconName::Minus),
                 Act::Remove,
+            ));
+        }
+        // Elsewhere this is rarely wanted, so there it is only in the menu.
+        if self.page == Page::Issue(Issue::Duplicates) {
+            bar = bar.child(button(
+                "selected-discard",
+                if cfg!(windows) {
+                    "Move to Recycle Bin"
+                } else {
+                    "Move to trash"
+                },
+                Icon::new(IconName::Trash),
+                Act::Discard,
             ));
         }
         bar.child(

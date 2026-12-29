@@ -1,5 +1,18 @@
 # Mixdio Changelog
 
+## [0.2.9] - 2026-12-29
+
+- Fixed the daily safety copy of the library on Windows. It was never written there.
+- Kept music playing while its tags, lyrics, artwork, or loudness are saved. Playback paused before.
+- Moved music files to the trash or the Recycle Bin from the menu of tracks and albums, or with the Delete key. Lyric files beside them go along. Files on a drive without a trash stay on Linux, and Windows asks before it erases them.
+- Selected all copies but the best with one button on the page of duplicate tracks, which now shows where in the music folders each copy is.
+- Kept the favorite, play count, and playlists of a renamed file when copies of it exist. They could go to a copy that was deleted.
+- Drew the effect of the equalizer as a curve. The frequencies named below the old one were not where they belong.
+- Put a fader or slider of the sound settings back with a double click, and named the types of parametric filters in words.
+- Deleted a playlist or moved files to the trash with Enter when asked.
+- Showed one button to add a folder on each page instead of two, and only the name beside the logo.
+- Split the equalizer, page views, media controls, and recognizing moved files into smaller files.
+
 ## [0.2.8] - 2026-12-29
 
 - Made editing the tags of several files show its progress, with a button to cancel it. Everything else keeps working meanwhile; it had to wait until all files were saved before.

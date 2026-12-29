@@ -146,7 +146,7 @@ impl Render for MusicApp {
                         this.queue_changed();
                     }
                     "enter" => this.activate_cursor(window, cx),
-                    "delete" => this.remove_selected(),
+                    "delete" => this.delete_selected(window, cx),
                     _ => return,
                 }
                 cx.stop_propagation();

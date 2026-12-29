@@ -26,7 +26,7 @@ pub(in crate::ui) fn shortcut_list(palette: theme::StudioPalette, cx: &App) -> D
         ("Ctrl or Shift + click", "Select several"),
         ("Shift + Up / Down", "Extend the selection"),
         ("Ctrl + A", "Select everything listed"),
-        ("Delete", "Remove from playlist or queue"),
+        ("Delete", "Remove what is selected"),
         ("Ctrl + Z", "Undo the last removal"),
         ("Ctrl + F", "Filter this page"),
         ("Ctrl + K or /", "Search the library"),

@@ -215,15 +215,8 @@ impl MusicApp {
         }
         let songs = std::mem::take(&mut editor.songs);
         self.batch_editor = None;
-        let (ack, release) = mpsc::channel();
-        self.audio_edit_pending = true;
-        self.send_audio(AudioCommand::Release(ack));
         self.status = format!("Saving tags to {}…", count_label(songs.len(), "file"));
-        self.send_library(LibraryCommand::ApplyBatchMetadata(
-            songs,
-            patch,
-            Some(release),
-        ));
+        self.send_library(LibraryCommand::ApplyBatchMetadata(songs, patch));
         self.go_back(window, cx);
     }
 

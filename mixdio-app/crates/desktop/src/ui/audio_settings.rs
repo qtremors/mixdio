@@ -109,6 +109,19 @@ impl MusicApp {
         self.send_audio(AudioCommand::Speed(self.preferences.playback_speed));
     }
 
+    /// Set controls of the sound from the outside, moving their sliders along.
+    pub(in crate::ui) fn set_sound(
+        &mut self,
+        change: impl FnOnce(&mut Preferences),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        change(&mut self.preferences);
+        self.initialize_sound(window, cx);
+        self.persist_modes();
+        cx.notify();
+    }
+
     /// Change the sound at once and remember it.
     pub(in crate::ui) fn change_effects(
         &mut self,

@@ -3,7 +3,7 @@
 
 //! Offline EBU R128 / ReplayGain 2.0 loudness & true-peak scanner and atomic tag writer.
 
-use super::decoder::UniversalDecoder;
+use super::{decoder::UniversalDecoder, holding::Holder};
 use anyhow::{Context, Result, anyhow};
 use ebur128::{EbuR128, Mode};
 use lofty::{
@@ -110,7 +110,7 @@ pub fn scan_group(paths: &[PathBuf], cancel: &AtomicBool) -> Result<Vec<ReplayGa
 }
 
 /// Write ReplayGain 2.0 tags into a local audio file atomically via a temp copy + swap.
-pub fn write_replaygain_tags(result: &ReplayGainResult) -> Result<()> {
+pub fn write_replaygain_tags(result: &ReplayGainResult, holder: &Holder) -> Result<()> {
     let path = &result.path;
     let ext = path
         .extension()
@@ -164,9 +164,7 @@ pub fn write_replaygain_tags(result: &ReplayGainResult) -> Result<()> {
     tagged
         .save_to(temp.as_file_mut(), WriteOptions::default())
         .with_context(|| format!("Cannot write ReplayGain tags to {}", path.display()))?;
-    temp.as_file().sync_all()?;
-    temp.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    crate::file_io::replace(path, temp, holder).context("Cannot replace the music file")
 }
 
 #[cfg(test)]
@@ -199,7 +197,7 @@ mod tests {
         assert!(results[0].track_gain_db.is_finite());
         assert!(results[0].track_peak > 0.2 && results[0].track_peak < 0.35);
 
-        write_replaygain_tags(&results[0]).unwrap();
+        write_replaygain_tags(&results[0], &Holder::default()).unwrap();
         let tagged = Probe::open(&path).unwrap().read().unwrap();
         let tag = tagged.primary_tag().unwrap();
         assert!(tag.get_string(ItemKey::ReplayGainTrackGain).is_some());

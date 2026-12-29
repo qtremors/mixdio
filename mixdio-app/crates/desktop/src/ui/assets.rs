@@ -57,6 +57,7 @@ icon_assets!(
         Sparkles,
         Tag,
         Tags,
+        Trash,
         TrendingUp,
         Users,
         Volume,

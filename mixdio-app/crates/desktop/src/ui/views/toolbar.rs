@@ -64,34 +64,39 @@ impl MusicApp {
                 ),
             )
             .child(div().flex_1())
-            .when(!self.snapshot.roots.is_empty(), |d| {
-                d.child(
-                    round_button(
-                        "toolbar-rescan",
-                        Icon::new(IconName::FolderSync),
-                        "Rescan music folders",
+            .when(
+                !self.snapshot.roots.is_empty() && self.page != Page::Folders,
+                |d| {
+                    d.child(
+                        round_button(
+                            "toolbar-rescan",
+                            Icon::new(IconName::FolderSync),
+                            "Rescan music folders",
+                        )
+                        .disabled(self.scanning)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.start_scan();
+                            cx.notify();
+                        })),
                     )
-                    .disabled(self.scanning)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.start_scan();
-                        cx.notify();
-                    })),
+                },
+            )
+            .when(self.initialized && !self.page_adds_folders(), |d| {
+                d.child(
+                    Button::new("toolbar-add-folder")
+                        .ghost()
+                        .small()
+                        .rounded_full()
+                        .icon(Icon::new(IconName::FolderPlus).size_4())
+                        .label("Add folder")
+                        .accessibility_label("Add music folder")
+                        .tooltip("Add music folder")
+                        .disabled(self.picking_file || self.scanning)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pick_folder();
+                            cx.notify();
+                        })),
                 )
             })
-            .child(
-                Button::new("toolbar-add-folder")
-                    .ghost()
-                    .small()
-                    .rounded_full()
-                    .icon(Icon::new(IconName::FolderPlus).size_4())
-                    .label("Add folder")
-                    .accessibility_label("Add music folder")
-                    .tooltip("Add music folder")
-                    .disabled(self.picking_file || self.scanning)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.pick_folder();
-                        cx.notify();
-                    })),
-            )
     }
 }

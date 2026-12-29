@@ -4,6 +4,7 @@
 //! Dialogs that ask before something is lost.
 
 use super::*;
+use mixdio_core::trash;
 
 impl MusicApp {
     pub(super) fn clear_listening_dialog(&self, cx: &mut Context<Self>) -> Dialog {
@@ -142,15 +143,47 @@ impl MusicApp {
             "This removes the playlist, and can be undone. Your music files remain untouched.",
             cx,
         )
-        .action(confirm(
+        .answer(
             "Delete playlist",
-            true,
             move |this, window, cx| {
                 this.delete_playlist(id);
                 this.close_overlay(window, cx);
             },
             cx,
-        ))
+        )
+    }
+
+    pub(super) fn discard_dialog(&self, songs: Vec<Arc<Song>>, cx: &mut Context<Self>) -> Dialog {
+        let what = match &songs[..] {
+            [song] => song.title.clone(),
+            _ => count_label(songs.len(), "file"),
+        };
+        Dialog::new()
+            .child(dialog_title(format!("Move {what} to the {}?", trash::NAME)))
+            .children((songs.len() == 1).then(|| {
+                hint(songs[0].path.display().to_string(), cx)
+                    .font_family(cx.theme().mono_font_family.clone())
+            }))
+            .child(dialog_text(
+                if songs.len() == 1 {
+                    "A lyric file beside it goes along, and the track leaves your library and playlists. You can put the file back later, but not its favorite mark, play count, and places in playlists."
+                } else {
+                    "Lyric files beside them go along, and the tracks leave your library and playlists. You can put the files back later, but not their favorite marks, play counts, and places in playlists."
+                },
+                cx,
+            ))
+            .answer(
+                if cfg!(windows) {
+                    "Move to Recycle Bin"
+                } else {
+                    "Move to trash"
+                },
+                move |this, window, cx| {
+                    this.discard(&songs);
+                    this.close_overlay(window, cx);
+                },
+                cx,
+            )
     }
 
     pub(super) fn remove_folder_dialog(&self, root: PathBuf, cx: &mut Context<Self>) -> Dialog {
@@ -163,8 +196,7 @@ impl MusicApp {
                 cx,
             ))
             .action(confirm(
-                "Remove folder",
-                true,
+"Remove folder", true,
                 move |this, window, cx| {
                     this.send_library(LibraryCommand::RemoveFolder(root.clone()));
                     this.close_overlay(window, cx);

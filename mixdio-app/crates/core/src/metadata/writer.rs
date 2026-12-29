@@ -3,7 +3,7 @@
 
 //! Validate edits on a sibling copy, then atomically replace the original.
 use super::*;
-use crate::scanner::fingerprint;
+use crate::{file_io, playback::holding::Holder, scanner::fingerprint};
 use anyhow::{Context, ensure};
 use lofty::{
     config::WriteOptions,
@@ -12,7 +12,7 @@ use lofty::{
 };
 use std::io::{Seek, SeekFrom};
 
-pub fn save(document: &MetadataDocument) -> Result<()> {
+pub fn save(document: &MetadataDocument, holder: &Holder) -> Result<()> {
     let path = &document.path;
     ensure!(
         !std::fs::symlink_metadata(path)?.file_type().is_symlink(),
@@ -199,7 +199,7 @@ pub fn save(document: &MetadataDocument) -> Result<()> {
             "Artwork could not be stored by this format; original file was kept"
         );
     }
-    replace(path, temporary, document.stamp)
+    replace(path, temporary, document.stamp, holder)
 }
 
 /// Write tags into a copy beside the music file, and read it back to check that the audio is intact.
@@ -259,12 +259,13 @@ pub(super) fn replace(
     path: &std::path::Path,
     temporary: tempfile::NamedTempFile,
     stamp: (u64, u64, u64),
+    holder: &Holder,
 ) -> Result<()> {
     ensure!(
         fingerprint(path) == stamp,
         "File changed while saving; original file was kept"
     );
-    temporary.as_file().sync_all()?;
-    temporary.persist(path).map_err(|e| e.error).context("Cannot replace the music file. Stop playback and check folder permissions; original file was kept")?;
-    Ok(())
+    file_io::replace(path, temporary, holder).context(
+        "Cannot replace the music file. Another app may be using it; original file was kept",
+    )
 }

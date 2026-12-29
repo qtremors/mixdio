@@ -21,6 +21,7 @@ pub mod signal;
 pub mod smart;
 pub mod snapshot;
 pub mod text;
+pub mod trash;
 pub mod views;
 
 mod file_io;

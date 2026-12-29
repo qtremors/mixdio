@@ -8,6 +8,7 @@
 
 mod device;
 mod following;
+mod putting_down;
 mod report;
 mod source;
 
@@ -349,31 +350,11 @@ impl Player {
                 self.forget_track();
                 self.silence();
             }
-            AudioCommand::Release(done) => {
-                self.forget_track();
-                self.output = None;
-                let _ = done.send(());
-            }
-            AudioCommand::ReleaseForEdit { path, ack } => {
-                let holds = |track: &Track| same_audio_path(&track.path, &path);
-                let released = self.source.as_ref().is_some_and(|s| holds(&s.track))
-                    || self.heard.as_ref().is_some_and(|heard| holds(&heard.track))
-                    || self
-                        .leaving
-                        .as_ref()
-                        .is_some_and(|l| holds(&l.source.track));
-                if released {
-                    self.forget_track();
-                    self.silence();
-                } else if self.prepared.as_ref().is_some_and(|s| holds(&s.track)) {
-                    self.prepared = None;
-                }
-                let _ = ack.send(());
-                self.send(AudioEvent::EditReady {
-                    generation: self.generation,
-                    released,
-                });
-            }
+            AudioCommand::PutDown {
+                path,
+                closed,
+                returned,
+            } => self.put_down(&path, &closed, &returned),
         }
     }
 

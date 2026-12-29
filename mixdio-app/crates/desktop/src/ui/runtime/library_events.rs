@@ -135,6 +135,7 @@ impl MusicApp {
                 let doing = match task {
                     Task::Loudness => "Measuring loudness",
                     Task::Tags => "Saving tags",
+                    Task::Discarding => "Moving files",
                 };
                 self.status = format!("{doing}: {done}/{total} · {current}");
                 self.file_work = Some(progress);
@@ -167,12 +168,10 @@ impl MusicApp {
                 self.receive_metadata(*document, false, window, cx)
             }
             LibraryEvent::MetadataSaved(document) => {
-                self.audio_edit_pending = false;
                 self.receive_metadata(*document, true, window, cx);
                 self.media_revision = None;
             }
             LibraryEvent::MetadataError(id, message) => {
-                self.audio_edit_pending = false;
                 self.status = message.clone();
                 self.status_error = Some(message.clone());
                 if self.page == Page::Metadata(id) {
@@ -190,7 +189,6 @@ impl MusicApp {
             }
             LibraryEvent::OperationFinished { message, warnings } => {
                 self.file_work = None;
-                self.audio_edit_pending = false;
                 self.status = message;
                 self.warnings.replace(warnings);
             }
@@ -206,7 +204,6 @@ impl MusicApp {
             LibraryEvent::Error(message) => {
                 self.lyrics_awaited = false;
                 self.file_work = None;
-                self.audio_edit_pending = false;
                 self.status = message.clone();
                 self.status_error = Some(message);
             }

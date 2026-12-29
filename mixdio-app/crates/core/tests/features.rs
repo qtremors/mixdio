@@ -226,6 +226,7 @@ fn folder_watcher_imports_new_music_without_a_manual_scan() {
     let handle = service::spawn(
         AppPaths::at(temp.path().join("data")).unwrap(),
         &Default::default(),
+        Default::default(),
     );
     let receive = || loop {
         if let LibraryEvent::Snapshot(s) =
@@ -370,6 +371,7 @@ fn adding_an_invalid_folder_cannot_start_an_unrelated_scan() {
     let handle = service::spawn(
         AppPaths::at(temp.path().join("data")).unwrap(),
         &Default::default(),
+        Default::default(),
     );
     handle.events.recv_timeout(Duration::from_secs(5)).unwrap();
     handle

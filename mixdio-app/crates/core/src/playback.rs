@@ -8,6 +8,7 @@ pub mod dsd;
 pub mod effects;
 #[cfg(windows)]
 mod exclusive;
+pub mod holding;
 pub mod output;
 pub mod replaygain;
 pub mod resampler;
@@ -123,21 +124,18 @@ pub enum AudioCommand {
     Seek(Duration),
     Volume(f32),
     Stop,
-    /// Release the decoder before replacing a file in the metadata worker.
-    Release(Sender<()>),
-    ReleaseForEdit {
+    /// Close a file until `returned` hangs up, because it is being replaced. `closed` is told
+    /// whether it was open at all.
+    PutDown {
         path: PathBuf,
-        ack: Sender<()>,
+        closed: Sender<bool>,
+        returned: Receiver<()>,
     },
     Fade(f32),
 }
 
 #[derive(Debug)]
 pub enum AudioEvent {
-    EditReady {
-        generation: u64,
-        released: bool,
-    },
     Advanced {
         generation: u64,
         track: Track,
@@ -174,6 +172,13 @@ pub struct AudioHandle {
     pub events: Receiver<AudioEvent>,
 }
 
+impl AudioHandle {
+    /// For those who change files that may be playing.
+    pub fn holder(&self) -> holding::Holder {
+        holding::Holder::new(self.commands.clone())
+    }
+}
+
 /// Start the audio thread. It raises `signal` for everything but the position, which moves all the
 /// time.
 pub fn spawn(signal: &Signal) -> AudioHandle {
@@ -194,8 +199,8 @@ fn worker(rx: Receiver<AudioCommand>, tx: signal::Sender<AudioEvent>) {
 #[cfg(not(any(windows, target_os = "linux")))]
 fn worker(rx: Receiver<AudioCommand>, tx: signal::Sender<AudioEvent>) {
     while let Ok(command) = rx.recv() {
-        if let AudioCommand::Release(ack) | AudioCommand::ReleaseForEdit { ack, .. } = &command {
-            let _ = ack.send(());
+        if let AudioCommand::PutDown { closed, .. } = &command {
+            let _ = closed.send(false);
         }
         if let AudioCommand::Load { generation, .. } = command {
             let _ = tx.send(AudioEvent::Error {

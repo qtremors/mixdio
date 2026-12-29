@@ -10,26 +10,17 @@ use crate::{
     lyrics::file as lyrics,
     metadata::{self, MetadataDocument},
     model::Song,
+    playback::holding::Holder,
     scanner,
     settings::AppPaths,
 };
 use anyhow::{Context, Result, ensure};
-use std::{path::Path, sync::mpsc::Receiver, time::Duration};
+use std::path::Path;
 
 fn song(library: &Library, id: i64) -> Result<Song> {
     library
         .get_song(id)?
         .context("Track is no longer in the library")
-}
-
-/// Wait until the player has let go of a file.
-pub(in crate::service) fn released(release: Option<&Receiver<()>>) -> Result<()> {
-    match release {
-        Some(release) => release
-            .recv_timeout(Duration::from_secs(3))
-            .context("Playback could not release the file. Try saving again."),
-        None => Ok(()),
-    }
 }
 
 pub(super) fn read_lyrics(id: i64, library: &Library) -> Result<Outcome> {
@@ -68,9 +59,9 @@ pub(super) fn read_tags(id: i64, library: &Library, paths: &AppPaths) -> Result<
 
 pub(super) fn save_tags(
     document: &MetadataDocument,
-    release: Option<&Receiver<()>>,
     library: &mut Library,
     paths: &AppPaths,
+    holder: &Holder,
 ) -> Result<Outcome> {
     let path = &document.path;
     ensure!(
@@ -79,8 +70,7 @@ pub(super) fn save_tags(
             .is_some_and(|song| song.path == *path),
         "Track changed location or left the library. Reopen the editor."
     );
-    released(release)?;
-    explained(path, metadata::save(document))?;
+    explained(path, metadata::save(document, holder))?;
     let song = scanner::read_song(path, &paths.covers)?;
     library.store(&[song])?;
     let document = metadata::read(document.song_id, path, &paths.covers)?;

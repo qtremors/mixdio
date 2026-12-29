@@ -266,16 +266,7 @@ impl MusicApp {
         }
         editor.saving = true;
         editor.message = "Saving tags…".into();
-        self.audio_edit_pending = true;
-        let (ack, release) = mpsc::channel();
-        self.send_audio(AudioCommand::ReleaseForEdit {
-            path: document.path.clone(),
-            ack,
-        });
-        self.send_library(LibraryCommand::SaveMetadata(
-            Box::new(document),
-            Some(release),
-        ));
+        self.send_library(LibraryCommand::SaveMetadata(Box::new(document)));
         cx.notify();
     }
 }

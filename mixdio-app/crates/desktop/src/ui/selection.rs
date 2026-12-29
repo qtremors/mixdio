@@ -98,6 +98,18 @@ impl Selection {
         self.keys = rows.iter().filter_map(Key::of).collect();
     }
 
+    /// Choose the entries of some tracks, and show boxes to change that.
+    pub(super) fn only_songs(&mut self, rows: &[Row], wanted: &HashSet<i64>) {
+        self.keys = rows
+            .iter()
+            .filter(|row| matches!(row, Row::Song { song, .. } if wanted.contains(&song.id)))
+            .filter_map(Key::of)
+            .collect();
+        self.anchor = None;
+        self.cursor = None;
+        self.choosing = true;
+    }
+
     /// Entries that left the list are no longer selected.
     pub fn retain(&mut self, rows: &[Row]) {
         if self.keys.is_empty() {
@@ -359,6 +371,16 @@ mod tests {
         assert_eq!(Selection::step(&rows, 4, -1), 2);
         assert_eq!(Selection::step(&rows, 1, -1), 1);
         assert_eq!(Selection::step(&rows, 5, 1), 5);
+    }
+
+    #[test]
+    fn some_tracks_can_be_chosen_at_once() {
+        let rows = rows();
+        let mut selection = Selection::default();
+        selection.only(&rows, 1);
+        selection.only_songs(&rows, &HashSet::from([2, 4, 9]));
+        assert_eq!(chosen(&selection, &rows), [2, 5]);
+        assert!(selection.choosing);
     }
 
     #[test]

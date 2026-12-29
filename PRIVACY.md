@@ -4,7 +4,7 @@
 
 Mixdio processes music locally. It has no accounts, telemetry, uploads, cloud sync, online metadata lookup or automatic update checks. Icons are bundled; no backend server is needed.
 
-The app reads selected music folders, metadata, embedded artwork and matching `.lrc`, `.ttml`, and `.txt` lyric files. Browsing and scanning never modify music. The metadata editor writes tags, embedded lyrics, and images only when you choose **Save to file**. It checks for outside file changes and validates a temporary copy before replacing the original. The local lyric editor writes a matching sidecar only when you choose **Save lyrics**, with an outside-change check. Folder removal and library resets never delete music. Automatic folder updates watch only registered roots and can be disabled.
+The app reads selected music folders, metadata, embedded artwork and matching `.lrc`, `.ttml`, and `.txt` lyric files. Browsing and scanning never modify music. The metadata editor writes tags, embedded lyrics, and images only when you choose **Save to file**. It checks for outside file changes and validates a temporary copy before replacing the original. The local lyric editor writes a matching sidecar only when you choose **Save lyrics**, with an outside-change check. Folder removal and library resets never delete music. **Move to trash**, or **Move to Recycle Bin** on Windows, asks first and then moves the chosen music files, with the lyric files that belong to them, to the trash of the system. Automatic folder updates watch only registered roots and can be disabled.
 
 ## Stored data
 

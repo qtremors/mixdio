@@ -5,7 +5,6 @@
 
 use super::{
     LibraryEvent as Event,
-    operations::editing::released,
     work::{Tally, Task},
     worker::Worker,
 };
@@ -17,19 +16,14 @@ use crate::{
     snapshot::Change,
 };
 use anyhow::Result;
-use std::sync::{atomic::Ordering, mpsc::Receiver};
+use std::sync::atomic::Ordering;
 
 /// Tracks kept in the library together, because each time costs about as much as a file.
 const KEPT_TOGETHER: usize = 50;
 
 impl Worker {
-    pub fn save_tags_together(
-        &mut self,
-        songs: &[i64],
-        patch: BatchMetadataPatch,
-        release: Option<&Receiver<()>>,
-    ) -> Result<()> {
-        let finished = match self.tag_files(songs, patch, release) {
+    pub fn save_tags_together(&mut self, songs: &[i64], patch: BatchMetadataPatch) -> Result<()> {
+        let finished = match self.tag_files(songs, patch) {
             Ok(finished) => finished,
             Err(error) => Event::Error(format!("{error:#}")),
         };
@@ -38,13 +32,7 @@ impl Worker {
         self.show(&Change::Everything)
     }
 
-    fn tag_files(
-        &mut self,
-        songs: &[i64],
-        patch: BatchMetadataPatch,
-        release: Option<&Receiver<()>>,
-    ) -> Result<Event> {
-        released(release)?;
+    fn tag_files(&mut self, songs: &[i64], patch: BatchMetadataPatch) -> Result<Event> {
         let edit = BatchEdit::new(patch, &self.paths.covers)?;
         // Whatever was cancelled before, it was not this.
         self.cancel.store(false, Ordering::Relaxed);
@@ -82,7 +70,7 @@ impl Worker {
             !song.is_cue_track(),
             "Tracks of a CUE sheet are edited in the sheet"
         );
-        explained(&song.path, edit.apply(&song.path))?;
+        explained(&song.path, edit.apply(&song.path, &self.holder))?;
         scanner::read_song(&song.path, &self.paths.covers)
     }
 }

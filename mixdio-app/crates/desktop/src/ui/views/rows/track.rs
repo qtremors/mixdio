@@ -32,6 +32,7 @@ impl MusicApp {
         let palette = self.studio_palette();
         let table = self.table_columns(window);
         let subtitle = self.track_subtitle(song, &table);
+        let shows_place = self.tells_tracks_apart_by_place();
         let compact = self.view().layout == Layout::Compact;
         let group = SharedString::from(format!("track-row-{index}"));
         let mut row = div()
@@ -73,6 +74,8 @@ impl MusicApp {
                         d.child(
                             div()
                                 .truncate()
+                                // The end of a path says the most.
+                                .when(shows_place, |d| d.text_ellipsis_start())
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
                                 .child(subtitle),
@@ -137,17 +140,34 @@ impl MusicApp {
         popup::with_menu(row, menu, false, cx).into_any_element()
     }
 
+    /// Copies and split albums only differ in where they are.
+    fn tells_tracks_apart_by_place(&self) -> bool {
+        matches!(
+            self.page,
+            Page::Issue(Issue::Duplicates | Issue::SplitAlbums)
+        )
+    }
+
+    /// The path of a file from its music folder on.
+    fn place_in_library(&self, file: &std::path::Path) -> String {
+        let above = self
+            .snapshot
+            .roots
+            .iter()
+            .filter(|root| file.starts_with(root))
+            .filter_map(|root| root.parent())
+            .min_by_key(|above| above.as_os_str().len());
+        let place = above.and_then(|above| file.strip_prefix(above).ok());
+        place.unwrap_or(file).display().to_string()
+    }
+
     /// What the columns of the table do not say.
     fn track_subtitle(&self, song: &Song, table: &columns::TableColumns) -> Option<String> {
         match &self.page {
             Page::Album(_, album_artist) => (!song.artist.is_empty()
                 && song.artist != *album_artist)
                 .then(|| song.artist.clone()),
-            // Copies and split albums are told apart by where they are.
-            Page::Issue(Issue::Duplicates | Issue::SplitAlbums) => song
-                .path
-                .parent()
-                .map(|folder| folder.display().to_string()),
+            _ if self.tells_tracks_apart_by_place() => Some(self.place_in_library(&song.path)),
             _ if table.shows(Column::Artist) => None,
             _ if table.shows(Column::Album) => Some(song.artist.clone()),
             _ => Some(format!("{} · {}", song.artist, song.album)),

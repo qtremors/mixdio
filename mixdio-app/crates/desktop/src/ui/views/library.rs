@@ -6,6 +6,36 @@
 use super::{scroll_area::list_scrollbar, *};
 
 impl MusicApp {
+    /// Whether the page only says that there is no music.
+    fn shows_empty_library(&self) -> bool {
+        self.initialized
+            && self.snapshot.songs.is_empty()
+            && !matches!(
+                self.page,
+                Page::LyricsEditor(_)
+                    | Page::Metadata(_)
+                    | Page::BatchMetadata(_)
+                    | Page::Settings
+                    | Page::Lyrics
+                    | Page::Folders
+                    | Page::Listening
+                    | Page::Playlists
+                    | Page::Playlist(_)
+                    | Page::SmartPlaylist(_)
+            )
+    }
+
+    fn filters_hide_all(&self) -> bool {
+        !self.snapshot.roots.is_empty()
+            && (self.preferences.minimum_duration > 0
+                || !self.preferences.excluded_folders.is_empty())
+    }
+
+    /// Whether the page itself has a button to add a folder, so the bar above does not need one.
+    pub(super) fn page_adds_folders(&self) -> bool {
+        self.page == Page::Folders || (self.shows_empty_library() && !self.filters_hide_all())
+    }
+
     pub(in crate::ui) fn render_content(
         &mut self,
         window: &mut Window,
@@ -39,16 +69,8 @@ impl MusicApp {
         if self.page == Page::Listening {
             return self.render_listening(window, cx);
         }
-        if self.snapshot.songs.is_empty()
-            && !matches!(
-                self.page,
-                Page::Playlists | Page::Playlist(_) | Page::SmartPlaylist(_)
-            )
-        {
-            if !self.snapshot.roots.is_empty()
-                && (self.preferences.minimum_duration > 0
-                    || !self.preferences.excluded_folders.is_empty())
-            {
+        if self.shows_empty_library() {
+            if self.filters_hide_all() {
                 return self.render_empty(
                     "No tracks match your filters",
                     "Change the duration or the folders left out in Music folders.",

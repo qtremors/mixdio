@@ -2,7 +2,7 @@
 // Copyright (C) 2025-2026 Tremors and contributors
 
 use lofty::tag::ItemKey;
-use mixdio_core::{metadata, scanner};
+use mixdio_core::{metadata, playback::holding::Holder, scanner};
 use std::path::{Path, PathBuf};
 
 fn fixture(name: &str, root: &Path) -> PathBuf {
@@ -55,7 +55,7 @@ fn native_tags_round_trip_without_changing_audio_in_every_supported_container() 
             ItemKey::Lyrics
         };
         change(&mut doc, lyrics, "First line\nSecond line");
-        metadata::save(&doc).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        metadata::save(&doc, &Holder::default()).unwrap_or_else(|e| panic!("{name}: {e:#}"));
         let saved = metadata::read(7, &path, &temp.path().join("covers")).unwrap();
         for key in [
             ItemKey::TrackTitle,
@@ -101,11 +101,11 @@ fn embedded_pictures_can_be_added_replaced_and_removed_without_changing_audio() 
         let mut doc = metadata::read(1, &path, &temp.path().join("covers")).unwrap();
         doc.pictures
             .push(metadata::load_artwork(&cover, &temp.path().join("covers")).unwrap());
-        metadata::save(&doc).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        metadata::save(&doc, &Holder::default()).unwrap_or_else(|e| panic!("{name}: {e:#}"));
         let mut doc = metadata::read(1, &path, &temp.path().join("covers")).unwrap();
         assert_eq!(doc.pictures.len(), 1, "{name}");
         doc.pictures.clear();
-        metadata::save(&doc).unwrap();
+        metadata::save(&doc, &Holder::default()).unwrap();
         assert!(
             metadata::read(1, &path, &temp.path().join("covers"))
                 .unwrap()
@@ -123,12 +123,12 @@ fn invalid_fields_and_outside_modifications_keep_original_bytes() {
     let before = std::fs::read(&path).unwrap();
     let mut doc = metadata::read(1, &path, temp.path()).unwrap();
     change(&mut doc, ItemKey::TrackNumber, "not a number");
-    assert!(metadata::save(&doc).is_err());
+    assert!(metadata::save(&doc, &Holder::default()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
     change(&mut doc, ItemKey::TrackNumber, "2");
     std::fs::write(path.with_extension("lrc"), "[00:01]Outside change").unwrap();
     assert!(
-        metadata::save(&doc)
+        metadata::save(&doc, &Holder::default())
             .unwrap_err()
             .to_string()
             .contains("outside")
@@ -167,7 +167,7 @@ fn editing_one_field_keeps_other_comments_and_private_frames() {
         .unwrap();
     comment.value = "Updated comment".into();
     change(&mut doc, ItemKey::TrackTitle, "Title change");
-    metadata::save(&doc).unwrap();
+    metadata::save(&doc, &Holder::default()).unwrap();
     let file = lofty::read_from_path(&path).unwrap();
     let tag = file.primary_tag().unwrap();
     assert!(tag.items().any(|i| i.key() == ItemKey::Comment
@@ -220,7 +220,7 @@ fn clearing_last_tag_and_paired_totals_and_trimmed_numbers_work() {
         doc.pictures.clear();
         change(&mut doc, ItemKey::TrackNumber, " 2 ");
         change(&mut doc, ItemKey::TrackTotal, " 10 ");
-        metadata::save(&doc).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+        metadata::save(&doc, &Holder::default()).unwrap_or_else(|e| panic!("{name}: {e:#}"));
         let saved = metadata::read(1, &path, &temp.path().join("covers")).unwrap();
         assert_eq!(
             saved
@@ -248,7 +248,8 @@ fn clearing_last_tag_and_paired_totals_and_trimmed_numbers_work() {
             f.value.clear();
         }
         cleared.pictures.clear();
-        metadata::save(&cleared).unwrap_or_else(|e| panic!("{name} clear: {e:#}"));
+        metadata::save(&cleared, &Holder::default())
+            .unwrap_or_else(|e| panic!("{name} clear: {e:#}"));
         let reread = metadata::read(1, &path, &temp.path().join("covers")).unwrap();
         assert!(reread.fields.iter().all(|f| f.value.is_empty()), "{name}");
     }
@@ -280,7 +281,7 @@ fn editing_one_identical_duplicate_tag_preserves_the_second_copy() {
         .find(|f| f.key == ItemKey::Genre)
         .unwrap()
         .value = "Indie Rock".into();
-    metadata::save(&doc).unwrap();
+    metadata::save(&doc, &Holder::default()).unwrap();
 
     let file = lofty::read_from_path(&path).unwrap();
     let genres: Vec<_> = file

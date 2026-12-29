@@ -16,6 +16,7 @@ use std::{
 };
 
 mod listed;
+mod moves;
 mod music;
 mod paths;
 mod playlists;

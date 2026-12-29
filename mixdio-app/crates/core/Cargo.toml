@@ -36,6 +36,7 @@ cpal = "0.17.3"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.28.0"
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
 
 [dev-dependencies]
 hound = "3.5"

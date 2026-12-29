@@ -17,7 +17,7 @@ pub(in crate::ui) fn favorite_icon(favorite: bool, cx: &App) -> Icon {
 
 impl MusicApp {
     pub(in crate::ui) fn playback_disabled(&self) -> bool {
-        self.queue.current().is_none() || self.metadata_busy()
+        self.queue.current().is_none()
     }
 
     /// Format and signal state of the playing track. Opens the signal path inspector.
@@ -128,11 +128,7 @@ impl MusicApp {
                 .size(px(if large { 24. } else { 18. })),
             )
             .accessibility_label(if self.is_playing { "Pause" } else { "Play" })
-            .disabled(
-                self.loading
-                    || self.metadata_busy()
-                    || (disabled && self.snapshot.songs.is_empty()),
-            )
+            .disabled(self.loading || (disabled && self.snapshot.songs.is_empty()))
             .tooltip(if self.loading {
                 "Loading audio…"
             } else {

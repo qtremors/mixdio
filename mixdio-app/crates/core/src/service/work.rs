@@ -4,7 +4,10 @@
 //! Going through many music files: how far it is, what went wrong, and what it came to.
 
 use super::LibraryEvent as Event;
-use crate::model::{count_label, warning_suffix};
+use crate::{
+    model::{count_label, warning_suffix},
+    trash,
+};
 use std::{
     path::Path,
     time::{Duration, Instant},
@@ -18,6 +21,7 @@ const REPORT_INTERVAL: Duration = Duration::from_millis(100);
 pub enum Task {
     Loudness,
     Tags,
+    Discarding,
 }
 
 /// How far the work on many files is.
@@ -91,6 +95,15 @@ impl Tally {
             (Task::Tags, false) => format!("Saved tags to {updated}{problems}."),
             (Task::Tags, true) => {
                 format!("Saving tags cancelled after {updated}{problems}.")
+            }
+            (Task::Discarding, false) => {
+                format!("Moved {updated} to the {}{problems}.", trash::NAME)
+            }
+            (Task::Discarding, true) => {
+                format!(
+                    "Cancelled. Moved {updated} to the {}{problems}.",
+                    trash::NAME
+                )
             }
         };
         Event::OperationFinished {

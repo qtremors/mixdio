@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{Result, bail};
 use rusqlite::{Connection, params};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     path::{Path, PathBuf},
 };
 
@@ -63,6 +63,16 @@ impl Library {
         Ok(())
     }
 
+    /// Forget tracks, along with their places in playlists.
+    pub fn forget(&mut self, songs: &[i64]) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        for id in songs {
+            tx.execute("DELETE FROM songs WHERE id=?", [id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Keep what a scan of `root` found, and with `prune` forget what it did not see there.
     pub fn apply_scan(
         &mut self,
@@ -90,60 +100,6 @@ impl Library {
         }
         tx.commit()?;
         Ok(())
-    }
-
-    /// Forget tracks of the folders in `scanned` that are gone, and recognize those that only
-    /// moved or were renamed, so that they keep their history and their places in playlists.
-    ///
-    /// `known` holds the tracks from before the scan. Returns the old and new path of moved ones.
-    pub fn finish_scan(
-        &mut self,
-        scanned: &[PathBuf],
-        seen: &HashSet<PathBuf>,
-        known: &HashSet<PathBuf>,
-    ) -> Result<Vec<(PathBuf, PathBuf)>> {
-        let tracks = self
-            .connection
-            .prepare(
-                "SELECT id,path,title,track,CAST(json_extract(metadata,'$.file_size') AS TEXT),
-                CAST(json_extract(metadata,'$.modified_ns') AS TEXT) FROM songs",
-            )?
-            .query_map([], |row| {
-                Ok(Stored {
-                    id: row.get(0)?,
-                    path: decode_path(&row.get::<_, String>(1)?),
-                    title: row.get(2)?,
-                    contents: Contents {
-                        track: row.get(3)?,
-                        size: row.get(4)?,
-                        time: row.get(5)?,
-                    },
-                })
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut arrived: HashMap<&Contents, Vec<&Stored>> = HashMap::new();
-        for track in &tracks {
-            if seen.contains(&track.path) && !known.contains(&track.path) {
-                arrived.entry(&track.contents).or_default().push(track);
-            }
-        }
-        let tx = self.connection.transaction()?;
-        let mut moved = Vec::new();
-        for gone in tracks.iter().filter(|track| {
-            !seen.contains(&track.path)
-                && scanned
-                    .iter()
-                    .any(|root| path_starts_with(&track.path, root))
-        }) {
-            if let Some(new) = gone.moved_to(&mut arrived) {
-                replace(&tx, gone.id, new.id)?;
-                moved.push((gone.path.clone(), new.path.clone()));
-            } else {
-                tx.execute("DELETE FROM songs WHERE id=?", [gone.id])?;
-            }
-        }
-        tx.commit()?;
-        Ok(moved)
     }
 
     pub fn replace_root(&mut self, old: &Path, new: &Path) -> Result<()> {
@@ -203,78 +159,6 @@ impl Library {
         tx.commit()?;
         Ok(())
     }
-}
-
-/// What a file keeps when it moves. The numbers stay text, because some are too large for the
-/// database.
-#[derive(PartialEq, Eq, Hash)]
-struct Contents {
-    track: Option<u32>,
-    size: Option<String>,
-    time: Option<String>,
-}
-
-struct Stored {
-    id: i64,
-    path: PathBuf,
-    title: String,
-    contents: Contents,
-}
-
-impl Stored {
-    /// The new track that is this one in another place. Each is only found once.
-    fn moved_to<'a>(
-        &self,
-        arrived: &mut HashMap<&Contents, Vec<&'a Stored>>,
-    ) -> Option<&'a Stored> {
-        let known = |number: &Option<String>| number.as_ref().is_some_and(|number| number != "0");
-        if !known(&self.contents.size) || !known(&self.contents.time) {
-            return None;
-        }
-        let candidates = arrived.get_mut(&self.contents)?;
-        let same = |test: &dyn Fn(&Stored) -> bool| {
-            let mut matching = (0..candidates.len()).filter(|index| test(candidates[*index]));
-            matching.next().filter(|_| matching.next().is_none())
-        };
-        // Copies made together can have the same size and time, so look for what differs.
-        let index = same(&|_| true)
-            .or_else(|| same(&|new| new.path.file_name() == self.path.file_name()))
-            .or_else(|| same(&|new| new.title == self.title))?;
-        Some(candidates.swap_remove(index))
-    }
-}
-
-/// Let the track `old` take over everything read for `new`, which is the same file elsewhere.
-fn replace(connection: &Connection, old: i64, new: i64) -> Result<()> {
-    connection.execute(
-        "UPDATE songs SET (favorite,play_count,last_played)=(
-            SELECT songs.favorite OR other.favorite, songs.play_count+other.play_count,
-                NULLIF(MAX(IFNULL(songs.last_played,0),IFNULL(other.last_played,0)),0)
-            FROM songs AS other WHERE other.id=?2
-        ) WHERE id=?1",
-        [old, new],
-    )?;
-    connection.execute(
-        "UPDATE playlist_entries SET song_id=?1 WHERE song_id=?2",
-        [old, new],
-    )?;
-    connection.execute("UPDATE listens SET song_id=?1 WHERE song_id=?2", [old, new])?;
-    // Paths are unique, so the new track has to go before its path can be used.
-    connection.execute(
-        "CREATE TEMP TABLE IF NOT EXISTS arriving AS SELECT * FROM songs WHERE 0",
-        [],
-    )?;
-    connection.execute("DELETE FROM arriving", [])?;
-    connection.execute("INSERT INTO arriving SELECT * FROM songs WHERE id=?", [new])?;
-    connection.execute("DELETE FROM songs WHERE id=?", [new])?;
-    connection.execute(
-        "UPDATE songs SET (path,title,artist,album,album_artist,genre,year,track,disc,duration,cover,metadata)=(
-            SELECT path,title,artist,album,album_artist,genre,year,track,disc,duration,cover,metadata
-            FROM arriving
-        ) WHERE id=?",
-        [old],
-    )?;
-    Ok(())
 }
 
 fn store(connection: &Connection, songs: &[Song]) -> Result<()> {

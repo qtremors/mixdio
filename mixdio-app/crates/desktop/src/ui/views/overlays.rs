@@ -10,18 +10,24 @@ mod signal_path;
 mod sleep_timer;
 
 use super::{controls::*, *};
+use std::rc::Rc;
 
 /// What stands in a dialog, and the button that carries it out.
 struct Dialog {
     parts: Vec<AnyElement>,
     action: Option<AnyElement>,
+    /// What Enter does while no button or field has the focus.
+    on_enter: Option<OnEnter>,
 }
+
+type OnEnter = Rc<dyn Fn(&mut MusicApp, &mut Window, &mut Context<MusicApp>)>;
 
 impl Dialog {
     fn new() -> Self {
         Self {
             parts: Vec::new(),
             action: None,
+            on_enter: None,
         }
     }
 
@@ -45,6 +51,23 @@ impl Dialog {
     fn action(mut self, button: Button) -> Self {
         self.action = Some(button.into_any_element());
         self
+    }
+
+    /// A button that Enter presses too. What cannot be undone has to be clicked.
+    fn answer(
+        mut self,
+        label: &'static str,
+        act: impl Fn(&mut MusicApp, &mut Window, &mut Context<MusicApp>) + 'static,
+        cx: &mut Context<MusicApp>,
+    ) -> Self {
+        let act: OnEnter = Rc::new(act);
+        self.on_enter = Some(Rc::clone(&act));
+        self.action(confirm(
+            label,
+            true,
+            move |this, window, cx| act(this, window, cx),
+            cx,
+        ))
     }
 }
 
@@ -72,6 +95,7 @@ impl MusicApp {
             Overlay::SignalPath => "Audio signal path",
             Overlay::AddToPlaylist(_) => "Add to playlist",
             Overlay::DeletePlaylist(_) => "Delete playlist",
+            Overlay::Discard(_) => "Move music files to the trash",
             Overlay::RemoveFolder(_) => "Remove music folder",
             Overlay::Reset(_) => "Reset library",
             Overlay::Details(_) => "Track details",
@@ -135,6 +159,7 @@ impl MusicApp {
                 Dialog {
                     parts: vec![body.into_any_element()],
                     action,
+                    on_enter: None,
                 }
             }
             Overlay::SmartMix(id) => {
@@ -142,6 +167,7 @@ impl MusicApp {
                 Dialog {
                     parts: vec![body.into_any_element()],
                     action: Some(action),
+                    on_enter: None,
                 }
             }
             Overlay::SignalPath => self.signal_path_dialog(cx),
@@ -160,8 +186,23 @@ impl MusicApp {
             Overlay::Details(song) => self.details_dialog(*song, cx),
             Overlay::AddToPlaylist(songs) => self.add_to_playlist_dialog(songs, cx),
             Overlay::DeletePlaylist(id) => self.delete_playlist_dialog(id, cx),
+            Overlay::Discard(songs) => self.discard_dialog(songs, cx),
             Overlay::RemoveFolder(root) => self.remove_folder_dialog(root, cx),
         };
+        if let Some(act) = dialog.on_enter {
+            content =
+                content.on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "enter"
+                        && !event.keystroke.modifiers.modified()
+                        && !event.is_held
+                        && this.overlay_focus.is_focused(window)
+                    {
+                        act(this, window, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }));
+        }
         content = content.children(dialog.parts).child(
             div()
                 .mt_2()

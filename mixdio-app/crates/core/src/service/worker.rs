@@ -10,6 +10,7 @@ use super::{Events, LibraryCommand as Command, LibraryEvent as Event, operations
 use crate::{
     library::{Library, safety},
     model::{Snapshot, Song, now},
+    playback::holding::Holder,
     scanner,
     settings::AppPaths,
     snapshot::{self, Change},
@@ -26,6 +27,7 @@ use std::{
 
 pub(super) struct Context {
     pub paths: AppPaths,
+    pub holder: Holder,
     pub inbox: Receiver<Command>,
     pub own_commands: Sender<Command>,
     pub events: Events,
@@ -35,6 +37,7 @@ pub(super) struct Context {
 pub(super) struct Worker {
     pub library: Library,
     pub paths: AppPaths,
+    pub holder: Holder,
     pub cancel: Arc<AtomicBool>,
     pub watch: Watch,
     current: Arc<Snapshot>,
@@ -135,6 +138,7 @@ impl Worker {
         Self {
             library,
             paths: context.paths,
+            holder: context.holder,
             cancel: context.cancel,
             watch: Watch::new(context.own_commands, context.events.clone()),
             current,
@@ -261,9 +265,10 @@ impl Worker {
                 song_ids,
                 album_mode,
             } => self.scan_replay_gain(&song_ids, album_mode)?,
-            Command::ApplyBatchMetadata(songs, patch, release) => {
-                self.save_tags_together(&songs, patch, release.as_ref())?;
+            Command::ApplyBatchMetadata(songs, patch) => {
+                self.save_tags_together(&songs, patch)?;
             }
+            Command::Discard(songs) => self.discard(&songs)?,
             command if operations::handles(&command) => self.operate(&command)?,
             command => {
                 let change = change_of(&command);
@@ -301,7 +306,7 @@ impl Worker {
 
     /// Operations on files report how they went in their own way.
     fn operate(&mut self, command: &Command) -> Result<()> {
-        match operations::execute(command, &mut self.library, &self.paths) {
+        match operations::execute(command, &mut self.library, &self.paths, &self.holder) {
             Ok(outcome) => {
                 if outcome.modified_music_files {
                     self.watch.ignore_own_changes();
@@ -319,7 +324,7 @@ impl Worker {
                     Command::ReadLyrics(id) => Event::LyricsError(*id, message),
                     Command::SaveLyrics(document) => Event::LyricsError(document.song_id, message),
                     Command::ReadMetadata(id) => Event::MetadataError(*id, message),
-                    Command::SaveMetadata(document, _) => {
+                    Command::SaveMetadata(document) => {
                         Event::MetadataError(document.song_id, message)
                     }
                     _ => Event::Error(message),

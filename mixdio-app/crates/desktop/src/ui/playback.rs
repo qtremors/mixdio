@@ -135,9 +135,6 @@ impl MusicApp {
     }
 
     pub(in crate::ui) fn load_current_at(&mut self, position: f64) {
-        if self.metadata_busy() {
-            return;
-        }
         self.prepared_next = None;
         if let Some(song) = self.queue.current().cloned() {
             self.generation += 1;
@@ -205,7 +202,7 @@ impl MusicApp {
             .sleep_timer
             .as_ref()
             .is_some_and(|timer| timer.ends_within(Instant::now(), left + margin));
-        if !self.loaded || self.ended || sleeps || self.metadata_busy() {
+        if !self.loaded || self.ended || sleeps {
             return None;
         }
         let (current, next) = (self.queue.current()?, self.queue.peek_next(true)?);
@@ -221,9 +218,6 @@ impl MusicApp {
     }
 
     pub(in crate::ui) fn sync_preload(&mut self) {
-        if self.audio_edit_pending {
-            return;
-        }
         let next = self.following_track();
         let prepared = self.prepared_next.as_ref();
         let ready = prepared.map(|track| audio::Track {
@@ -245,9 +239,6 @@ impl MusicApp {
     }
 
     pub(in crate::ui) fn toggle(&mut self) {
-        if self.metadata_busy() {
-            return;
-        }
         if self.loading {
             return;
         }
@@ -275,9 +266,6 @@ impl MusicApp {
     }
 
     pub(in crate::ui) fn next(&mut self) {
-        if self.metadata_busy() {
-            return;
-        }
         if self.queue.at_end() {
             self.extend_queue();
         }
@@ -305,9 +293,6 @@ impl MusicApp {
     }
 
     pub(in crate::ui) fn previous(&mut self) {
-        if self.metadata_busy() {
-            return;
-        }
         if self.position > 3. && !self.ended {
             if self.loaded || self.loading {
                 self.seek_to(0.);
@@ -356,9 +341,6 @@ impl MusicApp {
     }
 
     pub(in crate::ui) fn seek_to(&mut self, seconds: f64) {
-        if self.metadata_busy() {
-            return;
-        }
         if self.queue.current().is_none() {
             return;
         }

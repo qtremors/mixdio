@@ -395,18 +395,6 @@ impl MusicApp {
                                 .font_weight(FontWeight::EXTRA_BOLD)
                                 .child("Mixdio"),
                         )
-                        .child(
-                            div()
-                                .px_2()
-                                .py(px(2.))
-                                .rounded_full()
-                                .bg(palette.pill)
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(cx.theme().muted_foreground)
-                                .child("STUDIO"),
-                        )
                     }),
             )
             .child(navigation.vertical_scrollbar(&self.sidebar_scroll))

@@ -86,7 +86,7 @@ pub fn supported(path: &Path) -> bool {
     has_extension(path, EXTENSIONS)
 }
 
-fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+pub(crate) fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {

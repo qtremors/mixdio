@@ -38,13 +38,13 @@ pub enum FilterType {
 }
 
 impl FilterType {
-    pub fn short_label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
-            Self::Peak => "PK",
-            Self::LowShelf => "LS",
-            Self::HighShelf => "HS",
-            Self::LowPass => "LP",
-            Self::HighPass => "HP",
+            Self::Peak => "Peak",
+            Self::LowShelf => "Low shelf",
+            Self::HighShelf => "High shelf",
+            Self::LowPass => "Low pass",
+            Self::HighPass => "High pass",
         }
     }
 }
@@ -268,49 +268,67 @@ impl Effects {
         stages
     }
 
-    /// Compute combined EQ magnitude response in dB at `freq_hz` (at 48 kHz reference) for UI curves.
-    pub fn magnitude_db(&self, freq_hz: f64) -> f64 {
-        if !self.enabled {
-            return 0.0;
-        }
-        let rate = 48_000.0;
-        let mut mag = 1.0f64;
-        match self.mode {
-            EqMode::Graphic => {
-                for (i, &gain) in self.bands.iter().enumerate() {
-                    if gain.abs() < 0.001 {
-                        continue;
-                    }
-                    let mut b = Biquad::default();
-                    b.set_filter(
-                        FilterType::Peak,
-                        FREQUENCIES[i] as f64,
-                        gain as f64,
-                        1.0,
-                        rate,
-                    );
-                    mag *= b.magnitude_at(freq_hz, rate);
-                }
-            }
-            EqMode::Parametric => {
-                for band in &self.parametric {
-                    if !band.enabled {
-                        continue;
-                    }
-                    let mut b = Biquad::default();
-                    b.set_filter(
-                        band.filter_type,
-                        band.freq_hz as f64,
-                        band.gain_db as f64,
-                        band.q as f64,
-                        rate,
-                    );
-                    mag *= b.magnitude_at(freq_hz, rate);
-                }
-            }
-        }
-        20.0 * mag.max(1e-6).log10()
+    /// The filters of the equalizer, with nothing for a band that is switched off.
+    fn filters(&self) -> impl Iterator<Item = Option<Filter>> {
+        let graphic = (self.mode == EqMode::Graphic).then(|| {
+            let bands = FREQUENCIES.iter().zip(&self.bands);
+            bands.map(|(&frequency, &gain)| {
+                Some(Filter {
+                    kind: FilterType::Peak,
+                    frequency: frequency.into(),
+                    gain_db: gain.into(),
+                    q: 1.,
+                })
+            })
+        });
+        let parametric = (self.mode == EqMode::Parametric).then(|| {
+            self.parametric.iter().map(|band| {
+                band.enabled.then(|| Filter {
+                    kind: band.filter_type,
+                    frequency: band.freq_hz.into(),
+                    gain_db: band.gain_db.into(),
+                    q: band.q.into(),
+                })
+            })
+        });
+        graphic
+            .into_iter()
+            .flatten()
+            .chain(parametric.into_iter().flatten())
     }
+
+    /// How much the equalizer changes each of these frequencies, in dB, for audio at 48 kHz.
+    pub fn response(&self, frequencies: &[f64]) -> Vec<f64> {
+        const RATE: f64 = 48_000.;
+        let filters: Vec<_> = self
+            .filters()
+            .filter(|_| self.enabled)
+            .map(|filter| {
+                let mut biquad = Biquad::default();
+                biquad.set(filter, RATE);
+                biquad
+            })
+            .collect();
+        frequencies
+            .iter()
+            .map(|&frequency| {
+                let gain: f64 = filters
+                    .iter()
+                    .map(|filter| filter.magnitude_at(frequency, RATE))
+                    .product();
+                20. * gain.max(1e-6).log10()
+            })
+            .collect()
+    }
+}
+
+/// What one filter of the equalizer does.
+#[derive(Clone, Copy)]
+struct Filter {
+    kind: FilterType,
+    frequency: f64,
+    gain_db: f64,
+    q: f64,
 }
 
 fn finite(value: f32, fallback: f32) -> f32 {
@@ -380,7 +398,8 @@ Filter 4: ON HSC Fc 10000 Hz Gain 2.1 dB Q 0.71
         p.process(&mut buf);
         let out_energy: f32 = buf[24_000..].iter().map(|s| s * s).sum();
         assert!(out_energy < in_energy * 0.12);
-        assert!(fx.magnitude_db(1000.0) < -11.0);
+        let response = fx.response(&[20., 1000.]);
+        assert!(response[0].abs() < 0.1 && (response[1] + 12.).abs() < 0.1);
         fx.crossfeed = CrossfeedMode::JanMeier;
         assert!(!fx.is_bit_perfect_bypass());
     }

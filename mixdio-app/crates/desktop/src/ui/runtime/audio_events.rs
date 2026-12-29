@@ -15,19 +15,6 @@ impl MusicApp {
                 self.signal_path = Some(sp);
                 changed = true;
             }
-            AudioEvent::EditReady {
-                generation,
-                released,
-            } => {
-                self.audio_edit_pending = false;
-                if released && generation == self.generation {
-                    self.prepared_next = None;
-                    self.loaded = false;
-                    self.loading = false;
-                    self.is_playing = false;
-                    changed = true;
-                }
-            }
             AudioEvent::Advanced {
                 generation,
                 track,

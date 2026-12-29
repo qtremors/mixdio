@@ -36,6 +36,7 @@ fn library_worker_runs_folder_scan_and_reports_real_results() {
     let handle = service::spawn(
         AppPaths::at(temp.path().join("data")).unwrap(),
         &Default::default(),
+        Default::default(),
     );
     assert!(snapshot(&handle).songs.is_empty());
     handle
@@ -84,6 +85,7 @@ fn early_cancellation_is_honored_and_next_scan_can_run() {
     let handle = service::spawn(
         AppPaths::at(temp.path().join("data")).unwrap(),
         &Default::default(),
+        Default::default(),
     );
     snapshot(&handle);
     handle
@@ -105,6 +107,7 @@ fn command_error_does_not_kill_the_library_worker() {
     let handle = service::spawn(
         AppPaths::at(temp.path().join("data")).unwrap(),
         &Default::default(),
+        Default::default(),
     );
     snapshot(&handle);
     handle
@@ -137,6 +140,7 @@ fn metadata_and_playlist_operations_update_the_library_without_losing_curation()
     let handle = service::spawn(
         AppPaths::at(temp.path().join("data")).unwrap(),
         &Default::default(),
+        Default::default(),
     );
     snapshot(&handle);
     handle
@@ -166,11 +170,9 @@ fn metadata_and_playlist_operations_update_the_library_without_losing_curation()
         .find(|f| f.label == "Title")
         .unwrap()
         .value = "Saved title".into();
-    let (release, rx) = std::sync::mpsc::channel();
-    release.send(()).unwrap();
     handle
         .commands
-        .send(LibraryCommand::SaveMetadata(doc, Some(rx)))
+        .send(LibraryCommand::SaveMetadata(doc))
         .unwrap();
     let saved = snapshot(&handle);
     assert_eq!(saved.songs[0].id, id);
@@ -250,6 +252,7 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
     let handle = service::spawn(
         AppPaths::at(temp.path().join("data")).unwrap(),
         &Default::default(),
+        Default::default(),
     );
     snapshot(&handle);
     handle
@@ -348,7 +351,7 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
 fn ordered_shutdown_flushes_session_and_preferences_after_queued_commands() {
     let temp = tempfile::tempdir().unwrap();
     let paths = AppPaths::at(temp.path().join("data")).unwrap();
-    let handle = service::spawn(paths.clone(), &Default::default());
+    let handle = service::spawn(paths.clone(), &Default::default(), Default::default());
     snapshot(&handle);
     let final_prefs = mixdio_core::settings::Preferences {
         volume: 0.42,
@@ -422,6 +425,7 @@ fn library_with(
     let handle = service::spawn(
         AppPaths::at(temp.join("data")).unwrap(),
         &Default::default(),
+        Default::default(),
     );
     snapshot(&handle);
     let preferences = mixdio_core::settings::Preferences {
@@ -547,7 +551,7 @@ fn a_library_that_cannot_be_opened_waits_for_a_decision() {
     let temp = tempfile::tempdir().unwrap();
     let paths = AppPaths::at(temp.path().join("data")).unwrap();
     std::fs::write(&paths.database, vec![7; 8_192]).unwrap();
-    let handle = service::spawn(paths, &Default::default());
+    let handle = service::spawn(paths, &Default::default(), Default::default());
     let unavailable = || match handle.events.recv_timeout(Duration::from_secs(5)).unwrap() {
         LibraryEvent::Unavailable { copied_at, .. } => assert_eq!(copied_at, None),
         _ => panic!("the library cannot be opened"),
@@ -599,10 +603,7 @@ fn tags_of_many_files_are_saved_together_and_reported() {
         .cancel
         .store(true, std::sync::atomic::Ordering::Relaxed);
     let ids = songs.songs.iter().map(|song| song.id).collect();
-    send(
-        &handle,
-        LibraryCommand::ApplyBatchMetadata(ids, patch, None),
-    );
+    send(&handle, LibraryCommand::ApplyBatchMetadata(ids, patch));
     let total = wait_for(&handle, |event| match event {
         LibraryEvent::FileProgress(progress) => Some(progress.total),
         _ => None,
