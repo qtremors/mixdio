@@ -51,12 +51,12 @@ Windows builds include a per-user installer and a portable ZIP, with correspondi
 - **Resume listening:** Save your queue and position. Reopening restores playback paused.
 - **Lyrics:** Read plain lyrics, LRC, enhanced LRC word timing, common TTML timing, and millisecond ID3 SYLT. Follow or seek by line, adjust a saved per-track offset, and edit local lyric sidecars with conflict and unsaved-edit guards.
 - **Personalization:** Dark, black, and light themes, seven accents, reduced motion, artwork visibility, fullscreen playback, and keyboard shortcuts.
-- **Metadata editing:** Edit standard and extended tags, embedded lyrics, and artwork in each file’s supported format, or edit the tags and cover of several files together. Saving validates a temporary copy before replacing the original; library identity and curation are retained.
+- **Metadata editing:** Edit standard and extended tags, embedded lyrics, and artwork in each file’s supported format, or edit the tags and cover of several files together. Saving validates a temporary copy before replacing the original; library identity and curation are retained. Long work shows its progress and can be cancelled.
 - **Sleep timer:** Choose 5–90 minutes, an optional final fade, and whether to finish the current track.
 - **Portable playlists:** Import M3U/M3U8 files and export playlists with relative paths, preserving order, repeated tracks, and single tracks of CUE albums.
 - **Library tools:** Recently played tracks, local folder covers, custom artist and playlist images, folder exclusions, and a minimum-duration filter.
 - **ReplayGain:** Offline EBU R128 track and album loudness scanning plus optional track or album normalization with peak limiting.
-- **Backup and restore:** Save playlists, favorites, play history, preferences, and custom artwork in a local curation archive. Review restores and map a moved music folder before merging. Mixdio also keeps a daily copy of its library and offers it if the original is ever damaged.
+- **Backup and restore:** Save playlists, favorites, play history, preferences, and custom artwork in a local curation archive. Review restores and choose where each music folder is now before merging, also from another computer or system. Mixdio also keeps a daily copy of its library and offers it if the original is ever damaged.
 
 ## Getting started
 
@@ -66,7 +66,7 @@ Windows builds include a per-user installer and a portable ZIP, with correspondi
 
 Use the **+** beside **Playlists** to create a mix, and the playlist’s **…** menu to rename or delete it. Use Play next, and reorder your queue with buttons or drag-and-drop. The **…** menu in Up Next saves the queue as a playlist, removes repeats, clears upcoming tracks, and turns Autoplay on. Removing playlists, playlist tracks, or queue tracks can be undone with Ctrl + Z. The queue and position are saved; reopening restores playback paused. Folder watching picks up changes automatically and can be disabled. Manual rescans, scan cancellation, and folder relocation are available in Music folders.
 
-Matching UTF-8 `.lrc`, `.ttml`, and `.txt` files take precedence over embedded lyrics, in that order. Timed lyrics highlight during playback; select a line to seek. **Lyrics → Edit lyrics** opens the local sidecar editor; **Save lyrics** writes only that sidecar. The timing controls delay or advance lyrics by 100 ms per step and save the offset for that track. TTML support covers clock-time paragraphs/spans and text; styling and frame/tick timing are not supported. To edit embedded tags, lyrics, or artwork, use **Edit tags** in a track’s menu and choose **Save to file**. Music folders displays the local data directory; see [PRIVACY.md](PRIVACY.md) for storage and reset behavior.
+Matching UTF-8 `.lrc`, `.ttml`, and `.txt` files take precedence over embedded lyrics, in that order. Timed lyrics highlight during playback; select a line to seek. **Lyrics → Edit lyrics** opens the local sidecar editor; **Save lyrics** writes only that sidecar. The timing controls delay or advance lyrics by 100 ms per step and save the offset for that track. TTML support covers clock-time paragraphs/spans and text; styling and frame/tick timing are not supported. To edit embedded tags, lyrics, or artwork, use **Edit tags** in a track’s menu and choose **Save to file**, or press Ctrl + S. Music folders displays the local data directory; see [PRIVACY.md](PRIVACY.md) for storage and reset behavior.
 
 Home shelves scroll horizontally with their arrow controls or a horizontal gesture; vertical scrolling moves the page. Browsing positions and search queries are restored when you return. Scrolling timed lyrics pauses automatic following; choose **Resume following** to return to the current line.
 
@@ -76,7 +76,7 @@ Choose **Black** in **Settings → Appearance** for true-black surfaces. **Reduc
 
 Click, Ctrl + click, and Shift + click select in every list and grid, and **Select** shows boxes to tick. A bar above the dock acts on the selection, and right-clicking opens the same actions. Drag a selection to a playlist in the sidebar or into Up Next. Folders, audio files, and M3U playlists can be dropped on the window. Selection is scoped to the current page and clears on navigation or a new search. In **Settings → DSP & EQ**, every change applies during playback, and so does the loudness setting under **Playback**. Gapless preloading yields to the sleep timer.
 
-Use **Settings → Backup** for a `.mixdio-backup` file (legacy `.tremors-backup` archives are also accepted on restore). Restore adds playlists alongside existing ones, merges favorites and history without adding play counts twice, and optionally restores preferences. Scan your music first; map one original root to its new location if needed. Unmatched tracks are skipped and reported. Archives include local paths and custom images, exclude the music files, and are limited to 32 MiB.
+Use **Settings → Backup** for a `.mixdio-backup` file (legacy `.tremors-backup` archives are also accepted on restore). Restore adds playlists alongside existing ones, merges favorites and history without adding play counts twice, and optionally restores preferences. Scan your music first; Mixdio suggests where each folder of the backup is now, and shows how many of its tracks it finds there. Unmatched tracks are skipped and reported. Archives include local paths and custom images, exclude the music files, and are limited to 128 MiB.
 
 ### Smart mixes and search rules
 
@@ -105,7 +105,7 @@ Search ignores case and accents. Smart Mixes and search accept rules separated b
 | Shift + Left / Right | Seek 10 seconds |
 | Ctrl + Up / Down | Raise / lower volume |
 | Ctrl + M | Mute / unmute |
-| Ctrl + S / Ctrl + R | Shuffle / repeat |
+| Ctrl + S / Ctrl + R | Shuffle / repeat. While editing tags or lyrics, Ctrl + S saves them |
 | Ctrl + D | Favorite the playing track |
 | Ctrl + J | Find the playing track in the list, or on its album |
 | Up / Down | Move through a list |

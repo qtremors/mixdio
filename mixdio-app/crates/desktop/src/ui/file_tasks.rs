@@ -13,7 +13,12 @@ pub(super) enum FileTask {
     MetadataPicture(i64),
     /// A cover for every file being edited together.
     BatchCover,
+    AddFolder,
     ExcludeFolder,
+    /// Where a music folder is now.
+    NewPlace,
+    /// Where a folder of the backup under review is now.
+    MovedFolder(usize),
     ImportAutoEq,
 }
 impl MusicApp {
@@ -45,7 +50,13 @@ impl MusicApp {
                         .add_filter("Artwork", &["jpg", "jpeg", "png", "webp"])
                         .pick_file()
                 }
-                FileTask::ExcludeFolder => dialog.pick_folder(),
+                FileTask::AddFolder => dialog.set_title("Choose a music folder").pick_folder(),
+                FileTask::ExcludeFolder => dialog
+                    .set_title("Choose a folder to leave out")
+                    .pick_folder(),
+                FileTask::NewPlace | FileTask::MovedFolder(_) => dialog
+                    .set_title("Choose where the folder is now")
+                    .pick_folder(),
                 FileTask::ImportAutoEq => dialog
                     .add_filter("AutoEQ / Equalizer APO", &["txt"])
                     .pick_file(),
@@ -53,11 +64,16 @@ impl MusicApp {
             let _ = sender.send((task, path));
         });
     }
-    pub(in crate::ui) fn poll_files(&mut self) -> bool {
+    pub(in crate::ui) fn poll_files(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let mut changed = false;
         while let Ok((task, path)) = self.file_rx.try_recv() {
             changed = true;
             self.picking_file = false;
+            self.folders.picking = false;
             let Some(path) = path else {
                 continue;
             };
@@ -100,13 +116,16 @@ impl MusicApp {
                 }
                 FileTask::MetadataPicture(_) => {}
                 FileTask::BatchCover => self.set_batch_cover(path),
-                FileTask::ExcludeFolder => {
-                    if let Some(normalized) = Preferences::normalize_excluded_folder(&path)
-                        && !self.preferences.excluded_folders.contains(&normalized)
-                    {
-                        self.preferences.excluded_folders.push(normalized);
-                        self.persist_modes();
-                    }
+                FileTask::AddFolder => self.add_folder(path),
+                FileTask::ExcludeFolder => self.exclude_folder(&path),
+                FileTask::NewPlace => {
+                    self.folders.refused = None;
+                    self.type_new_place(&path, window, cx);
+                    let field = self.folders.new_place.clone();
+                    field.update(cx, |input, cx| input.focus(window, cx));
+                }
+                FileTask::MovedFolder(index) => {
+                    self.choose_moved_folder(index, &path, window, cx);
                 }
                 FileTask::ImportAutoEq => match std::fs::read_to_string(&path) {
                     Ok(content) => {

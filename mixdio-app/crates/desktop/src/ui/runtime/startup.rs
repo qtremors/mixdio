@@ -40,14 +40,7 @@ impl MusicApp {
             InputState::new(window, cx)
                 .placeholder("Search library, or try format:flac rate>=96000…")
         });
-        let folder_path = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Folder path, e.g. C:\\Music or /home/you/Music")
-        });
-        let relocate_path = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("New folder path, e.g. C:\\Music or /home/you/Music")
-        });
+        let folders = folders::Folders::new(window, cx);
         let playlist_name = cx.new(|cx| InputState::new(window, cx).placeholder("Playlist name"));
         let smart_name = cx.new(|cx| InputState::new(window, cx).placeholder("Smart mix name"));
         let smart_query = cx.new(|cx| {
@@ -72,12 +65,9 @@ impl MusicApp {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let (folder_tx, folder_rx) = signal.channel();
         let (file_tx, file_rx) = signal.channel();
-        let minimum_duration =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Minimum seconds"));
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder("Filter this page"));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe_in(&search, window, |this, state, event, _, cx| {
                 if matches!(event, InputEvent::Change)
                     && !matches!(
@@ -132,13 +122,6 @@ impl MusicApp {
             }),
             cx.subscribe_in(&smart_name, window, Self::smart_mix_input),
             cx.subscribe_in(&smart_query, window, Self::smart_mix_input),
-            cx.subscribe_in(&relocate_path, window, |this, _, event, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit_relocate_folder(window, cx);
-                } else if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
             cx.subscribe_in(&seek, window, |this, _, event, _, cx| {
                 match event {
                     SliderEvent::Change(SliderValue::Single(v)) => {
@@ -171,9 +154,10 @@ impl MusicApp {
                 this.volume_moved(cx);
             }),
         ];
+        subscriptions.extend(Self::folder_inputs(&folders, window, cx));
         Self::start_clock(signal.clone(), window, cx);
         #[cfg(any(windows, target_os = "linux"))]
-        let output_devices = audio::output::list_output_devices();
+        let devices = devices::Devices::new(&signal);
         let mut app = Self {
             signal,
             panels: panels::Panels::new(cx),
@@ -196,7 +180,7 @@ impl MusicApp {
             file_tx,
             file_rx,
             picking_file: false,
-            minimum_duration,
+            folders,
             sleep_timer: None,
             timer_finish_track: false,
             timer_fade: true,
@@ -208,12 +192,9 @@ impl MusicApp {
             audio,
             signal_path: None,
             #[cfg(any(windows, target_os = "linux"))]
-            output_devices,
+            devices,
             settings_tab: SettingsTab::AudioOutput,
-            rg_progress: None,
-            folder_rx,
-            folder_tx,
-            picking_folder: false,
+            file_work: None,
             snapshot: Arc::new(Snapshot::default()),
             snapshot_revision: 0,
             initialized: false,
@@ -241,8 +222,6 @@ impl MusicApp {
             playlist_name,
             smart_name,
             smart_query,
-            folder_path,
-            relocate_path,
             seek,
             volume,
             focus,
@@ -265,7 +244,7 @@ impl MusicApp {
             status_seen: (String::new(), Instant::now()),
             status_error: None,
             library_failed: None,
-            warnings: Vec::new(),
+            warnings: Default::default(),
             metadata_error: None,
             lyric_error: None,
             overlay: None,

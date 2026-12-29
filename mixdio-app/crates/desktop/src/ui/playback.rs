@@ -134,11 +134,6 @@ impl MusicApp {
         });
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
-    pub(in crate::ui) fn refresh_output_devices(&mut self) {
-        self.output_devices = audio::output::list_output_devices();
-    }
-
     pub(in crate::ui) fn load_current_at(&mut self, position: f64) {
         if self.metadata_busy() {
             return;

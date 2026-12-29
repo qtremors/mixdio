@@ -86,7 +86,7 @@ impl MusicApp {
             about: "Follows the output chosen in your system settings".into(),
             device: None,
         }];
-        for (index, device) in self.output_devices.iter().enumerate() {
+        for (index, device) in self.devices.list().iter().enumerate() {
             let default = if device.is_default { " · default" } else { "" };
             rows.push(DeviceRow {
                 index: index + 1,
@@ -94,6 +94,16 @@ impl MusicApp {
                 name: device.name.clone().into(),
                 about: format!("{}{default}", device.summary()),
                 device: Some(device.name.clone()),
+            });
+        }
+        let chosen = self.preferences.output_device.as_ref();
+        if let Some(name) = chosen.filter(|name| self.devices.lacks(name)) {
+            rows.push(DeviceRow {
+                index: rows.len(),
+                icon: IconName::HardDrive,
+                name: name.clone().into(),
+                about: "Not connected. Until it is, music plays on the system default".into(),
+                device: Some(name.clone()),
             });
         }
         let mut list = div().flex().flex_col().gap_2();
@@ -113,9 +123,14 @@ impl MusicApp {
                     .small()
                     .ghost()
                     .rounded_full()
-                    .label("Refresh devices")
+                    .label(if self.devices.looking() {
+                        "Looking for devices…"
+                    } else {
+                        "Refresh devices"
+                    })
+                    .disabled(self.devices.looking())
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.refresh_output_devices();
+                        this.devices.look();
                         cx.notify();
                     })),
             ),

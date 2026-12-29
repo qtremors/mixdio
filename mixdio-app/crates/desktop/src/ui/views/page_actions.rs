@@ -190,7 +190,7 @@ impl MusicApp {
                     | Page::Queue
                     | Page::Folder(_)
                     | Page::Lyrics
-                    | Page::Folders
             )
+            || (self.page == Page::Folders && !self.snapshot.roots.is_empty())
     }
 }

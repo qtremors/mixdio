@@ -213,7 +213,7 @@ impl MusicApp {
                         .small()
                         .rounded_full()
                         .label("Measure loudness")
-                        .disabled(self.rg_progress.is_some() || song.is_outside())
+                        .disabled(self.file_work.is_some() || song.is_outside())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.library.cancel.store(false, Ordering::Relaxed);
                             this.status = format!("Measuring the loudness of {title_for_rg}…");

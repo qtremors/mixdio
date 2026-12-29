@@ -29,13 +29,11 @@ impl MusicApp {
                 warnings,
             } => {
                 self.status = "Backup restored.".into();
-                self.warnings = warnings;
+                self.warnings.replace(warnings);
                 if let Some(preferences) = preferences {
                     self.preferences = *preferences;
                     self.initialize_sound(window, cx);
-                    self.minimum_duration.update(cx, |input, cx| {
-                        input.set_value(self.preferences.minimum_duration.to_string(), window, cx)
-                    });
+                    self.show_minimum_duration(window, cx);
                     self.queue.set_shuffle(self.preferences.shuffle);
                     self.queue.repeat = self.preferences.repeat;
                     self.apply_theme(window, cx);
@@ -47,9 +45,7 @@ impl MusicApp {
                 if first {
                     self.preferences = snapshot.preferences.clone();
                     self.initialize_sound(window, cx);
-                    self.minimum_duration.update(cx, |input, cx| {
-                        input.set_value(self.preferences.minimum_duration.to_string(), window, cx)
-                    });
+                    self.show_minimum_duration(window, cx);
                     self.queue.repeat = snapshot.preferences.repeat;
                     self.queue.shuffle = snapshot.preferences.shuffle;
                     self.position = self.queue.restore(&snapshot.session, &snapshot.songs);
@@ -96,7 +92,7 @@ impl MusicApp {
                     self.page_revision += 1;
                 }
                 self.rebuild();
-                self.refresh_report();
+                self.refresh_page_facts();
             }
             LibraryEvent::ListeningReport(report) => {
                 // A slower answer for a period that is no longer chosen is out of date.
@@ -105,10 +101,14 @@ impl MusicApp {
                 }
             }
             LibraryEvent::CheckUp(findings) => self.checkup = Some(findings),
+            LibraryEvent::MissingFolders(missing) => {
+                self.folders.missing = missing.into_iter().collect();
+            }
             LibraryEvent::ScanStarted => {
                 self.scanning = true;
                 self.warnings.clear();
                 self.status = "Scanning music folders…".into();
+                self.folder_taken(window, cx);
             }
             LibraryEvent::ScanProgress(p) => {
                 self.status = format!(
@@ -122,15 +122,29 @@ impl MusicApp {
             LibraryEvent::ScanFinished { message, warnings } => {
                 self.scanning = false;
                 self.status = message;
-                self.warnings = warnings;
+                self.warnings.replace(warnings);
+                self.refresh_page_facts();
             }
-            LibraryEvent::ReplayGainProgress {
-                done,
-                total,
-                current,
-            } => {
-                self.rg_progress = Some((done, total, current.clone()));
-                self.status = format!("Measuring loudness: {done}/{total} · {current}");
+            LibraryEvent::FileProgress(progress) => {
+                let FileProgress {
+                    task,
+                    done,
+                    total,
+                    current,
+                } = &progress;
+                let doing = match task {
+                    Task::Loudness => "Measuring loudness",
+                    Task::Tags => "Saving tags",
+                };
+                self.status = format!("{doing}: {done}/{total} · {current}");
+                self.file_work = Some(progress);
+            }
+            LibraryEvent::ScanFailed(message) => {
+                self.scanning = false;
+                if !self.folder_refused(&message) {
+                    self.status = message.clone();
+                    self.status_error = Some(message);
+                }
             }
             LibraryEvent::SongRead(song) => self.receive_song(*song),
             LibraryEvent::LyricsLoaded(document) => {
@@ -144,7 +158,7 @@ impl MusicApp {
                     && editor.document.song_id == id
                 {
                     editor.saving = false;
-                    editor.message = message;
+                    editor.reverting = false;
                 } else if self.page == Page::LyricsEditor(id) {
                     self.lyric_error = Some(message);
                 }
@@ -164,6 +178,7 @@ impl MusicApp {
                 if self.page == Page::Metadata(id) {
                     if let Some(editor) = &mut self.metadata {
                         editor.saving = false;
+                        editor.reverting = false;
                         editor.message = message;
                     } else {
                         self.metadata_error = Some(message);
@@ -174,10 +189,10 @@ impl MusicApp {
                 self.append_picture(id, picture, window, cx)
             }
             LibraryEvent::OperationFinished { message, warnings } => {
-                self.rg_progress = None;
+                self.file_work = None;
                 self.audio_edit_pending = false;
                 self.status = message;
-                self.warnings = warnings;
+                self.warnings.replace(warnings);
             }
             LibraryEvent::Warning(message) => {
                 self.warnings.push(message);
@@ -190,11 +205,10 @@ impl MusicApp {
             }
             LibraryEvent::Error(message) => {
                 self.lyrics_awaited = false;
-                self.rg_progress = None;
+                self.file_work = None;
                 self.audio_edit_pending = false;
                 self.status = message.clone();
                 self.status_error = Some(message);
-                self.scanning = false;
             }
         }
         true

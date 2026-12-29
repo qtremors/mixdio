@@ -11,10 +11,16 @@ const CROSSFADES: [(&str, u8); 5] = [("Off", 0), ("3 s", 3), ("5 s", 5), ("8 s",
 impl MusicApp {
     pub(super) fn render_settings_playback(&self, cx: &mut Context<Self>) -> Div {
         let palette = self.studio_palette();
-        let rg_status = if let Some((done, total, current)) = &self.rg_progress {
-            format!("Measuring {done}/{total} · {current}")
-        } else {
-            "Listens through every album (EBU R128) and stores ReplayGain tags in the files".into()
+        let measuring = self
+            .file_work
+            .as_ref()
+            .filter(|work| work.task == Task::Loudness);
+        let measured = match measuring {
+            Some(work) => format!("Measuring {}/{} · {}", work.done, work.total, work.current),
+            None => {
+                "Listens through every album (EBU R128) and stores ReplayGain tags in the files"
+                    .into()
+            }
         };
 
         let playback_card = card(
@@ -90,19 +96,19 @@ impl MusicApp {
         .child(divider(palette))
         .child(setting(
             "Measure loudness",
-            &rg_status,
+            &measured,
             Button::new("scan-all-replaygain")
                 .small()
                 .primary()
                 .rounded_full()
                 .px_4()
-                .label(if self.rg_progress.is_some() {
+                .label(if measuring.is_some() {
                     "Measuring…"
                 } else {
                     "Measure library"
                 })
                 .disabled(
-                    self.scanning || self.rg_progress.is_some() || self.snapshot.songs.is_empty(),
+                    self.scanning || self.file_work.is_some() || self.snapshot.songs.is_empty(),
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.library.cancel.store(false, Ordering::Relaxed);

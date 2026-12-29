@@ -12,7 +12,15 @@ impl MusicApp {
         cx: &mut Context<Self>,
     ) -> E {
         element
-            .on_action(cx.listener(|this, _: &ToggleShuffle, _, cx| this.toggle_shuffle(cx)))
+            .on_action(cx.listener(|this, _: &ToggleShuffle, window, cx| {
+                // The same keys save in an editor, also when no field has the focus.
+                if !this.save_draft(window, cx) {
+                    this.toggle_shuffle(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SaveDraft, window, cx| {
+                this.save_draft(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CycleRepeat, _, cx| this.cycle_repeat(cx)))
             .on_action(cx.listener(|this, _: &FavoriteCurrent, _, cx| {
                 if let Some(song) = this.queue.current().cloned()

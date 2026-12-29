@@ -2,7 +2,9 @@
 // Copyright (C) 2025-2026 Tremors and contributors
 
 //! Non-destructive library visibility and folder exclusions.
-use super::*;
+
+use super::{controls::hint, *};
+
 impl MusicApp {
     pub(in crate::ui) fn render_filters(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.studio_palette();
@@ -30,7 +32,7 @@ impl MusicApp {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("Hide short tracks and excluded folders without losing favorites, playlists, or play counts. Use 0 to include every duration."),
+                            .child("Hide short tracks and folders without losing favorites, playlists, or play counts. With 0 seconds, tracks of every length are shown."),
                     ),
             )
             .child(
@@ -39,31 +41,29 @@ impl MusicApp {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(div().w(px(170.)).child(inputs::field(&self.minimum_duration)))
+                    .child(hint("Hide tracks shorter than", cx).text_sm())
+                    .child(
+                        div()
+                            .w(px(96.))
+                            .child(inputs::field(&self.folders.minimum)),
+                    )
+                    .child(hint("seconds", cx).text_sm())
                     .child(
                         Button::new("apply-minimum-duration")
                             .small()
                             .rounded_full()
-                            .label("Apply duration filter")
+                            .label("Apply")
+                            .accessibility_label("Hide short tracks")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                match this.minimum_duration.read(cx).value().trim().parse::<u32>() {
-                                    Ok(seconds) if seconds <= 86400 => {
-                                        this.preferences.minimum_duration = seconds;
-                                        this.persist_modes();
-                                        this.status = "Library filter updated.".into();
-                                    }
-                                    _ => {
-                                        this.status = "Minimum duration must be a whole number from 0 to 86400 seconds.".into();
-                                    }
-                                }
-                                cx.notify();
+                                this.apply_minimum_duration(cx);
                             })),
                     )
+                    .child(div().flex_1())
                     .child(
                         Button::new("exclude-folder")
                             .small()
                             .rounded_full()
-                            .label("Exclude a folder")
+                            .label("Leave out a folder…")
                             .disabled(self.picking_file || self.scanning)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.pick_file(crate::ui::file_tasks::FileTask::ExcludeFolder);
@@ -100,11 +100,7 @@ impl MusicApp {
                             .rounded_full()
                             .label("Include again")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.preferences.excluded_folders.retain(|p| p != &path);
-                                this.persist_modes();
-                                this.status =
-                                    "Folder included. Scan to discover any new tracks.".into();
-                                cx.notify();
+                                this.include_folder(&path, cx);
                             })),
                     ),
             );

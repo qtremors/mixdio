@@ -101,8 +101,8 @@ impl MusicApp {
         !(self.status.is_empty()
             || self.status.ends_with('…')
             || self.scanning
-            || self.rg_progress.is_some()
-            || !self.warnings.is_empty()
+            || self.file_work.is_some()
+            || self.warnings.unread() > 0
             || self.status_error.as_ref() == Some(&self.status))
     }
 
@@ -128,16 +128,11 @@ impl MusicApp {
         while let Ok(event) = self.audio.events.try_recv() {
             changed |= self.receive_audio(event);
         }
-        while let Ok(folder) = self.folder_rx.try_recv() {
-            self.picking_folder = false;
-            changed = true;
-            if let Some(folder) = folder {
-                self.send_library(LibraryCommand::AddFolderAndScan(folder));
-                self.library.cancel.store(false, Ordering::Relaxed);
-                self.scanning = true;
-            }
+        changed |= self.poll_files(window, cx);
+        #[cfg(any(windows, target_os = "linux"))]
+        {
+            changed |= self.devices.receive();
         }
-        changed |= self.poll_files();
         changed |= self.receive_requests(window, cx);
         while let Some(event) = self.desktop_event() {
             self.receive_desktop(event, window, cx);

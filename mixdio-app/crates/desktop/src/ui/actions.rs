@@ -163,11 +163,7 @@ impl MusicApp {
                     }
                 }
             },
-            Act::AddFolder(folder) => {
-                self.library.cancel.store(false, Ordering::Relaxed);
-                self.scanning = true;
-                self.send_library(LibraryCommand::AddFolderAndScan(folder));
-            }
+            Act::AddFolder(folder) => self.add_folder(folder),
             Act::EditTags => self.edit_tags(target, window, cx),
             Act::EditLyrics => {
                 if let Target::Track(song, _) = target
@@ -181,7 +177,7 @@ impl MusicApp {
                 let Some(song_ids) = self.library_ids(&songs) else {
                     return cx.notify();
                 };
-                if song_ids.is_empty() || self.scanning || self.rg_progress.is_some() {
+                if song_ids.is_empty() || self.scanning || self.file_work.is_some() {
                     self.status = "Wait for the current scan to finish.".into();
                 } else {
                     self.library.cancel.store(false, Ordering::Relaxed);

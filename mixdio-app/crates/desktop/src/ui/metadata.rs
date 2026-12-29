@@ -36,14 +36,28 @@ pub(super) struct MetadataEditor {
     pub picture_descriptions: Vec<Entity<InputState>>,
     pub dirty: bool,
     pub saving: bool,
+    /// The file is being read again, to replace what was typed.
+    pub reverting: bool,
     pub message: String,
     pub subscriptions: Vec<Subscription>,
 }
-impl MusicApp {
-    pub(in crate::ui) fn metadata_busy(&self) -> bool {
-        self.metadata.as_ref().is_some_and(|e| e.saving)
-            || self.lyric_editor.as_ref().is_some_and(|e| e.saving)
+impl MetadataEditor {
+    /// Whether the fields already hold what this document says.
+    fn shows(&self, document: &MetadataDocument, cx: &App) -> bool {
+        let fields = &document.fields;
+        fields.len() == self.inputs.len()
+            && document.pictures.len() == self.picture_descriptions.len()
+            && fields
+                .iter()
+                .zip(&self.document.fields)
+                .all(|(field, before)| field.label == before.label)
+            && fields
+                .iter()
+                .zip(&self.inputs)
+                .all(|(field, input)| field.value == input.value(cx))
     }
+}
+impl MusicApp {
     pub(in crate::ui) fn open_metadata(
         &mut self,
         id: i64,
@@ -66,13 +80,7 @@ impl MusicApp {
                 input
             });
             let subscription = cx.subscribe_in(&input, window, |this, _, event, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Some(editor) = &mut this.metadata {
-                        editor.dirty = true;
-                        editor.message.clear();
-                    }
-                    cx.notify();
-                }
+                this.metadata_typed(event, false, cx);
             });
             (FieldInput::Paragraph(input), subscription)
         } else {
@@ -82,17 +90,26 @@ impl MusicApp {
                 input
             });
             let subscription = cx.subscribe_in(&input, window, |this, _, event, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    if let Some(editor) = &mut this.metadata {
-                        editor.dirty = true;
-                        editor.message.clear();
-                    }
-                    cx.notify();
-                }
+                this.metadata_typed(event, true, cx);
             });
             (FieldInput::Line(input), subscription)
         }
     }
+    fn metadata_typed(&mut self, event: &InputEvent, line: bool, cx: &mut Context<Self>) {
+        match event {
+            InputEvent::Change => {
+                if let Some(editor) = &mut self.metadata {
+                    editor.dirty = true;
+                    editor.message.clear();
+                }
+                cx.notify();
+            }
+            // In longer texts, Enter begins a new line.
+            InputEvent::PressEnter { .. } if line => self.save_metadata(cx),
+            _ => {}
+        }
+    }
+
     pub(in crate::ui) fn receive_metadata(
         &mut self,
         document: MetadataDocument,
@@ -105,16 +122,25 @@ impl MusicApp {
         }
         // Never allow a stale ReadMetadata response to overwrite active unsaved edits or an in-flight save.
         if !saved
-            && self
-                .metadata
-                .as_ref()
-                .is_some_and(|e| e.document.song_id == document.song_id && (e.dirty || e.saving))
+            && self.metadata.as_ref().is_some_and(|e| {
+                e.document.song_id == document.song_id && !e.reverting && (e.dirty || e.saving)
+            })
         {
             return;
         }
         self.metadata_error = None;
         if saved {
-            self.status = "Metadata saved to file.".into();
+            self.status = "Tags saved to your music file.".into();
+            // The fields stay, and with them the focus and the cursor.
+            if let Some(editor) = &mut self.metadata
+                && editor.shows(&document, cx)
+            {
+                editor.document = document;
+                editor.dirty = false;
+                editor.saving = false;
+                editor.message = "Saved to your music file.".into();
+                return;
+            }
         }
         let mut inputs = Vec::new();
         let mut subscriptions = Vec::new();
@@ -147,6 +173,7 @@ impl MusicApp {
             picture_descriptions,
             dirty: false,
             saving: false,
+            reverting: false,
             message: if saved {
                 "Saved to your music file.".into()
             } else {

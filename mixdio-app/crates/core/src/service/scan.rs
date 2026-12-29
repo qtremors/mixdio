@@ -55,7 +55,7 @@ impl Worker {
         self.watch.scan_started();
         match self.scan_folders() {
             Ok(finished) => self.tell(finished)?,
-            Err(error) => self.tell(Event::Error(format!("{error:#}")))?,
+            Err(error) => self.tell(Event::ScanFailed(format!("{error:#}")))?,
         }
         self.show(&Change::Everything)
     }
@@ -111,7 +111,7 @@ impl Worker {
                     if scan.seen.is_empty() && holds_music(&root) {
                         warnings.push(format!(
                             "{} is empty, so its music was kept in your library. Is a drive missing? \
-                            If not, remove the folder in Settings.",
+                            If not, remove it in Music folders.",
                             root.display()
                         ));
                     } else if scan.can_prune {

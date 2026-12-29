@@ -12,16 +12,12 @@ pub(super) struct Editor {
     input: Entity<TextareaState>,
     pub dirty: bool,
     pub saving: bool,
-    pub message: String,
+    /// The file is being read again, to replace what was typed.
+    pub reverting: bool,
     timed_lines: usize,
     _subscription: Subscription,
 }
 impl MusicApp {
-    pub(in crate::ui) fn draft_dirty(&self) -> bool {
-        self.metadata.as_ref().is_some_and(|e| e.dirty)
-            || self.lyric_editor.as_ref().is_some_and(|e| e.dirty)
-            || self.batch_editor.as_ref().is_some_and(batch::Editor::dirty)
-    }
     pub(in crate::ui) fn receive_lyrics(
         &mut self,
         document: mixdio_core::lyrics::file::Document,
@@ -34,16 +30,24 @@ impl MusicApp {
         }
         // Never allow a stale ReadLyrics response to overwrite active unsaved edits or an in-flight save.
         if !saved
-            && self
-                .lyric_editor
-                .as_ref()
-                .is_some_and(|e| e.document.song_id == document.song_id && (e.dirty || e.saving))
+            && self.lyric_editor.as_ref().is_some_and(|e| {
+                e.document.song_id == document.song_id && !e.reverting && (e.dirty || e.saving)
+            })
         {
             return;
         }
         self.lyric_error = None;
         if saved {
             self.status = "Lyrics saved beside your music.".into();
+            // The field stays, and with it the focus and the cursor.
+            if let Some(editor) = &mut self.lyric_editor
+                && editor.input.read(cx).value().as_ref() == document.text
+            {
+                editor.document = document;
+                editor.dirty = false;
+                editor.saving = false;
+                return;
+            }
         }
         let input = cx.new(|cx| {
             let mut input = TextareaState::new(window, cx);
@@ -56,7 +60,6 @@ impl MusicApp {
             {
                 editor.dirty = input.read(cx).value().as_ref() != editor.document.text;
                 editor.timed_lines = parse_lrc(input.read(cx).value().as_ref()).len();
-                editor.message.clear();
                 cx.notify();
             }
         });
@@ -67,11 +70,7 @@ impl MusicApp {
             input,
             dirty: false,
             saving: false,
-            message: if saved {
-                "Lyrics saved beside your music.".into()
-            } else {
-                String::new()
-            },
+            reverting: false,
             _subscription: subscription,
         });
     }
@@ -183,6 +182,20 @@ impl MusicApp {
             })
             .into_any_element()
     }
+    pub(in crate::ui) fn save_lyrics(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.lyric_editor else {
+            return;
+        };
+        if editor.saving || !editor.dirty {
+            return;
+        }
+        let mut document = editor.document.clone();
+        document.text = editor.input.read(cx).value().to_string();
+        editor.saving = true;
+        self.send_library(LibraryCommand::SaveLyrics(document));
+        cx.notify();
+    }
+
     pub(in crate::ui) fn render_lyric_editor(
         &self,
         window: &Window,
@@ -261,26 +274,15 @@ impl MusicApp {
                 "Save lyrics"
             })
             .disabled(editor.saving || !editor.dirty)
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(editor) = &mut this.lyric_editor {
-                    let mut document = editor.document.clone();
-                    document.text = editor.input.read(cx).value().to_string();
-                    editor.saving = true;
-                    this.send_library(LibraryCommand::SaveLyrics(document));
-                    cx.notify();
-                }
-            }));
+            .tooltip("Ctrl+S")
+            .on_click(cx.listener(|this, _, _, cx| this.save_lyrics(cx)));
         let reopen = Button::new("revert-local-lyrics")
             .small()
             .rounded_full()
-            .label("Reopen file")
+            .label(if editor.dirty { "Revert" } else { "Reload" })
+            .tooltip("Read the file again")
             .disabled(editor.saving)
-            .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(editor) = &this.lyric_editor {
-                    this.send_library(LibraryCommand::ReadLyrics(editor.document.song_id));
-                    cx.notify();
-                }
-            }));
+            .on_click(cx.listener(|this, _, _, cx| this.revert_draft(cx)));
         let actions = div()
             .flex()
             .flex_wrap()
@@ -298,7 +300,7 @@ impl MusicApp {
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(if count > 0 {
-                        format!("{count} timed lines")
+                        count_label(count, "timed line")
                     } else {
                         "Plain lyrics".into()
                     }),
@@ -330,15 +332,6 @@ impl MusicApp {
                             .child("Plain text, LRC with or without word timing, or TTML. Saving changes only the lyric file."),
                     )
                     .child(actions)
-                    .when(!editor.message.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(palette.emerald)
-                                .child(editor.message.clone()),
-                        )
-                    })
                     .child(
                         inputs::paragraph(&editor.input, height)
                             .aria_label("Local lyric text")

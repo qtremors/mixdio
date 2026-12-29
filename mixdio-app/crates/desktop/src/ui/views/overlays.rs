@@ -36,6 +36,12 @@ impl Dialog {
         self
     }
 
+    fn children(mut self, parts: impl IntoIterator<Item = Div>) -> Self {
+        self.parts
+            .extend(parts.into_iter().map(IntoElement::into_any_element));
+        self
+    }
+
     fn action(mut self, button: Button) -> Self {
         self.action = Some(button.into_any_element());
         self

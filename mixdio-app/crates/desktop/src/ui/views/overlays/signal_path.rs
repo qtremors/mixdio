@@ -245,10 +245,9 @@ impl MusicApp {
                             .label("Audio output settings")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.settings_tab = SettingsTab::AudioOutput;
-                                #[cfg(any(windows, target_os = "linux"))]
-                                this.refresh_output_devices();
                                 this.close_overlay(window, cx);
                                 this.navigate(Page::Settings, window, cx);
+                                this.refresh_page_facts();
                             })),
                     ),
             );

@@ -21,7 +21,7 @@ impl MusicApp {
         {
             self.send_library(LibraryCommand::Listened(listen));
             if self.page == Page::Listening {
-                self.refresh_report();
+                self.refresh_page_facts();
             }
         }
     }
@@ -106,13 +106,16 @@ impl MusicApp {
         self.queue_changed();
     }
 
-    /// Ask for the figures behind the open page. The answer arrives as an event.
-    pub(in crate::ui) fn refresh_report(&mut self) {
+    /// Ask for what the open page shows beside the library. The answer arrives as an event.
+    pub(in crate::ui) fn refresh_page_facts(&mut self) {
         match self.page {
             Page::Listening => {
                 self.send_library(LibraryCommand::ListeningReport(self.listening_period))
             }
             Page::CheckUp => self.send_library(LibraryCommand::CheckUp),
+            Page::Folders => self.send_library(LibraryCommand::FindFolders),
+            #[cfg(any(windows, target_os = "linux"))]
+            Page::Settings if self.settings_tab == SettingsTab::AudioOutput => self.devices.look(),
             _ => {}
         }
     }

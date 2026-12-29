@@ -157,7 +157,7 @@ fn backups_carry_history_once_and_older_archives_still_open() {
     );
     let request = Restore {
         backup: backup::read(&file).unwrap(),
-        remap: None,
+        mapping: Default::default(),
         preferences: false,
     };
     for _ in 0..2 {

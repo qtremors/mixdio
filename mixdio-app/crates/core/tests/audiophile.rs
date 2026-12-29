@@ -6,7 +6,7 @@
 
 use mixdio_core::{
     browsing::{BrowsePage, BrowseRow, build_rows},
-    metadata::{BatchMetadataPatch, apply_batch_patch},
+    metadata::{BatchEdit, BatchMetadataPatch},
     model::{Snapshot, Song},
     playback::{
         decoder::UniversalDecoder,
@@ -270,8 +270,9 @@ fn offline_replaygain_and_batch_metadata_preserve_untouched_tags() {
         year: Some("2025".into()),
         ..Default::default()
     };
-    apply_batch_patch(&track1, &patch, cache.path()).unwrap();
-    apply_batch_patch(&track2, &patch, cache.path()).unwrap();
+    let edit = BatchEdit::new(patch, cache.path()).unwrap();
+    edit.apply(&track1).unwrap();
+    edit.apply(&track2).unwrap();
 
     let s1 = scanner::read_song(&track1, cache.path()).unwrap();
     let s2 = scanner::read_song(&track2, cache.path()).unwrap();
@@ -345,6 +346,11 @@ fn smart_playlist_queries_filter_hires_and_formats() {
     assert!(matches_query(&cd_song, "lossless:true rg:missing"));
 }
 
+fn apply(patch: BatchMetadataPatch, file: &Path) {
+    let edit = BatchEdit::new(patch, file.parent().unwrap()).unwrap();
+    edit.apply(file).unwrap();
+}
+
 #[test]
 fn changing_tags_together_leaves_every_other_tag_alone() {
     let dir = tempfile::tempdir().unwrap();
@@ -370,7 +376,7 @@ fn changing_tags_together_leaves_every_other_tag_alone() {
             disc_total: Some("3".into()),
             ..Default::default()
         };
-        apply_batch_patch(&file, &all, dir.path()).unwrap();
+        apply(all, &file);
         let before = scanner::read_song(&file, dir.path()).unwrap();
         assert_eq!(before.disc, Some(2), "{name}");
         assert_eq!(before.album_artist, "Ensemble; Guests", "{name}");
@@ -379,7 +385,7 @@ fn changing_tags_together_leaves_every_other_tag_alone() {
             genre: Some("Folk; Live".into()),
             ..Default::default()
         };
-        apply_batch_patch(&file, &genre, dir.path()).unwrap();
+        apply(genre, &file);
         let after = scanner::read_song(&file, dir.path()).unwrap();
         assert_eq!(after.genre, "Folk; Live", "{name}");
         assert_eq!(after.title, before.title, "{name}");
@@ -397,7 +403,7 @@ fn changing_tags_together_leaves_every_other_tag_alone() {
             disc: Some(String::new()),
             ..Default::default()
         };
-        apply_batch_patch(&file, &cleared, dir.path()).unwrap();
+        apply(cleared, &file);
         let after = scanner::read_song(&file, dir.path()).unwrap();
         assert_eq!(after.details.composer, "", "{name}");
         assert_eq!(after.disc, None, "{name}");

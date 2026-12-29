@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 
-//! Navigation, folder selection, and playlist naming actions.
+//! Going from page to page, and naming playlists.
 
 use super::*;
 
@@ -11,30 +11,6 @@ impl MusicApp {
         self.preferences.compact_sidebar = !self.preferences.compact_sidebar;
         self.save_preferences_soon();
         cx.notify();
-    }
-
-    pub(in crate::ui) fn start_scan(&mut self) {
-        if self.scanning {
-            return;
-        }
-        self.library.cancel.store(false, Ordering::Relaxed);
-        self.scanning = true;
-        self.send_library(LibraryCommand::Scan);
-    }
-
-    pub(in crate::ui) fn pick_folder(&mut self) {
-        if self.picking_folder || self.scanning {
-            return;
-        }
-        self.picking_folder = true;
-        let tx = self.folder_tx.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(
-                rfd::FileDialog::new()
-                    .set_title("Choose a music folder")
-                    .pick_folder(),
-            );
-        });
     }
 
     pub(in crate::ui) fn navigate(
@@ -254,7 +230,7 @@ impl MusicApp {
         }
         self.page = page;
         self.page_revision += 1;
-        self.refresh_report();
+        self.refresh_page_facts();
         if let Page::LyricsEditor(id) = self.page {
             self.send_library(LibraryCommand::ReadLyrics(id));
         }
@@ -280,28 +256,6 @@ impl MusicApp {
             .update(cx, |input, cx| input.set_value("", window, cx));
         window.focus(&self.focus, cx);
         self.rebuild();
-        cx.notify();
-    }
-
-    pub(in crate::ui) fn submit_relocate_folder(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.scanning {
-            return;
-        }
-        let Some(Overlay::RelocateFolder(old)) = self.overlay.clone() else {
-            return;
-        };
-        let path = self.relocate_path.read(cx).value().trim().to_owned();
-        if path.is_empty() {
-            return;
-        }
-        self.library.cancel.store(false, Ordering::Relaxed);
-        self.scanning = true;
-        self.send_library(LibraryCommand::RelocateAndScan(old, PathBuf::from(path)));
-        self.close_overlay(window, cx);
         cx.notify();
     }
 

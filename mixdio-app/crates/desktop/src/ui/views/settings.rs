@@ -30,10 +30,7 @@ impl MusicApp {
             move |this, index, _, _| {
                 this.settings_tab = tabs[index];
                 this.page_scroll.set_offset(point(px(0.), px(0.)));
-                #[cfg(any(windows, target_os = "linux"))]
-                if this.settings_tab == SettingsTab::AudioOutput {
-                    this.refresh_output_devices();
-                }
+                this.refresh_page_facts();
             },
             palette,
             cx,

@@ -106,20 +106,14 @@ impl Player {
         }
     }
 
-    /// Open the chosen device, unless it is open in a way that suits audio with this rate.
+    /// Open the chosen device, unless one is open in a way that suits audio with this rate.
     pub(super) fn open_device(&mut self, rate: u32, channels: u16) -> Result<()> {
         let rate = rate.max(44_100);
         let exclusive = self.mode == OutputMode::Exclusive;
-        let suits = self.output.as_ref().is_some_and(|out| {
-            let wanted_device = self
-                .device
-                .as_deref()
-                .filter(|name| !name.trim().is_empty())
-                .is_none_or(|name| out.info.device_name == name);
-            let wanted_mode = out.mode == self.mode;
-            wanted_device && wanted_mode && (!exclusive || out.info.sample_rate == rate)
-        });
-        if suits {
+        let open = self.output.as_ref();
+        if open.is_some_and(|out| !exclusive || out.info.sample_rate == rate)
+            && !self.chosen_is_back()
+        {
             return Ok(());
         }
         // Two outputs cannot hold the same exclusive device.
@@ -135,6 +129,20 @@ impl Player {
             },
         )?);
         Ok(())
+    }
+
+    /// Whether another device stands in for the chosen one, which is connected again. A new choice
+    /// gives up the open device by itself.
+    fn chosen_is_back(&self) -> bool {
+        let chosen = self
+            .device
+            .as_deref()
+            .filter(|name| !name.trim().is_empty());
+        self.output.as_ref().is_some_and(|out| {
+            let open = &out.info.device_name;
+            chosen.is_some_and(|name| name != open)
+                && output::standing(open, chosen) != Standing::Right
+        })
     }
 
     /// Continue the track being heard on another device.

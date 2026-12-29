@@ -31,7 +31,8 @@ impl MusicApp {
                 .smart_name
                 .update(cx, |input, cx| input.focus(window, cx)),
             Overlay::RelocateFolder(_) => self
-                .relocate_path
+                .folders
+                .new_place
                 .update(cx, |input, cx| input.focus(window, cx)),
             _ => window.focus(&self.overlay_focus, cx),
         }

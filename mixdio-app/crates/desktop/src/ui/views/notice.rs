@@ -12,11 +12,12 @@ impl MusicApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let busy = self.scanning || self.rg_progress.is_some();
+        let busy = self.scanning || self.file_work.is_some();
         let worth_showing = !self.status.is_empty()
             && self.status != "Your library is ready."
             && self.status != "Add a music folder to get started.";
-        let notice = busy || !self.warnings.is_empty() || worth_showing;
+        let notice = busy || self.warnings.unread() > 0 || worth_showing;
+        let warnings = self.warnings.unread();
         let choosing = self.selection_bar_shown();
         let reduced = self.preferences.reduce_motion;
         let shown = self.notice_motion.follow(notice, reduced, window);
@@ -70,13 +71,14 @@ impl MusicApp {
                             })),
                     )
                 })
-                .when(!self.warnings.is_empty(), |d| {
+                .when(warnings > 0, |d| {
                     d.child(
                         Button::new("show-warnings")
                             .ghost()
                             .small()
-                            .label(count_label(self.warnings.len(), "warning"))
+                            .label(count_label(warnings, "warning"))
                             .on_click(cx.listener(|this, _, window, cx| {
+                                this.warnings.read();
                                 this.navigate(Page::Folders, window, cx)
                             })),
                     )
@@ -94,7 +96,7 @@ impl MusicApp {
                             })),
                     )
                 })
-                .when(!busy && !self.status.is_empty(), |d| {
+                .when(!busy, |d| {
                     d.child(
                         Button::new("dismiss-status")
                             .ghost()
@@ -103,6 +105,7 @@ impl MusicApp {
                             .accessibility_label("Dismiss notice")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.status.clear();
+                                this.warnings.read();
                                 cx.notify();
                             })),
                     )

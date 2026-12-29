@@ -4,8 +4,12 @@
 mod operations;
 mod replaygain;
 mod scan;
+mod tagging;
 mod watch;
+mod work;
 mod worker;
+
+pub use work::{FileProgress, Task};
 
 use crate::{
     model::Snapshot,
@@ -78,6 +82,8 @@ pub enum LibraryCommand {
     ListeningReport(crate::listening::Period),
     ClearListening,
     CheckUp,
+    /// Look which music folders are there. Answers `MissingFolders`.
+    FindFolders,
     Preferences(Preferences),
     CreatePlaylist(String),
     CreatePlaylistWith {
@@ -119,13 +125,14 @@ pub enum LibraryEvent {
         message: String,
         warnings: Vec<String>,
     },
-    ReplayGainProgress {
-        done: usize,
-        total: usize,
-        current: String,
-    },
+    /// A folder could not be added or moved, or its music could not be scanned.
+    ScanFailed(String),
+    /// Work on many music files is under way. `OperationFinished` follows.
+    FileProgress(FileProgress),
     ListeningReport(Box<crate::listening::Report>),
     CheckUp(Vec<crate::checkup::Finding>),
+    /// Music folders that cannot be found, such as those on a drive that is not connected.
+    MissingFolders(Vec<PathBuf>),
     SongRead(Box<crate::model::Song>),
     LyricsLoaded(crate::lyrics::file::Document),
     LyricsSaved(crate::lyrics::file::Document),

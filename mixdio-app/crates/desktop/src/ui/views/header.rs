@@ -227,8 +227,13 @@ impl MusicApp {
                 count_label(self.snapshot.playlists.len(), "playlist")
             ),
             Page::Recent => format!("{track_count} · Recently imported"),
-            Page::LyricsEditor(_) => "Plain text, LRC, or TTML in a file beside the track".into(),
-            Page::Metadata(_) => "Native file tags & embedded artwork".into(),
+            Page::LyricsEditor(id) | Page::Metadata(id) => self
+                .snapshot
+                .songs
+                .iter()
+                .find(|song| song.id == *id)
+                .map(|song| format!("{} — {}", song.title, song.artist))
+                .unwrap_or_default(),
             Page::BatchMetadata(ids) => count_label(ids.len(), "track"),
             Page::RecentlyPlayed => format!("{track_count} · Listening history"),
             Page::MostPlayed => format!("{track_count} · Most played"),

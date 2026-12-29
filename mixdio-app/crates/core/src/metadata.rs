@@ -121,34 +121,9 @@ impl MetadataDocument {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct BatchMetadataPatch {
-    pub artist: Option<String>,
-    pub album: Option<String>,
-    pub album_artist: Option<String>,
-    pub genre: Option<String>,
-    pub composer: Option<String>,
-    pub year: Option<String>,
-    pub disc: Option<String>,
-    pub disc_total: Option<String>,
-    pub cover_path: Option<PathBuf>,
-}
-
-impl BatchMetadataPatch {
-    pub fn is_empty(&self) -> bool {
-        self.artist.is_none()
-            && self.album.is_none()
-            && self.album_artist.is_none()
-            && self.genre.is_none()
-            && self.composer.is_none()
-            && self.year.is_none()
-            && self.disc.is_none()
-            && self.disc_total.is_none()
-            && self.cover_path.is_none()
-    }
-}
-
+mod batch;
 mod reader;
 mod writer;
+pub use batch::{BatchEdit, BatchMetadataPatch};
 pub use reader::{cache_artwork_file, load_artwork, read};
-pub use writer::{apply_batch_patch, save};
+pub use writer::save;

@@ -253,18 +253,17 @@ impl MusicApp {
                     .px_4()
                     .label(if saving { "Saving…" } else { "Save to file" })
                     .disabled(saving || !editor.dirty)
+                    .tooltip("Ctrl+S")
                     .on_click(cx.listener(|this, _, _, cx| this.save_metadata(cx))),
             )
             .child(
                 Button::new("reload-metadata")
                     .small()
                     .rounded_full()
-                    .label("Revert / reload")
+                    .label(if editor.dirty { "Revert" } else { "Reload" })
+                    .tooltip("Read the file again")
                     .disabled(saving)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.send_library(LibraryCommand::ReadMetadata(id));
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.revert_draft(cx))),
             )
             .child(
                 div()

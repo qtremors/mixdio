@@ -28,6 +28,7 @@ icon_assets!(
         FolderPlus,
         FolderSync,
         FolderTree,
+        FolderX,
         Gauge,
         Grid2x2,
         Grid3x3,

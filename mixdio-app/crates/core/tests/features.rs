@@ -380,7 +380,7 @@ fn adding_an_invalid_folder_cannot_start_an_unrelated_scan() {
         .unwrap();
     assert!(matches!(
         handle.events.recv_timeout(Duration::from_secs(5)).unwrap(),
-        LibraryEvent::Error(_)
+        LibraryEvent::ScanFailed(_)
     ));
     handle.commands.send(LibraryCommand::Refresh).unwrap();
     assert!(matches!(

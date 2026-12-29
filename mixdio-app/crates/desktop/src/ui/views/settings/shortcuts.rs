@@ -15,7 +15,7 @@ pub(in crate::ui) fn shortcut_list(palette: theme::StudioPalette, cx: &App) -> D
         ("Shift + Left / Right", "Seek 10 seconds"),
         ("Ctrl + Up / Down", "Volume"),
         ("Ctrl + M", "Mute / unmute"),
-        ("Ctrl + S", "Shuffle"),
+        ("Ctrl + S", "Shuffle, or save tags and lyrics"),
         ("Ctrl + R", "Repeat"),
         ("Ctrl + D", "Favorite the playing track"),
         ("Ctrl + J", "Find the playing track"),

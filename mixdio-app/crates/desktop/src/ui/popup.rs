@@ -189,7 +189,16 @@ impl MusicApp {
 
     /// The menu of the entry that the arrow keys are at.
     pub(super) fn open_cursor_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.selection.cursor() else {
+        // When everything was selected at once, no entry is special. Take one that is in view.
+        let index = self.selection.cursor().or_else(|| {
+            let first = self.first_shown(window);
+            let rows = self.listed();
+            let selected = |index: &usize| self.selection.contains(&rows[*index]);
+            (first..rows.len())
+                .find(selected)
+                .or_else(|| (0..first).rev().find(selected))
+        });
+        let Some(index) = index else {
             return;
         };
         let Some(menu) = self.menu_of_entry(index) else {

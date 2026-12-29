@@ -69,7 +69,7 @@ impl MusicApp {
                 .position(|period| *period == self.listening_period),
             |this, index, _, _| {
                 this.listening_period = Period::ALL[index];
-                this.refresh_report();
+                this.refresh_page_facts();
             },
             self.studio_palette(),
             cx,

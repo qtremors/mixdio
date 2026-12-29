@@ -51,7 +51,7 @@ impl MusicApp {
             {
                 return self.render_empty(
                     "No tracks match your filters",
-                    "Change the duration or excluded folders in Music folders.",
+                    "Change the duration or the folders left out in Music folders.",
                     IconName::Folder,
                     None,
                     cx,
@@ -420,7 +420,7 @@ impl MusicApp {
             .px_5()
             .label("Add music folder")
             .icon(Icon::new(IconName::Plus))
-            .disabled(self.picking_folder || self.scanning)
+            .disabled(self.picking_file || self.scanning)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.pick_folder();
                 cx.notify();

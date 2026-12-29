@@ -332,7 +332,7 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
         .send(LibraryCommand::RestoreBackup(Box::new(
             mixdio_core::backup::Restore {
                 backup: *backup,
-                remap: None,
+                mapping: Default::default(),
                 preferences: false,
             },
         )))
@@ -566,4 +566,84 @@ fn a_library_that_cannot_be_opened_waits_for_a_decision() {
         .send(LibraryCommand::Recover(Recovery::StartEmpty))
         .unwrap();
     assert!(snapshot(&handle).songs.is_empty());
+}
+
+/// The next event that `pick` recognizes. Library errors end the test.
+fn wait_for<T>(
+    handle: &service::LibraryHandle,
+    mut pick: impl FnMut(LibraryEvent) -> Option<T>,
+) -> T {
+    loop {
+        let event = handle.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        if let LibraryEvent::Error(error) = &event {
+            panic!("{error}");
+        }
+        if let Some(found) = pick(event) {
+            return found;
+        }
+    }
+}
+
+#[test]
+fn tags_of_many_files_are_saved_together_and_reported() {
+    let temp = tempfile::tempdir().unwrap();
+    let (handle, root) = library_with(temp.path(), &["one.flac", "two.flac", "gone.flac"]);
+    let (songs, ..) = rescan(&handle);
+    std::fs::remove_file(root.join("gone.flac")).unwrap();
+    let patch = mixdio_core::metadata::BatchMetadataPatch {
+        genre: Some("Folk".into()),
+        ..Default::default()
+    };
+    // What was cancelled earlier does not stop this.
+    handle
+        .cancel
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let ids = songs.songs.iter().map(|song| song.id).collect();
+    send(
+        &handle,
+        LibraryCommand::ApplyBatchMetadata(ids, patch, None),
+    );
+    let total = wait_for(&handle, |event| match event {
+        LibraryEvent::FileProgress(progress) => Some(progress.total),
+        _ => None,
+    });
+    assert_eq!(total, 3);
+    let (message, warnings) = wait_for(&handle, |event| match event {
+        LibraryEvent::OperationFinished { message, warnings } => Some((message, warnings)),
+        _ => None,
+    });
+    assert_eq!(message, "Saved tags to 2 files, 1 warning.");
+    assert!(
+        warnings[0]
+            .ends_with("Cannot find gone.flac. It was moved, or its drive is not connected.")
+    );
+    let folk = snapshot(&handle);
+    let folk = folk.songs.iter().filter(|song| song.genre == "Folk");
+    assert_eq!(folk.count(), 2);
+}
+
+#[test]
+fn folders_that_are_not_there_are_refused_or_named() {
+    let temp = tempfile::tempdir().unwrap();
+    let (handle, root) = library_with(temp.path(), &["one.flac"]);
+    rescan(&handle);
+    let nowhere = temp.path().join("nowhere");
+    send(&handle, LibraryCommand::AddFolderAndScan(nowhere));
+    let reason = wait_for(&handle, |event| match event {
+        LibraryEvent::ScanFailed(reason) => Some(reason),
+        LibraryEvent::ScanStarted => panic!("scanned a folder that does not exist"),
+        _ => None,
+    });
+    assert!(reason.starts_with("Music folder does not exist"));
+
+    let missing = || {
+        send(&handle, LibraryCommand::FindFolders);
+        wait_for(&handle, |event| match event {
+            LibraryEvent::MissingFolders(missing) => Some(missing),
+            _ => None,
+        })
+    };
+    assert!(missing().is_empty());
+    std::fs::rename(&root, temp.path().join("elsewhere")).unwrap();
+    assert_eq!(missing(), [root]);
 }

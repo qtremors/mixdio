@@ -44,6 +44,7 @@ actions!(
         ScrollBottom,
         ActivateCollection,
         OpenMenu,
+        SaveDraft,
         FindCurrent,
         ShowShortcuts,
         Undo
@@ -71,6 +72,7 @@ pub(super) fn bind(cx: &mut App) {
         KeyBinding::new("escape", Escape, Some(ANYWHERE)),
         KeyBinding::new("f1", ShowShortcuts, Some(ANYWHERE)),
         KeyBinding::new("escape", Escape, Some(DIALOG)),
+        KeyBinding::new("ctrl-s", SaveDraft, Some(ANYWHERE)),
         KeyBinding::new("menu", OpenMenu, Some(LISTS)),
         KeyBinding::new("shift-f10", OpenMenu, Some(LISTS)),
         KeyBinding::new("ctrl-right", NextTrack, Some(LISTS)),

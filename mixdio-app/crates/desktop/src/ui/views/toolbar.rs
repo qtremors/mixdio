@@ -87,7 +87,7 @@ impl MusicApp {
                     .label("Add folder")
                     .accessibility_label("Add music folder")
                     .tooltip("Add music folder")
-                    .disabled(self.picking_folder || self.scanning)
+                    .disabled(self.picking_file || self.scanning)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.pick_folder();
                         cx.notify();

@@ -1,5 +1,23 @@
 # Mixdio Changelog
 
+## [0.2.8] - 2026-12-29
+
+- Made editing the tags of several files show its progress, with a button to cancel it. Everything else keeps working meanwhile; it had to wait until all files were saved before.
+- Saved tags and lyrics with Ctrl+S, and tags with Enter. The cursor stays where it was, and **Revert** drops unsaved changes.
+- Named the track on the pages that edit its tags and lyrics.
+- Showed failed saves of lyrics as errors. They appeared in green.
+- Made Enter submit the fields for folders and for the shortest length. A path that cannot be added stays in its field, with the reason beside it, and may be written in quotes or start with `~`.
+- Marked music folders that cannot be found, and offered to relocate them with a folder picker.
+- Restored backups from other computers and systems with a suggested place for every folder, and showed how many tracks were found before anything is restored. Backups can hold up to 128 MB, and one with much artwork no longer refuses to be restored.
+- Listed the warnings of the last scan under **Music folders**, and let their notice be closed.
+- Kept the output open between tracks while the chosen device is not connected. It was opened again for every track. The settings now say that the device is missing.
+- Looked for output devices in the background, and only when they are shown.
+- Played directly to 24-bit and 8-bit devices on Linux.
+- Said in plain words that a file was moved or its drive is not connected.
+- Made search faster in large libraries, and showed how many tracks the artists and albums it finds have.
+- Opened the menu of a selection made with Ctrl+A by keyboard.
+- Split reading and writing of backups, work on many files, rows, searches, and outputs into smaller files.
+
 ## [0.2.7] - 2026-12-29
 
 - Made scrolling through long lists smoother. Each step takes the interface a third less time, because only the list is drawn again, not the sidebar, the dock, and the side panel, and because its rows are lighter.

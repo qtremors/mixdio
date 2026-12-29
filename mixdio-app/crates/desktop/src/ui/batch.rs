@@ -196,7 +196,7 @@ impl MusicApp {
         cx.notify();
     }
 
-    fn save_batch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn save_batch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.batch_editor else {
             return;
         };

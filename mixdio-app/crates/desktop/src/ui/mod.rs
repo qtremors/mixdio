@@ -11,9 +11,13 @@ mod batch;
 mod browsing;
 mod columns;
 mod covers;
+#[cfg(any(windows, target_os = "linux"))]
+mod devices;
 mod dialogs;
+mod drafts;
 mod dragging;
 mod file_tasks;
+mod folders;
 mod glide;
 mod inputs;
 mod keys;
@@ -38,6 +42,7 @@ mod timer;
 mod typing;
 mod undo;
 mod views;
+mod warnings;
 mod window_state;
 
 use actions::{Act, Place, Target};
@@ -65,7 +70,7 @@ use mixdio_core::{
     model::{Snapshot, Song, count_label, duration_label, grouped, total_label},
     playback::{self as audio, AudioCommand, AudioEvent, AudioHandle},
     queue::Queue,
-    service::{self, LibraryCommand, LibraryEvent, LibraryHandle},
+    service::{self, FileProgress, LibraryCommand, LibraryEvent, LibraryHandle, Task},
     settings::{AppPaths, Preferences, RepeatMode},
     signal::{self, Signal},
     views::{Column, Layout, PageView, SortKey, ViewKind},
@@ -162,7 +167,7 @@ struct MusicApp {
     file_tx: signal::Sender<(file_tasks::FileTask, Option<PathBuf>)>,
     file_rx: mpsc::Receiver<(file_tasks::FileTask, Option<PathBuf>)>,
     picking_file: bool,
-    minimum_duration: Entity<InputState>,
+    folders: folders::Folders,
     sleep_timer: Option<mixdio_core::sleep_timer::SleepTimer>,
     timer_finish_track: bool,
     timer_fade: bool,
@@ -175,12 +180,10 @@ struct MusicApp {
     audio: AudioHandle,
     signal_path: Option<audio::SignalPath>,
     #[cfg(any(windows, target_os = "linux"))]
-    output_devices: Vec<audio::output::OutputDeviceInfo>,
+    devices: devices::Devices,
     settings_tab: SettingsTab,
-    rg_progress: Option<(usize, usize, String)>,
-    folder_rx: mpsc::Receiver<Option<PathBuf>>,
-    folder_tx: signal::Sender<Option<PathBuf>>,
-    picking_folder: bool,
+    /// Work on many music files, while there is some.
+    file_work: Option<FileProgress>,
     tracker: mixdio_core::listening::Tracker,
     listening_period: mixdio_core::listening::Period,
     listening_report: Option<Arc<mixdio_core::listening::Report>>,
@@ -214,8 +217,6 @@ struct MusicApp {
     playlist_name: Entity<InputState>,
     smart_name: Entity<InputState>,
     smart_query: Entity<InputState>,
-    folder_path: Entity<InputState>,
-    relocate_path: Entity<InputState>,
     seek: Entity<SliderState>,
     volume: Entity<SliderState>,
     focus: FocusHandle,
@@ -240,7 +241,7 @@ struct MusicApp {
     status_error: Option<String>,
     /// The library could not be opened, so nothing in it can be shown or saved.
     library_failed: Option<views::LibraryFailure>,
-    warnings: Vec<String>,
+    warnings: warnings::Warnings,
     metadata_error: Option<String>,
     lyric_error: Option<String>,
     overlay: Option<Overlay>,

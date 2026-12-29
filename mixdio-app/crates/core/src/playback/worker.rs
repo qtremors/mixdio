@@ -58,13 +58,10 @@ enum LoadError {
 }
 
 fn why_unplayable(path: &Path, error: &anyhow::Error) -> String {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    let name = name.to_string_lossy();
-    if path.exists() {
-        format!("Cannot play {name}: {error:#}")
-    } else {
-        format!("Cannot find {name}. It was moved, or its drive is not connected.")
-    }
+    crate::file_io::missing(path).unwrap_or_else(|| {
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        format!("Cannot play {}: {error:#}", name.to_string_lossy())
+    })
 }
 
 fn safe_gain(gain: f32) -> f32 {

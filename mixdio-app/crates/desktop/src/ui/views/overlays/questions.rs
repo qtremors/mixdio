@@ -6,12 +6,6 @@
 use super::*;
 
 impl MusicApp {
-    fn forget_drafts(&mut self) {
-        self.metadata = None;
-        self.lyric_editor = None;
-        self.batch_editor = None;
-    }
-
     pub(super) fn clear_listening_dialog(&self, cx: &mut Context<Self>) -> Dialog {
         Dialog::question(
             "Clear listening history?",
@@ -76,19 +70,37 @@ impl MusicApp {
     }
 
     pub(super) fn relocate_folder_dialog(&self, cx: &mut Context<Self>) -> Dialog {
-        let empty = self.relocate_path.read(cx).value().trim().is_empty();
+        let empty = self.folders.new_place.read(cx).value().trim().is_empty();
         Dialog::new()
             .child(dialog_title("Relocate music folder"))
             .child(hint(
                 "Choose the new location for this folder. Tracks found at matching relative paths keep their playlists and favorites.",
                 cx,
             ))
-            .child(inputs::field(&self.relocate_path))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(inputs::field(&self.folders.new_place).flex_1())
+                    .child(
+                        Button::new("choose-new-place")
+                            .small()
+                            .rounded_full()
+                            .label("Choose…")
+                            .disabled(self.picking_file)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.pick_file(file_tasks::FileTask::NewPlace);
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .children(self.folder_problem(cx))
             .action(
                 confirm(
                     "Save and scan",
                     false,
-                    |this, window, cx| this.submit_relocate_folder(window, cx),
+                    |this, _, cx| this.submit_new_place(cx),
                     cx,
                 )
                 .disabled(self.scanning || empty),

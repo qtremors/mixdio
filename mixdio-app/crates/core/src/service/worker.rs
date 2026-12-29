@@ -118,6 +118,7 @@ fn can_interrupt(command: &Command) -> bool {
             | Command::ListeningReport(_)
             | Command::ClearListening
             | Command::CheckUp
+            | Command::FindFolders
             | Command::ReadLyrics(_)
             | Command::ReadSong(_)
             | Command::ReadMetadata(_)
@@ -236,6 +237,11 @@ impl Worker {
             Command::CheckUp => {
                 self.tell(Event::CheckUp(crate::checkup::summary(&self.current.songs)))?;
             }
+            Command::FindFolders => {
+                let roots = self.current.roots.iter();
+                let missing = roots.filter(|root| !root.is_dir()).cloned().collect();
+                self.tell(Event::MissingFolders(missing))?;
+            }
             Command::ReadSong(id) => match self.library.get_song(id) {
                 Ok(Some(song)) => self.tell(Event::SongRead(Box::new(song)))?,
                 // The next snapshot shows that it is gone.
@@ -255,6 +261,9 @@ impl Worker {
                 song_ids,
                 album_mode,
             } => self.scan_replay_gain(&song_ids, album_mode)?,
+            Command::ApplyBatchMetadata(songs, patch, release) => {
+                self.save_tags_together(&songs, patch, release.as_ref())?;
+            }
             command if operations::handles(&command) => self.operate(&command)?,
             command => {
                 let change = change_of(&command);
@@ -283,7 +292,7 @@ impl Worker {
 
     fn scan_after(&mut self, folders_changed: Result<()>) -> Result<()> {
         if let Err(error) = folders_changed {
-            return self.fail(&error);
+            return self.tell(Event::ScanFailed(format!("{error:#}")));
         }
         self.watch.forget_settings(&Change::Everything);
         self.show(&Change::Everything)?;

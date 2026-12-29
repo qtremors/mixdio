@@ -3,9 +3,13 @@
 
 //! Measures loudness and writes ReplayGain tags.
 
-use super::{LibraryEvent as Event, worker::Worker};
+use super::{
+    LibraryEvent as Event,
+    work::{Tally, Task},
+    worker::Worker,
+};
 use crate::{
-    model::{Song, count_label, warning_suffix},
+    model::Song,
     playback::replaygain::{ReplayGainResult, scan_group, write_replaygain_tags},
     scanner,
     snapshot::Change,
@@ -13,39 +17,10 @@ use crate::{
 use anyhow::{Context, Result, anyhow};
 use std::{
     collections::{BTreeMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, atomic::Ordering, mpsc},
     time::Duration,
 };
-
-const MAX_WARNINGS: usize = 20;
-
-struct Measuring {
-    done: usize,
-    total: usize,
-    updated: usize,
-    warnings: Vec<String>,
-}
-
-impl Measuring {
-    fn progress(&self, file: &Path) -> Event {
-        Event::ReplayGainProgress {
-            done: self.done,
-            total: self.total,
-            current: file
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-        }
-    }
-
-    fn warn(&mut self, warning: String) {
-        if self.warnings.len() < MAX_WARNINGS {
-            self.warnings.push(warning);
-        }
-    }
-}
 
 /// Files measured together: albums, or each track alone.
 fn groups(songs: &[Arc<Song>], by_album: bool) -> Vec<Vec<PathBuf>> {
@@ -79,50 +54,38 @@ impl Worker {
         songs.retain(|song| {
             !song.is_cue_track() && (wanted.is_empty() || wanted.contains(&song.id))
         });
-        let mut measuring = Measuring {
-            done: 0,
-            total: songs.len(),
-            updated: 0,
-            warnings: Vec::new(),
-        };
+        let mut tally = Tally::new(Task::Loudness, songs.len());
         for group in groups(&songs, by_album) {
             if self.cancel.load(Ordering::Relaxed) {
                 break;
             }
-            if let Some(first) = group.first() {
-                self.tell(measuring.progress(first))?;
+            if let Some(report) = group.first().and_then(|file| tally.report(file)) {
+                self.tell(report)?;
             }
             let count = group.len();
             match self.measure_group(group) {
                 Ok(results) => {
                     for result in results {
-                        measuring.done += 1;
+                        tally.done += 1;
                         match self.tag(&result) {
-                            Ok(()) => measuring.updated += 1,
+                            Ok(()) => tally.updated += 1,
                             Err(error) => {
-                                measuring.warn(format!("{}: {error:#}", result.path.display()));
+                                tally.warn(format!("{}: {error:#}", result.path.display()));
                             }
                         }
-                        self.tell(measuring.progress(&result.path))?;
+                        if let Some(report) = tally.report(&result.path) {
+                            self.tell(report)?;
+                        }
                     }
                 }
                 Err(error) => {
-                    measuring.done += count;
-                    measuring.warn(format!("{error:#}"));
+                    tally.done += count;
+                    tally.warn(format!("{error:#}"));
                 }
             }
         }
         self.watch.ignore_own_changes();
-        let updated = count_label(measuring.updated, "track");
-        let suffix = warning_suffix(measuring.warnings.len());
-        Ok(Event::OperationFinished {
-            message: if self.cancel.load(Ordering::Relaxed) {
-                format!("ReplayGain cancelled: {updated} updated{suffix}.")
-            } else {
-                format!("ReplayGain scanned: {updated} updated{suffix}.")
-            },
-            warnings: measuring.warnings,
-        })
+        Ok(tally.finish(self.cancel.load(Ordering::Relaxed)))
     }
 
     /// Listening through an album takes a while, so do it beside other work.

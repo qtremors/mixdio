@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 use mixdio_core::{
-    backup::{self, Restore},
+    backup::{self, Mapping, Restore},
     browsing::{self, BrowsePage, BrowseRow},
     library::Library,
     model::Song,
@@ -57,7 +57,7 @@ fn backup_remaps_paths_preserves_duplicate_order_and_merges_curation() {
     target.create_playlist("Existing").unwrap();
     let request = Restore {
         backup: document,
-        remap: Some((old, new)),
+        mapping: Mapping::new([(old, new)]),
         preferences: false,
     };
     let warnings = backup::restore(&mut target, &paths, &request).unwrap();
@@ -118,7 +118,7 @@ fn invalid_archive_and_zero_matches_leave_library_intact() {
             &paths,
             &Restore {
                 backup: doc,
-                remap: None,
+                mapping: Default::default(),
                 preferences: false
             }
         )
@@ -214,7 +214,7 @@ fn backup_restores_custom_artwork_and_maps_path_preferences() {
     target.create_playlist("Existing").unwrap();
     let mut request = Restore {
         backup: document,
-        remap: Some((old, new.clone())),
+        mapping: Mapping::new([(old, new.clone())]),
         preferences: true,
     };
     backup::restore(&mut target, &paths, &request).unwrap();
@@ -253,11 +253,11 @@ fn backup_handles_missing_cover_cross_os_paths_and_legacy_byte_arrays() {
             playlists: vec![],
             artwork: vec![],
         },
-        remap: Some((old_win, new_unix.clone())),
+        mapping: Mapping::new([(old_win, new_unix.clone())]),
         preferences: false,
     };
     assert_eq!(
-        request.path(std::path::Path::new(
+        request.mapping.path(std::path::Path::new(
             r"c:\users\alice\music\Rock\track.flac"
         )),
         new_unix.join("Rock").join("track.flac")

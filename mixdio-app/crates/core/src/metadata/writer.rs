@@ -203,7 +203,7 @@ pub fn save(document: &MetadataDocument) -> Result<()> {
 }
 
 /// Write tags into a copy beside the music file, and read it back to check that the audio is intact.
-fn write_copy(
+pub(super) fn write_copy(
     path: &std::path::Path,
     file: &TaggedFile,
     tag: &Tag,
@@ -255,7 +255,7 @@ fn write_copy(
 }
 
 /// Put a checked copy in the place of the music file, unless something else changed that meanwhile.
-fn replace(
+pub(super) fn replace(
     path: &std::path::Path,
     temporary: tempfile::NamedTempFile,
     stamp: (u64, u64, u64),
@@ -267,89 +267,4 @@ fn replace(
     temporary.as_file().sync_all()?;
     temporary.persist(path).map_err(|e| e.error).context("Cannot replace the music file. Stop playback and check folder permissions; original file was kept")?;
     Ok(())
-}
-
-/// Apply shared tag edits to a single local audio file without touching unedited fields or track numbers.
-pub fn apply_batch_patch(
-    path: &std::path::Path,
-    patch: &BatchMetadataPatch,
-    covers: &std::path::Path,
-) -> Result<()> {
-    if patch.is_empty() {
-        return Ok(());
-    }
-    ensure!(
-        !std::fs::symlink_metadata(path)?.file_type().is_symlink(),
-        "Symbolic links are not edited in place"
-    );
-    ensure!(
-        !std::fs::metadata(path)?.permissions().readonly(),
-        "The music file is read-only"
-    );
-    let stamp = fingerprint(path);
-    let file = lofty::read_from_path(path)?;
-    let mut tag = editing_tag(&file);
-    let tag_type = tag.tag_type();
-
-    let updates: [(ItemKey, Option<&String>, bool); 8] = [
-        (ItemKey::TrackArtist, patch.artist.as_ref(), false),
-        (ItemKey::AlbumTitle, patch.album.as_ref(), false),
-        (ItemKey::AlbumArtist, patch.album_artist.as_ref(), false),
-        (ItemKey::Genre, patch.genre.as_ref(), false),
-        (ItemKey::Composer, patch.composer.as_ref(), false),
-        (ItemKey::RecordingDate, patch.year.as_ref(), false),
-        (ItemKey::DiscNumber, patch.disc.as_ref(), true),
-        (ItemKey::DiscTotal, patch.disc_total.as_ref(), true),
-    ];
-    for (key, value, numeric) in updates {
-        let Some(raw) = value else { continue };
-        ensure!(!raw.contains('\0'), "Tag contains a null character");
-        let val = if numeric { raw.trim() } else { raw.as_str() };
-        if numeric && !val.is_empty() {
-            val.parse::<u32>()
-                .with_context(|| format!("{} must be a whole number", label(key)))?;
-        }
-        tag.remove_key(key);
-        if !val.is_empty() && key.map_key(tag_type).is_some() {
-            tag.insert_text(key, val.to_owned());
-        }
-    }
-
-    if let Some(cover_path) = &patch.cover_path {
-        let artwork = super::load_artwork(cover_path, covers)?;
-        let mut picture = artwork.picture;
-        if tag_type == TagType::Mp4Ilst {
-            picture.set_pic_type(PictureType::Other);
-            picture.set_description(None);
-        }
-        while tag.picture_count() > 0 {
-            tag.remove_picture(0);
-        }
-        tag.push_picture(picture);
-    }
-
-    let (temporary, verified) = write_copy(path, &file, &tag)?;
-    let written = verified.tag(tag_type);
-    ensure!(
-        written.is_some() || tag.is_empty(),
-        "Edited tags could not be read back; original file was kept"
-    );
-    // Numbers may gain or lose zeros in front, and a total without its number is stored beside a 0.
-    let plain = |text: &str| match text.trim().parse::<u64>() {
-        Ok(0) => None,
-        Ok(number) => Some(number.to_string()),
-        Err(_) => Some(text.to_owned()),
-    };
-    for (key, value, _) in updates {
-        if value.is_none() || key.map_key(tag_type).is_none() {
-            continue;
-        }
-        let stored = written.and_then(|written| written.get_string(key));
-        ensure!(
-            stored.and_then(plain) == tag.get_string(key).and_then(plain),
-            "{} did not round trip in this file format; original file was kept",
-            label(key)
-        );
-    }
-    replace(path, temporary, stamp)
 }
