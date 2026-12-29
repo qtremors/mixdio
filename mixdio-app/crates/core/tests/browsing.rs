@@ -182,7 +182,7 @@ fn home_shelves_rank_whole_albums_and_keep_album_artists_distinct() {
     // Three albums, two of them played, and three artists.
     assert_eq!(
         sections.iter().map(|s| s.title).collect::<Vec<_>>(),
-        ["Recently added", "In your rotation", "Your artists"]
+        ["Recently added", "Most played", "Top artists"]
     );
     assert_eq!(
         sections[2].rows.iter().map(group_title).collect::<Vec<_>>(),
@@ -242,16 +242,16 @@ fn home_shelves_are_bounded_and_do_not_fabricate_content() {
         [
             ("Recently added", 20),
             ("Picked for today", 20),
-            ("In your rotation", 20),
-            ("Your artists", 1),
-            ("Made by you", 1),
+            ("Most played", 20),
+            ("Top artists", 1),
+            ("Playlists", 1),
         ]
     );
     assert!(matches!(
         &sections[4].rows[0],
         BrowseRow::Group {
             page: BrowsePage::Playlist(9),
-            cover: None,
+            cover: Some(_),
             ..
         }
     ));

@@ -29,6 +29,9 @@ struct Shared {
     changed: Option<Instant>,
     /// Changes before this are our own.
     ignore_until: Option<Instant>,
+    /// Newly created directories to add watches for on Linux.
+    #[cfg(target_os = "linux")]
+    new_dirs: Vec<PathBuf>,
 }
 
 type State = Arc<Mutex<Shared>>;
@@ -67,7 +70,9 @@ fn dir_identity(path: &Path) -> Option<DirIdentity> {
 }
 
 fn is_relevant(path: &Path, excluded: &[PathBuf]) -> bool {
-    if excluded.iter().any(|folder| path_starts_with(path, folder)) {
+    if crate::trash::is_inside_trash(path)
+        || excluded.iter().any(|folder| path_starts_with(path, folder))
+    {
         return false;
     }
     if let Some(name) = path.file_name().and_then(|name| name.to_str())
@@ -89,6 +94,54 @@ fn is_relevant(path: &Path, excluded: &[PathBuf]) -> bool {
         });
     // Folders, and what was deleted, may have held any of these.
     lyrics_or_picture || path.is_dir() || !path.exists()
+}
+
+fn is_watch_limit(error: &notify::Error) -> bool {
+    match &error.kind {
+        notify::ErrorKind::MaxFilesWatch => true,
+        notify::ErrorKind::Io(io) => io.raw_os_error() == Some(28),
+        _ => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn watch_directory_tree(
+    watcher: &mut RecommendedWatcher,
+    base: &Path,
+    excluded: &[PathBuf],
+    watched: &mut Vec<PathBuf>,
+) -> std::result::Result<(), notify::Error> {
+    let entries = walkdir::WalkDir::new(base)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() > 0 && crate::trash::is_trash_dir_name(entry.file_name()) {
+                return false;
+            }
+            !excluded
+                .iter()
+                .any(|folder| path_starts_with(entry.path(), folder))
+        });
+    for entry in entries {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        if !entry.file_type().is_dir() {
+            continue;
+        }
+        let dir = entry.into_path();
+        if watched.contains(&dir) {
+            continue;
+        }
+        match watcher.watch(&dir, RecursiveMode::NonRecursive) {
+            Ok(()) => watched.push(dir),
+            Err(error) if is_watch_limit(&error) || dir == base => return Err(error),
+            Err(error) => {
+                log::warn!("Could not watch {}: {error}", dir.display());
+            }
+        }
+    }
+    Ok(())
 }
 
 struct Retry {
@@ -120,9 +173,14 @@ pub(super) struct Watch {
     outdated: bool,
     roots: Vec<PathBuf>,
     watched: HashMap<PathBuf, DirIdentity>,
+    #[cfg(target_os = "linux")]
+    watched_dirs: HashMap<PathBuf, Vec<PathBuf>>,
     retries: HashMap<PathBuf, Retry>,
+    /// Roots that hit the system watch limit; do not retry until roots or exclusions change.
+    exhausted: HashSet<PathBuf>,
     /// Watched folders that disappeared. Their return is a change.
     lost: HashSet<PathBuf>,
+    /// Nothing while it is not known what the folders hold now.
     last_scan: Option<Instant>,
 }
 
@@ -146,9 +204,23 @@ impl Watch {
                 };
                 let relevant = event.paths.is_empty()
                     || event.paths.iter().any(|path| is_relevant(path, &excluded));
-                if relevant && lock(&shared).changed.replace(Instant::now()).is_none() {
-                    // The library's thread sleeps until something happens.
-                    let _ = commands.send(LibraryCommand::FoldersChanged);
+                if relevant {
+                    let mut state = lock(&shared);
+                    #[cfg(target_os = "linux")]
+                    if matches!(event.kind, notify::EventKind::Create(_)) {
+                        for path in &event.paths {
+                            if state.new_dirs.len() < 64
+                                && is_relevant(path, &excluded)
+                                && path.is_dir()
+                            {
+                                state.new_dirs.push(path.clone());
+                            }
+                        }
+                    }
+                    if state.changed.replace(Instant::now()).is_none() {
+                        // The library's thread sleeps until something happens.
+                        let _ = commands.send(LibraryCommand::FoldersChanged);
+                    }
                 }
             }
             Err(error) => {
@@ -169,7 +241,10 @@ impl Watch {
             outdated: true,
             roots: Vec::new(),
             watched: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            watched_dirs: HashMap::new(),
             retries: HashMap::new(),
+            exhausted: HashSet::new(),
             lost: HashSet::new(),
             last_scan: None,
         }
@@ -224,12 +299,56 @@ impl Watch {
             .map(|next| next.saturating_duration_since(now))
     }
 
+    fn unwatch_root(&mut self, root: &Path) {
+        let Some(watcher) = &mut self.watcher else {
+            return;
+        };
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(dirs) = self.watched_dirs.remove(root) {
+                for dir in dirs {
+                    let _ = watcher.unwatch(&dir);
+                }
+            } else {
+                let _ = watcher.unwatch(root);
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = watcher.unwatch(root);
+        }
+    }
+
     fn read_settings(&mut self, library: &Library) {
-        match library.watch_config() {
-            Ok((roots, enabled, excluded)) => {
-                self.roots = if enabled { roots } else { Vec::new() };
-                lock(&self.state).excluded = excluded;
+        match library.scan_config() {
+            Ok((roots, preferences)) => {
+                let new_roots = if preferences.watch_folders {
+                    roots
+                } else {
+                    self.last_scan = None;
+                    Vec::new()
+                };
+                let roots_changed = self.roots != new_roots;
+                self.roots = new_roots;
+                let excluded_changed = {
+                    let mut state = lock(&self.state);
+                    let changed = state.excluded != preferences.excluded_folders;
+                    state.excluded = preferences.excluded_folders;
+                    changed
+                };
+                if roots_changed || excluded_changed {
+                    self.exhausted.clear();
+                }
+                #[cfg(target_os = "linux")]
+                if excluded_changed {
+                    let current: Vec<_> = self.watched.keys().cloned().collect();
+                    for root in current {
+                        self.unwatch_root(&root);
+                        self.watched.remove(&root);
+                    }
+                }
                 self.retries.retain(|root, _| self.roots.contains(root));
+                self.exhausted.retain(|root| self.roots.contains(root));
                 self.lost.retain(|root| self.roots.contains(root));
                 self.outdated = false;
             }
@@ -245,9 +364,9 @@ impl Watch {
         if self.outdated {
             self.read_settings(library);
         }
-        let Some(watcher) = &mut self.watcher else {
+        if self.watcher.is_none() {
             return;
-        };
+        }
         // Watching ends when a folder disappears, even if another one takes its place.
         let ended: Vec<_> = self
             .watched
@@ -258,15 +377,53 @@ impl Watch {
             .map(|(root, _)| root.clone())
             .collect();
         for root in ended {
-            let _ = watcher.unwatch(&root);
+            self.unwatch_root(&root);
             self.watched.remove(&root);
             if self.roots.contains(&root) {
                 self.lost.insert(root);
             }
         }
-        for root in &self.roots {
+        #[cfg(target_os = "linux")]
+        let excluded = lock(&self.state).excluded.clone();
+        #[cfg(target_os = "linux")]
+        {
+            let new_dirs = std::mem::take(&mut lock(&self.state).new_dirs);
+            for dir in new_dirs {
+                let Some(owner) = self
+                    .roots
+                    .iter()
+                    .find(|root| {
+                        self.watched.contains_key(*root)
+                            && !self.exhausted.contains(*root)
+                            && path_starts_with(&dir, root)
+                    })
+                    .cloned()
+                else {
+                    continue;
+                };
+                let Some(watcher) = &mut self.watcher else {
+                    break;
+                };
+                let dirs = self.watched_dirs.entry(owner.clone()).or_default();
+                if let Err(error) = watch_directory_tree(watcher, &dir, &excluded, dirs)
+                    && is_watch_limit(&error)
+                {
+                    let message = format!(
+                        "Could not watch {}: system folder watch limit reached. New files will be found when you rescan.",
+                        owner.display()
+                    );
+                    let _ = self.events.send(LibraryEvent::Warning(message));
+                    self.exhausted.insert(owner);
+                }
+            }
+        }
+        let roots = self.roots.clone();
+        for root in &roots {
             let waits = |retry: &Retry| Instant::now() < retry.next;
-            if self.watched.contains_key(root) || self.retries.get(root).is_some_and(waits) {
+            if self.watched.contains_key(root)
+                || self.exhausted.contains(root)
+                || self.retries.get(root).is_some_and(waits)
+            {
                 continue;
             }
             let Some(identity) = dir_identity(root) else {
@@ -276,13 +433,48 @@ impl Watch {
                     .postpone();
                 continue;
             };
-            match watcher.watch(root, RecursiveMode::Recursive) {
+            let result = {
+                let Some(watcher) = &mut self.watcher else {
+                    break;
+                };
+                #[cfg(target_os = "linux")]
+                {
+                    let mut dirs = Vec::new();
+                    match watch_directory_tree(watcher, root, &excluded, &mut dirs) {
+                        Ok(()) => {
+                            self.watched_dirs.insert(root.clone(), dirs);
+                            Ok(())
+                        }
+                        Err(error) => {
+                            for dir in dirs {
+                                let _ = watcher.unwatch(&dir);
+                            }
+                            Err(error)
+                        }
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    watcher.watch(root, RecursiveMode::Recursive)
+                }
+            };
+            match result {
                 Ok(()) => {
                     self.watched.insert(root.clone(), identity);
                     let returned = self.retries.remove(root).is_some() | self.lost.remove(root);
-                    if returned && self.last_scan.is_some() {
+                    // Music may have changed while the app was closed or was not to watch.
+                    if returned || self.last_scan.is_none() {
                         lock(&self.state).changed = Some(Instant::now());
                     }
+                }
+                Err(error) if is_watch_limit(&error) => {
+                    self.retries.remove(root);
+                    self.exhausted.insert(root.clone());
+                    let message = format!(
+                        "Could not watch {}: system folder watch limit reached. New files will be found when you rescan.",
+                        root.display()
+                    );
+                    let _ = self.events.send(LibraryEvent::Warning(message));
                 }
                 Err(error) => {
                     let retry = self.retries.entry(root.clone()).or_insert_with(Retry::new);

@@ -16,7 +16,7 @@ pub fn read(song_id: i64, path: &Path, covers: &Path) -> Result<MetadataDocument
         "Edit the original music file rather than a symbolic link"
     );
     let before = fingerprint(path);
-    let file = lofty::read_from_path(path).context("Cannot open metadata")?;
+    let file = open(path).context("Cannot open metadata")?;
     let tag = editing_tag(&file);
     let mut fields = Vec::new();
     for (name, _) in COMMON {

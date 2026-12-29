@@ -1,5 +1,49 @@
 # Mixdio Changelog
 
+## [0.3.0] - 2026-12-30
+
+- Brought over the library of Tremors Music, the app's earlier name: folders, tracks, playlists, favorites, play counts, settings, and the queue. The Windows installer finds the earlier app, keeps its choices, and offers to replace it.
+- Drew covers for playlists, mixes, and albums that have none. **Choose a cover…** in their menu offers twelve styles with endless variations, or a picture of your own.
+- Put covers of playlists together from one to nine of their albums, in six arrangements and any order. They follow when the playlist changes, and look the same on every page and in the sidebar. Backups keep every choice.
+- Gave the Windows installer and uninstaller the look of the app, in fewer steps, and let the uninstaller forget the library too if asked.
+- Added a `.deb` package for Linux, and to the archive a script that installs Mixdio for one user, with its menu entry and icon.
+- Added **Settings → About** with the version, the license, the licenses of everything included, and the details that help with a report.
+- Found music that was added, changed, or removed while Mixdio was closed when it starts, without a word if nothing changed.
+- Read files whose name ends in the wrong format by what they contain, and kept tracks whose tags are damaged. Both were left out of the library. Tags of `.oga` files are read and edited too.
+- Counted removed tracks in the result of a scan.
+- Made the whole of every text field react to a click. Above and below the text, a click marked the field but typing had no effect.
+- Let **Reset all sound settings** be undone.
+- Gave the titles on the page of an album more room: its cover and format are shown once at the top, not again in every row.
+- Said in plain words what happens to the sound in the signal path, and showed `>=` in the examples of rules the way it is typed.
+- Fixed double spaces in lyrics that are timed by word.
+- Made the icon sharp at every size, and the window title say Mixdio.
+- Gave scanning, measuring loudness, saving tags, and moving files a panel of a fixed size, with a progress bar, a count, and the file at hand. **Cancel** stays in one place; it used to move with the length of every file name.
+- Stopped measuring loudness as soon as it is cancelled, not after the track at hand.
+- Kept buttons in place while the label beside them changes, such as **Save** and **Saving…**, and while the number of selected tracks grows.
+- Offered examples of rules on the search page, each one click away.
+- Replaced slogans on Home, Search, and empty pages with text that says what is there or what to do.
+- Shortened the hint of the search field, and renamed the page **DSP & EQ** to **Equalizer**.
+- Kept messages of the system out of the local log, so that it shows what matters.
+- Kept the folder names of the computer that builds Mixdio out of the program.
+- Wrote the website anew, with a tour of the player, and lyrics, a search, and playlist covers to try.
+- Gave buttons, fields, and choices one height wherever they stand side by side, and lined up text, icons, covers, and buttons on every page and in every dialog. In the small sidebar, the logo now stands above the icons.
+- Kept every icon of the sidebar in its place when the names come and go.
+- Let everything light up smoothly under the pointer, and at once. Rows and covers changed color abruptly, and some buttons not at all.
+- Drew new sliders with a knob that is easy to take hold of. Volume and the position in the track show theirs under the pointer. Balance, preamp, speed, and the bands of the equalizer fill from their neutral place.
+- Made scrolling with the wheel flow from step to step, and let covers fade in when they are read.
+- Opened pages without a pause, and slid the mark of a chosen tab to its new place.
+- Faded what scrolls below the player, which stood out beneath its edge.
+- Kept a track paused when its position is changed right after Mixdio opens. It started to play.
+- Kept the buttons of long dialogs in view while their content scrolls, and moved those for saving tags and lyrics to the top of their page.
+- Quieted the hearts and menus in lists until the pointer is on their row.
+- Kept lines of lyrics from wrapping differently when they are sung.
+- Showed pages without content alike, in the same place.
+- Named the kinds of pictures in tags in words.
+- Said in plain words that a sound output does not work. The details are in the log.
+- Hid the hint of a button once it is pressed. It could stay where the button had been.
+- Folded the groups in the sidebar by keyboard, and showed the focus on red buttons.
+- Pointed every link at the new home of the project, `qtremors/mixdio`, and left its source code out of the downloads. GitHub offers it for every version.
+
 ## [0.2.9] - 2026-12-29
 
 - Fixed the daily safety copy of the library on Windows. It was never written there.

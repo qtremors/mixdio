@@ -3,7 +3,7 @@
 
 //! The cache of cover pictures, and what the interface makes of them.
 
-use crate::{file_io, model::Song, picture, playback::holding::Holder};
+use crate::{collage, drawing::Drawing, file_io, model::Song, picture, playback::holding::Holder};
 use anyhow::{Context, Result};
 use std::{
     borrow::Borrow,
@@ -24,7 +24,7 @@ pub(super) fn is_cached(path: &Path) -> bool {
 
 /// Store a picture for display and return where it is.
 pub(crate) fn cache_cover(bytes: &[u8], covers: &Path) -> Result<PathBuf> {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let mut hash = crate::text::StableHasher::new();
     bytes.hash(&mut hash);
     let hash = hash.finish();
     let target = covers.join(format!("{hash:016x}.png"));
@@ -89,9 +89,20 @@ pub struct CoverPixels {
     pub pixels: Vec<u8>,
 }
 
+/// Read the picture a path stands for, draw it, or put it together.
+fn open(path: &Path, edge: u32) -> Result<image::DynamicImage> {
+    if let Some(drawing) = Drawing::from_path(path) {
+        return Ok(drawing.paint(edge).into());
+    }
+    if let Some(collage) = collage::paint(path, edge) {
+        return Ok(collage.into());
+    }
+    picture::open(path).with_context(|| format!("Cannot decode {}", path.display()))
+}
+
 /// Decode a cached cover no larger than `edge` pixels per side.
 pub fn load_cover_bgra(path: &Path, edge: u32) -> Result<CoverPixels> {
-    let image = picture::open(path).with_context(|| format!("Cannot decode {}", path.display()))?;
+    let image = open(path, edge)?;
     let image = if image.width() > edge || image.height() > edge {
         image.thumbnail(edge, edge)
     } else {
@@ -113,7 +124,7 @@ pub fn load_cover_bgra(path: &Path, edge: u32) -> Result<CoverPixels> {
 /// Extract a harmonious dominant accent color `(h, s, l)` (all in `0.0..=1.0`) from album artwork.
 /// Uses a fast 24×24 downsample and saturation-weighted 24-bin hue clustering.
 pub fn extract_cover_hsl(path: &Path) -> Option<(f32, f32, f32)> {
-    let img = picture::open(path).ok()?;
+    let img = open(path, 48).ok()?;
     let small = img
         .resize_exact(24, 24, image::imageops::FilterType::Nearest)
         .to_rgb8();

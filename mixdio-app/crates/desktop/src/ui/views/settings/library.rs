@@ -16,8 +16,14 @@ impl MusicApp {
         )
         .child(setting(
             "Watch music folders",
-            "Notice new, changed, and removed files as they happen",
-            preference("watch-toggle", self.preferences.watch_folders, |preferences| &mut preferences.watch_folders, cx),
+            "Notice new, changed, and removed files at every start and as it happens",
+            preference(
+                "watch-toggle",
+                "Watch music folders",
+                self.preferences.watch_folders,
+                |preferences| &mut preferences.watch_folders,
+                cx,
+            ),
             cx,
         ))
         .child(divider(palette))
@@ -25,8 +31,6 @@ impl MusicApp {
             "Manage music folders",
             "Add or move folders, and leave out short tracks",
             Button::new("goto-folders")
-                .small()
-                .rounded_full()
                 .label("Open Music folders")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.navigate(Page::Folders, window, cx);
@@ -38,8 +42,6 @@ impl MusicApp {
             "Library check-up",
             "Find duplicate tracks, split albums, and missing tags or artwork",
             Button::new("goto-checkup")
-                .small()
-                .rounded_full()
                 .label("Open check-up")
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.navigate(Page::CheckUp, window, cx);
@@ -51,8 +53,6 @@ impl MusicApp {
             "Clean up artwork",
             "Remove stored covers that no track uses anymore",
             Button::new("clean-covers")
-                .small()
-                .rounded_full()
                 .label("Clean up")
                 .disabled(self.scanning)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -72,12 +72,9 @@ impl MusicApp {
         .child(
             div()
                 .flex()
-                .gap_3()
+                .gap_2()
                 .child(
                     Button::new("reset-keep")
-                        .danger()
-                        .small()
-                        .rounded_full()
                         .label("Reset, keep folders")
                         .disabled(self.scanning)
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -87,9 +84,6 @@ impl MusicApp {
                 )
                 .child(
                     Button::new("reset-all")
-                        .danger()
-                        .small()
-                        .rounded_full()
                         .label("Reset everything")
                         .disabled(self.scanning)
                         .on_click(cx.listener(|this, _, window, cx| {

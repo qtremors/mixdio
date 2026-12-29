@@ -15,25 +15,19 @@ impl MusicApp {
                 .items_center()
                 .justify_between()
                 .gap_3()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            Icon::new(IconName::Activity)
-                                .size_5()
-                                .text_color(cx.theme().primary),
-                        )
-                        .child(dialog_title("Audio signal path")),
-                )
+                .child(dialog_title("Audio signal path"))
                 .when_some(self.signal_path.as_ref(), |d, sp| {
                     let (badge, fg, bg) = if sp.bit_perfect {
                         ("BIT-PERFECT", palette.gold, palette.gold_bg)
-                    } else if sp.dsp_stages.is_empty() {
-                        ("HIGH-PRECISION", palette.emerald, palette.emerald_bg)
+                    } else if !sp.dsp_stages.is_empty() {
+                        ("PROCESSED", palette.emerald, palette.emerald_bg)
+                    } else if sp.resampler.is_some() {
+                        ("CONVERTED", palette.emerald, palette.emerald_bg)
+                    } else if sp.exclusive {
+                        // Only the volume or the loudness of the track is left.
+                        ("ADJUSTED", palette.emerald, palette.emerald_bg)
                     } else {
-                        ("DSP ENHANCED", palette.emerald, palette.emerald_bg)
+                        ("SHARED", palette.emerald, palette.emerald_bg)
                     };
                     d.child(
                         div()
@@ -158,11 +152,11 @@ impl MusicApp {
             let dsp_desc = if sp.dsp_stages.is_empty() {
                 "Off, samples pass unchanged".to_owned()
             } else {
-                format!("64-bit float · {}", sp.dsp_stages.join(" → "))
+                format!("{} · in 64-bit", sp.dsp_stages.join(" → "))
             };
             chain = chain.child(connector()).child(stage_node(
                 IconName::AudioLines,
-                "DSP ENGINE",
+                "EFFECTS",
                 dsp_desc,
                 if sp.dsp_stages.is_empty() {
                     palette.gold
@@ -222,44 +216,30 @@ impl MusicApp {
 
             dialog = dialog.child(chain).child(
                 div()
-                    .pt_2()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_xs()
-                            .text_color(if sp.clipped_samples == 0 {
-                                palette.emerald
-                            } else {
-                                palette.gold
-                            })
-                            .child(format!("Clipped samples: {}", sp.clipped_samples)),
-                    )
-                    .child(
-                        Button::new("sp-open-audio-settings")
-                            .small()
-                            .rounded_full()
-                            .label("Audio output settings")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.settings_tab = SettingsTab::AudioOutput;
-                                this.close_overlay(window, cx);
-                                this.navigate(Page::Settings, window, cx);
-                                this.refresh_page_facts();
-                            })),
-                    ),
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_xs()
+                    .text_color(if sp.clipped_samples == 0 {
+                        palette.emerald
+                    } else {
+                        palette.gold
+                    })
+                    .child(format!("Clipped samples: {}", sp.clipped_samples)),
             );
         } else {
-            dialog = dialog.child(
-                div()
-                    .py_4()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Play a track to see each step from the file to your speakers."),
-            );
+            dialog = dialog.child(dialog_text(
+                "Play a track to see each step from the file to your speakers.",
+                cx,
+            ));
         }
-        dialog
+        dialog.action(
+            Button::new("sp-open-audio-settings")
+                .label("Audio output settings")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.settings_tab = SettingsTab::AudioOutput;
+                    this.close_overlay(window, cx);
+                    this.navigate(Page::Settings, window, cx);
+                    this.refresh_page_facts();
+                })),
+        )
     }
 }

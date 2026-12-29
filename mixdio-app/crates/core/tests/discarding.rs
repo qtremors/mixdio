@@ -24,11 +24,7 @@ fn discarded_tracks_leave_the_library_and_wait_in_the_trash() {
     std::fs::write(music.join("one.lrc"), "[00:01.00]Line").unwrap();
 
     let handle = service::spawn(
-        AppPaths {
-            database: temp.path().join("library.sqlite3"),
-            covers: temp.path().join("covers"),
-            data: temp.path().to_path_buf(),
-        },
+        AppPaths::at(temp.path().join("data")).unwrap(),
         &Default::default(),
         Default::default(),
     );

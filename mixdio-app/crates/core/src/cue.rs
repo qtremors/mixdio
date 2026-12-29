@@ -84,17 +84,76 @@ fn parse_file_directive(rest: &str) -> Option<String> {
     Some(name.trim().to_owned())
 }
 
-fn resolve_audio_file(cue_dir: &Path, referenced: &str) -> Option<PathBuf> {
+/// Whether `candidate` resolves (following symlinks) to an existing file inside `dir`.
+pub(crate) fn is_within_dir(candidate: &Path, dir: &Path) -> bool {
+    if !candidate.is_file() {
+        return false;
+    }
+    let Ok(canonical_dir) = dunce::canonicalize(dir) else {
+        return false;
+    };
+    let Ok(canonical_file) = dunce::canonicalize(candidate) else {
+        return false;
+    };
+    crate::settings::path_starts_with(&canonical_file, &canonical_dir)
+}
+
+enum ResolvedFile {
+    Found(PathBuf),
+    Missing,
+    Escaped,
+}
+
+fn is_within_canonical_dir(candidate: &Path, canonical_dir: Option<&Path>) -> bool {
+    if !candidate.is_file() {
+        return false;
+    }
+    let Some(dir) = canonical_dir else {
+        return false;
+    };
+    let Ok(canonical_file) = dunce::canonicalize(candidate) else {
+        return false;
+    };
+    crate::settings::path_starts_with(&canonical_file, dir)
+}
+
+fn resolve_audio_file(cue_dir: &Path, referenced: &str) -> ResolvedFile {
+    use std::path::Component;
     // Normalize Windows separators inside CUE sheets when read on Linux.
     let normalized = referenced.replace('\\', "/");
+    let ref_path = Path::new(&normalized);
+    if ref_path
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return ResolvedFile::Escaped;
+    }
+    let canonical_dir = dunce::canonicalize(cue_dir).ok();
+    if ref_path.is_absolute() {
+        return if is_within_canonical_dir(ref_path, canonical_dir.as_deref()) {
+            ResolvedFile::Found(ref_path.to_path_buf())
+        } else {
+            ResolvedFile::Escaped
+        };
+    }
     let direct = cue_dir.join(&normalized);
     if direct.is_file() {
-        return Some(direct);
+        return if is_within_canonical_dir(&direct, canonical_dir.as_deref()) {
+            ResolvedFile::Found(direct)
+        } else {
+            ResolvedFile::Escaped
+        };
     }
-    let filename = Path::new(&normalized).file_name()?;
+    let Some(filename) = ref_path.file_name() else {
+        return ResolvedFile::Missing;
+    };
     let same_dir = cue_dir.join(filename);
     if same_dir.is_file() {
-        return Some(same_dir);
+        return if is_within_canonical_dir(&same_dir, canonical_dir.as_deref()) {
+            ResolvedFile::Found(same_dir)
+        } else {
+            ResolvedFile::Escaped
+        };
     }
     // Case-insensitive & extension-swapped fallback (common when .wav CUEs point to .flac/.wv/.ape).
     let target_lower = filename.to_string_lossy().to_ascii_lowercase();
@@ -102,12 +161,20 @@ fn resolve_audio_file(cue_dir: &Path, referenced: &str) -> Option<PathBuf> {
         .file_stem()
         .map(|s| s.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    let entries: Vec<_> = fs::read_dir(cue_dir).ok()?.flatten().collect();
+    let Ok(read_dir) = fs::read_dir(cue_dir) else {
+        return ResolvedFile::Missing;
+    };
+    let entries: Vec<_> = read_dir.flatten().collect();
     for entry in &entries {
         if entry.file_name().to_string_lossy().to_ascii_lowercase() == target_lower
             && entry.path().is_file()
         {
-            return Some(entry.path());
+            let path = entry.path();
+            return if is_within_canonical_dir(&path, canonical_dir.as_deref()) {
+                ResolvedFile::Found(path)
+            } else {
+                ResolvedFile::Escaped
+            };
         }
     }
     let lossless_exts = [
@@ -119,19 +186,35 @@ fn resolve_audio_file(cue_dir: &Path, referenced: &str) -> Option<PathBuf> {
             if entry.file_name().to_string_lossy().to_ascii_lowercase() == wanted
                 && entry.path().is_file()
             {
-                return Some(entry.path());
+                let path = entry.path();
+                return if is_within_canonical_dir(&path, canonical_dir.as_deref()) {
+                    ResolvedFile::Found(path)
+                } else {
+                    ResolvedFile::Escaped
+                };
             }
         }
     }
-    None
+    ResolvedFile::Missing
 }
 
 pub fn parse_cue_file(path: &Path) -> Result<CueSheet> {
+    parse_cue_file_with_warnings(path).map(|(sheet, _)| sheet)
+}
+
+pub(crate) fn parse_cue_file_with_warnings(path: &Path) -> Result<(CueSheet, Vec<String>)> {
     let bytes = fs::read(path).with_context(|| format!("Cannot read {}", path.display()))?;
-    parse_cue_str(path, &crate::text::decode(&bytes))
+    parse_cue_str_with_warnings(path, &crate::text::decode(&bytes))
 }
 
 pub fn parse_cue_str(cue_path: &Path, content: &str) -> Result<CueSheet> {
+    parse_cue_str_with_warnings(cue_path, content).map(|(sheet, _)| sheet)
+}
+
+pub(crate) fn parse_cue_str_with_warnings(
+    cue_path: &Path,
+    content: &str,
+) -> Result<(CueSheet, Vec<String>)> {
     let cue_dir = cue_path.parent().unwrap_or_else(|| Path::new("."));
     let mut sheet = CueSheet {
         cue_path: cue_path.to_path_buf(),
@@ -154,6 +237,8 @@ pub fn parse_cue_str(cue_path: &Path, content: &str) -> Result<CueSheet> {
     let mut current_track: Option<CueTrack> = None;
     let mut current_index00: Option<f64> = None;
     let mut seen_index01 = false;
+    let mut warnings = Vec::new();
+    let mut skipped_outside = 0usize;
 
     let flush_track =
         |sheet: &mut CueSheet, track: Option<CueTrack>, seen_01: bool, idx00: Option<f64>| {
@@ -208,8 +293,21 @@ pub fn parse_cue_str(cue_path: &Path, content: &str) -> Result<CueSheet> {
                 );
                 seen_index01 = false;
                 current_index00 = None;
+                current_file = None;
                 if let Some(filename) = parse_file_directive(rest) {
-                    current_file = resolve_audio_file(cue_dir, &filename);
+                    match resolve_audio_file(cue_dir, &filename) {
+                        ResolvedFile::Found(path) => current_file = Some(path),
+                        ResolvedFile::Missing => {}
+                        ResolvedFile::Escaped => {
+                            skipped_outside += 1;
+                            let warning = format!(
+                                "{}: skipped audio file outside its folder: {filename}",
+                                cue_path.display()
+                            );
+                            log::warn!("{warning}");
+                            warnings.push(warning);
+                        }
+                    }
                 }
             }
             "TRACK" => {
@@ -292,10 +390,10 @@ pub fn parse_cue_str(cue_path: &Path, content: &str) -> Result<CueSheet> {
     );
 
     if sheet.tracks.is_empty() {
-        bail!(
-            "CUE sheet has no playable audio tracks: {}",
-            cue_path.display()
-        );
+        if skipped_outside > 0 {
+            bail!("CUE sheet references audio outside its folder");
+        }
+        bail!("None of the audio this CUE sheet names could be found");
     }
 
     // Assign end_secs for consecutive tracks sharing the same backing audio file.
@@ -315,7 +413,7 @@ pub fn parse_cue_str(cue_path: &Path, content: &str) -> Result<CueSheet> {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "Unknown Artist".into());
     }
-    Ok(sheet)
+    Ok((sheet, warnings))
 }
 
 #[cfg(test)]

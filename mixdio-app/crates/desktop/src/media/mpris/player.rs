@@ -164,10 +164,10 @@ impl Player {
     #[zbus(property)]
     fn playback_status(&self) -> &str {
         let state = lock(&self.state);
-        match (&state.track, state.playback.playing) {
-            (None, _) => "Stopped",
-            (Some(_), true) => "Playing",
-            (Some(_), false) => "Paused",
+        match (&state.track, state.playback.stopped, state.playback.playing) {
+            (None, _, _) | (_, true, false) => "Stopped",
+            (Some(_), _, true) => "Playing",
+            (Some(_), false, false) => "Paused",
         }
     }
 
@@ -206,17 +206,22 @@ impl Player {
 
     #[zbus(property)]
     fn rate(&self) -> f64 {
-        lock(&self.state).playback.speed
+        let speed = lock(&self.state).playback.speed;
+        if speed.is_finite() && speed > 0. {
+            speed
+        } else {
+            1.
+        }
     }
 
     #[zbus(property)]
     fn minimum_rate(&self) -> f64 {
-        self.rate().min(1.)
+        0.5
     }
 
     #[zbus(property)]
     fn maximum_rate(&self) -> f64 {
-        self.rate().max(1.)
+        2.0
     }
 
     #[zbus(property)]

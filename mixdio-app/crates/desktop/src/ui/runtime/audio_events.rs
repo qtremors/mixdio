@@ -40,6 +40,7 @@ impl MusicApp {
                     && self.queue.next(true).is_some()
                 {
                     self.prepared_next = None;
+                    self.seeking = false;
                     self.position = 0.;
                     self.duration = duration
                         .map(|d| d.as_secs_f64())
@@ -57,6 +58,10 @@ impl MusicApp {
                     // mode changed before the boundary was polled; load the newly desired next
                     // track from 0:00 instead of reloading the finished track near EOF.
                     self.prepared_next = None;
+                    self.seeking = false;
+                    if self.queue.at_end() {
+                        self.extend_queue();
+                    }
                     if self.queue.next(true).is_some() {
                         self.load_following();
                     } else {
@@ -96,6 +101,7 @@ impl MusicApp {
             }
             AudioEvent::Finished { generation } if generation == self.generation => {
                 self.is_playing = false;
+                self.seeking = false;
                 self.ended = true;
                 self.position = self.duration;
                 self.track_finished();

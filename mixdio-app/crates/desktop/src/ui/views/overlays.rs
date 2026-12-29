@@ -3,6 +3,7 @@
 
 //! Confirmation dialogs, playlist selection, and track details.
 
+mod artwork;
 mod details;
 mod playlists;
 mod questions;
@@ -10,6 +11,7 @@ mod signal_path;
 mod sleep_timer;
 
 use super::{controls::*, *};
+use crate::ui::dialogs::dialog_option;
 use std::rc::Rc;
 
 /// What stands in a dialog, and the button that carries it out.
@@ -48,7 +50,7 @@ impl Dialog {
         self
     }
 
-    fn action(mut self, button: Button) -> Self {
+    fn action(mut self, button: impl IntoElement) -> Self {
         self.action = Some(button.into_any_element());
         self
     }
@@ -83,10 +85,12 @@ impl MusicApp {
         let title = match &overlay {
             Overlay::RestoreBackup => "Restore a backup",
             Overlay::SleepTimer => "Sleep timer",
+            Overlay::CloseUnsaved if self.file_work.is_some() => "File work in progress",
             Overlay::CloseUnsaved => "Unsaved changes",
             Overlay::DiscardEdits(..) => "Unsaved changes",
             Overlay::CreatePlaylist => "New playlist",
             Overlay::RenamePlaylist(_) => "Rename playlist",
+            Overlay::Cover(..) => "Choose a cover",
             Overlay::SmartMix(None) => "New smart mix",
             Overlay::SmartMix(Some(_)) => "Edit smart mix",
             Overlay::SaveQueue => "Save queue as playlist",
@@ -111,7 +115,11 @@ impl MusicApp {
         };
         let wide_modal = matches!(
             &overlay,
-            Overlay::SignalPath | Overlay::Details(_) | Overlay::SmartMix(_) | Overlay::Shortcuts
+            Overlay::SignalPath
+                | Overlay::Details(_)
+                | Overlay::SmartMix(_)
+                | Overlay::Shortcuts
+                | Overlay::Cover(..)
         );
         let mut panel = div()
             .occlude()
@@ -129,6 +137,7 @@ impl MusicApp {
                     cx.notify();
                 }),
             ));
+        let view = window.viewport_size() - size(px(48.), px(48.));
         let mut content = div()
             .id("overlay-panel")
             .occlude()
@@ -136,13 +145,12 @@ impl MusicApp {
             .role(gpui_kit::accesskit::Role::Dialog)
             .aria_label(title)
             .w(px(match &overlay {
-                Overlay::Shortcuts => 680.,
+                Overlay::Shortcuts => 800.,
                 _ if wide_modal => 520.,
                 _ => 448.,
             }))
-            .max_h((window.viewport_size().height - px(48.)).min(px(600.)))
-            .overflow_y_scroll()
-            .p_6()
+            .max_w(view.width)
+            .max_h(view.height.min(px(720.)))
             .rounded_2xl()
             .bg(palette.card)
             .border_1()
@@ -151,8 +159,7 @@ impl MusicApp {
                 self.preferences.light_theme,
             ))
             .flex()
-            .flex_col()
-            .gap_3();
+            .flex_col();
         let dialog = match overlay {
             Overlay::RestoreBackup => {
                 let (body, action) = self.render_backup_review(cx);
@@ -182,6 +189,7 @@ impl MusicApp {
                 self.playlist_name_dialog(&overlay, cx)
             }
             Overlay::RelocateFolder(_) => self.relocate_folder_dialog(cx),
+            Overlay::Cover(page, choices) => self.cover_dialog(&page, choices, window, cx),
             Overlay::Reset(all) => self.reset_dialog(all, cx),
             Overlay::Details(song) => self.details_dialog(*song, cx),
             Overlay::AddToPlaylist(songs) => self.add_to_playlist_dialog(songs, cx),
@@ -203,43 +211,62 @@ impl MusicApp {
                     }
                 }));
         }
-        content = content.children(dialog.parts).child(
-            div()
-                .mt_2()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(
-                    Button::new("close-overlay")
-                        .ghost()
-                        .rounded_full()
-                        .px_4()
-                        .label(dismiss_label)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.close_overlay(window, cx);
-                            cx.notify();
-                        })),
-                )
-                .children(dialog.action),
-        );
-        let content = content
+        // The buttons stay in reach while a long dialog scrolls above them.
+        let scrolls = self.overlay_scroll.max_offset().y > px(0.);
+        let parts = div()
+            .id("overlay-parts")
+            .min_h_0()
+            .overflow_y_scroll()
             .track_scroll(&self.overlay_scroll)
-            .focus_trap("modal-focus", &self.overlay_focus)
-            .into_any_element();
+            .px_6()
+            .pt_6()
+            .pb_1()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .children(dialog.parts);
+        let buttons = div()
+            .flex_shrink_0()
+            .px_6()
+            .pt_4()
+            .pb_6()
+            .border_t_1()
+            .border_color(palette.hairline.opacity(if scrolls { 1. } else { 0. }))
+            .flex()
+            .justify_end()
+            .gap_2()
+            .child(
+                Button::new("close-overlay")
+                    .label(dismiss_label)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.close_overlay(window, cx);
+                        cx.notify();
+                    })),
+            )
+            .children(dialog.action);
+        let content = content
+            .child(
+                div()
+                    .relative()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(parts)
+                    .child(glide::wheel(&self.overlay_scroll))
+                    .child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .top_4()
+                            .bottom_0()
+                            .w(px(16.))
+                            .child(Scrollbar::vertical(&self.overlay_scroll)),
+                    ),
+            )
+            .child(buttons)
+            .focus_trap("modal-focus", &self.overlay_focus);
         let content = motion::enter(
-            div()
-                .relative()
-                .child(content)
-                .child(glide::wheel(&self.overlay_scroll))
-                .child(
-                    div()
-                        .absolute()
-                        .right_0()
-                        .top_4()
-                        .bottom_4()
-                        .w(px(16.))
-                        .child(Scrollbar::vertical(&self.overlay_scroll)),
-                ),
+            div().child(content),
             "dialog-enter",
             self.preferences.reduce_motion,
         );

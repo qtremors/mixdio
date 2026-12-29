@@ -6,13 +6,24 @@
 use anyhow::{Result, ensure};
 use lofty::{
     file::{TaggedFile, TaggedFileExt},
+    probe::Probe,
     tag::{ItemKey, Tag, TagItem},
 };
 pub use lofty::{
     picture::{Picture, PictureType},
     tag::TagType,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+/// The tags of a file. A file whose name ends in the wrong format is read as what it contains.
+pub(crate) fn open(path: &Path) -> Result<TaggedFile> {
+    lofty::read_from_path(path).or_else(|error| {
+        let by_content = Probe::open(path).ok();
+        by_content
+            .and_then(|file| file.guess_file_type().ok()?.read().ok())
+            .ok_or_else(|| error.into())
+    })
+}
 
 const COMMON: &[(&str, &str)] = &[
     ("TrackTitle", "Title"),

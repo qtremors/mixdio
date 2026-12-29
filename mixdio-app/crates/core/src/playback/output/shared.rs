@@ -75,6 +75,37 @@ fn convert<T: FromSample<f32>>(sample: f32) -> T {
     T::from_sample_(sample.clamp(-1., LOUDEST))
 }
 
+const CHUNK_SAMPLES: usize = 512;
+
+fn chunk_len(channels: usize) -> usize {
+    let channels = channels.max(1);
+    (CHUNK_SAMPLES / channels).max(1) * channels
+}
+
+fn pull_converting<T: FromSample<f32>>(ring: &RingQueue, channels: usize, data: &mut [T]) {
+    let step = chunk_len(channels);
+    let mut stack = [0.0f32; CHUNK_SAMPLES];
+    let mut heap = Vec::new();
+    let scratch: &mut [f32] = if step <= stack.len() {
+        &mut stack[..step]
+    } else {
+        heap.resize(step, 0.0);
+        &mut heap
+    };
+    for chunk in data.chunks_mut(step) {
+        let samples = &mut scratch[..chunk.len()];
+        ring.pull_f32(samples);
+        for (to, sample) in chunk.iter_mut().zip(samples) {
+            *to = convert(*sample);
+        }
+    }
+}
+
+/// Only raw ALSA hardware drivers bypass software mixing/resampling on Linux.
+fn is_direct_hardware_driver(driver: Option<&str>) -> bool {
+    driver.is_some_and(|id| id.starts_with("hw:"))
+}
+
 /// A stream for a device that takes another kind of samples than those in the ring.
 fn converting<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
@@ -82,18 +113,10 @@ fn converting<T: SizedSample + FromSample<f32>>(
     ring: Arc<RingQueue>,
     failed: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<Stream> {
+    let channels = usize::from(config.channels.max(1));
     let stream = device.build_output_stream(
         config,
-        move |data: &mut [T], _| {
-            let mut samples = [0.; 512];
-            for chunk in data.chunks_mut(samples.len()) {
-                let samples = &mut samples[..chunk.len()];
-                ring.pull_f32(samples);
-                for (to, sample) in chunk.iter_mut().zip(samples) {
-                    *to = convert(*sample);
-                }
-            }
-        },
+        move |data: &mut [T], _| pull_converting(&ring, channels, data),
         failed,
         None,
     )?;
@@ -103,6 +126,7 @@ fn converting<T: SizedSample + FromSample<f32>>(
 pub(super) fn open(
     preferred_device: Option<&str>,
     mode: OutputMode,
+    fallback: bool,
     desired_rate: u32,
     desired_channels: u16,
     sound: Sound,
@@ -139,10 +163,24 @@ pub(super) fn open(
     };
     stream.play()?;
 
-    let mode_label = if mode == OutputMode::Exclusive && direct_rate {
+    let direct_hw = !fallback
+        && mode == OutputMode::Exclusive
+        && direct_rate
+        && device
+            .description()
+            .ok()
+            .is_some_and(|desc| is_direct_hardware_driver(desc.driver()));
+
+    let mode_label = if direct_hw {
         "Direct Native Rate".into()
-    } else if mode == OutputMode::Exclusive {
+    } else if fallback {
         "Shared (Fallback)".into()
+    } else if mode == OutputMode::Exclusive {
+        if direct_rate {
+            "Shared (Native Rate)".into()
+        } else {
+            "Shared (Fallback)".into()
+        }
     } else {
         "Shared".into()
     };
@@ -155,7 +193,7 @@ pub(super) fn open(
         info: ActiveOutputInfo {
             device_name,
             mode_label,
-            exclusive_active: mode == OutputMode::Exclusive && direct_rate,
+            exclusive_active: direct_hw,
             sample_rate,
             channels,
             bit_depth,
@@ -165,6 +203,7 @@ pub(super) fn open(
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::effects::Effects;
     use super::*;
 
     #[test]
@@ -189,5 +228,45 @@ mod tests {
     fn only_formats_that_can_be_written_are_chosen() {
         assert!(format_rank(SampleFormat::I24) > format_rank(SampleFormat::I16));
         assert_eq!(format_rank(SampleFormat::U64), 0);
+    }
+
+    #[test]
+    fn converting_keeps_5_1_and_wide_channel_frames_aligned() {
+        assert_eq!(chunk_len(6), 510);
+        assert_eq!(chunk_len(6) % 6, 0);
+        assert_eq!(chunk_len(600), 600);
+
+        let ring = RingQueue::new(6, 48_000, 1.0, Effects::default());
+        let frame = [0.1f32, 0.2, 0.3, 0.4, 0.5, 0.6];
+        let input: Vec<f32> = (0..120).flat_map(|_| frame).collect();
+        assert_eq!(ring.push(&input), input.len());
+
+        let mut out = vec![0i16; input.len()];
+        pull_converting(&ring, 6, &mut out);
+        let expected: Vec<i16> = frame.iter().map(|&s| convert::<i16>(s)).collect();
+        for (idx, got) in out.as_chunks::<6>().0.iter().enumerate() {
+            assert_eq!(
+                got.as_slice(),
+                expected.as_slice(),
+                "channel drift at frame {idx}"
+            );
+        }
+
+        // More than 512 channels must not panic.
+        let wide = RingQueue::new(600, 48_000, 1.0, Effects::default());
+        let wide_in = vec![0.25f32; 600];
+        assert_eq!(wide.push(&wide_in), 600);
+        let mut wide_out = vec![0i16; 600];
+        pull_converting(&wide, 600, &mut wide_out);
+        assert!(wide_out.iter().all(|&s| s == convert::<i16>(0.25)));
+    }
+
+    #[test]
+    fn direct_hardware_driver_detection() {
+        assert!(is_direct_hardware_driver(Some("hw:CARD=DAC,DEV=0")));
+        assert!(!is_direct_hardware_driver(Some("default")));
+        assert!(!is_direct_hardware_driver(Some("pipewire")));
+        assert!(!is_direct_hardware_driver(Some("plughw:CARD=DAC,DEV=0")));
+        assert!(!is_direct_hardware_driver(None));
     }
 }

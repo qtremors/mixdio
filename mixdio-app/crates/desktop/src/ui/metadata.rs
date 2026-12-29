@@ -47,6 +47,7 @@ impl MetadataEditor {
         let fields = &document.fields;
         fields.len() == self.inputs.len()
             && document.pictures.len() == self.picture_descriptions.len()
+            && document.pictures.len() == self.document.pictures.len()
             && fields
                 .iter()
                 .zip(&self.document.fields)
@@ -55,6 +56,19 @@ impl MetadataEditor {
                 .iter()
                 .zip(&self.inputs)
                 .all(|(field, input)| field.value == input.value(cx))
+            && document
+                .pictures
+                .iter()
+                .zip(&self.document.pictures)
+                .all(|(picture, before)| picture.picture.pic_type() == before.picture.pic_type())
+            && document
+                .pictures
+                .iter()
+                .zip(&self.picture_descriptions)
+                .all(|(picture, input)| {
+                    picture.picture.description().unwrap_or_default()
+                        == input.read(cx).value().as_ref()
+                })
     }
 }
 impl MusicApp {

@@ -32,10 +32,14 @@ impl MusicApp {
                 this.apply_theme(window, cx);
                 this.persist_modes();
             },
-            palette,
             cx,
         );
 
+        let neutral_swatch = if self.preferences.light_theme {
+            0x18181du32
+        } else {
+            0xd4d4dc
+        };
         let mut accents = div().flex().flex_wrap().gap_2();
         for (name, swatch) in [
             ("Red", 0xfa2d48u32),
@@ -44,48 +48,21 @@ impl MusicApp {
             ("Orange", 0xff9f2e),
             ("Teal", 0x2dd4bf),
             ("Green", 0x34d399),
-            ("Neutral", 0xd4d4dc),
+            ("Neutral", neutral_swatch),
         ] {
             let active = self.preferences.accent == name;
             accents = accents.child(
-                div()
-                    .id(SharedString::from(format!("accent-chip-{name}")))
-                    .cursor_pointer()
-                    .px_3()
-                    .py_1()
-                    .rounded_full()
-                    .border_1()
+                Button::new(SharedString::from(format!("accent-chip-{name}")))
+                    .accessibility_label(name)
+                    .toggled(active)
+                    .selected(active)
                     .border_color(if active {
                         cx.theme().primary
                     } else {
                         palette.hairline
                     })
-                    .bg(if active {
-                        cx.theme().primary.opacity(0.18)
-                    } else {
-                        palette.pill
-                    })
-                    .hover(|h| h.bg(palette.card_high))
-                    .active(|h| h.bg(palette.pressed))
-                    .flex()
-                    .items_center()
-                    .gap_2()
                     .child(div().size(px(10.)).rounded_full().bg(rgb(swatch)))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(if active {
-                                FontWeight::BOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(if active {
-                                cx.theme().primary
-                            } else {
-                                cx.theme().foreground
-                            })
-                            .child(name),
-                    )
+                    .child(name)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.preferences.accent = name.into();
                         this.apply_theme(window, cx);
@@ -110,7 +87,7 @@ impl MusicApp {
                     .child(
                         div()
                             .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .child("Accent color"),
                     )
                     .child(accents),
@@ -121,6 +98,7 @@ impl MusicApp {
                 "Small covers beside each track",
                 preference(
                     "artwork-toggle",
+                    "Show artwork in song lists",
                     self.preferences.show_artwork,
                     |preferences| &mut preferences.show_artwork,
                     cx,
@@ -133,6 +111,7 @@ impl MusicApp {
                 "Show pages and panels at once, without animation",
                 preference(
                     "reduce-motion",
+                    "Reduce motion",
                     self.preferences.reduce_motion,
                     |preferences| &mut preferences.reduce_motion,
                     cx,

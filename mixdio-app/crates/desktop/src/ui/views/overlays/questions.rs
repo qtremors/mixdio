@@ -26,6 +26,42 @@ impl MusicApp {
     }
 
     pub(super) fn close_unsaved_dialog(&self, cx: &mut Context<Self>) -> Dialog {
+        if let Some(work) = &self.file_work {
+            let doing = match work.task {
+                Task::Loudness => "measuring loudness",
+                Task::Tags => "saving tags",
+                Task::Discarding => "moving files",
+            };
+            let body = if self.draft_dirty() {
+                format!(
+                    "Mixdio is currently {doing} and you also have unsaved edits. Closing now will cancel the remaining file work and discard your edits."
+                )
+            } else {
+                format!(
+                    "Mixdio is currently {doing}. Closing now will cancel the remaining file work."
+                )
+            };
+            return Dialog::new()
+                .child(dialog_title("Close while Mixdio is working?"))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(body),
+                )
+                .action(confirm(
+                    "Cancel work and close",
+                    true,
+                    |this, window, cx| {
+                        this.library.cancel.store(true, Ordering::Relaxed);
+                        this.file_work = None;
+                        this.forget_drafts();
+                        this.leave_mini_player(window, cx);
+                        window.remove_window();
+                    },
+                    cx,
+                ));
+        }
         Dialog::question(
             "Close without saving?",
             "Your edits have not been saved.",
@@ -34,8 +70,9 @@ impl MusicApp {
         .action(confirm(
             "Discard edits and close",
             true,
-            |this, window, _| {
+            |this, window, cx| {
                 this.forget_drafts();
+                this.leave_mini_player(window, cx);
                 window.remove_window();
             },
             cx,
@@ -74,7 +111,7 @@ impl MusicApp {
         let empty = self.folders.new_place.read(cx).value().trim().is_empty();
         Dialog::new()
             .child(dialog_title("Relocate music folder"))
-            .child(hint(
+            .child(dialog_text(
                 "Choose the new location for this folder. Tracks found at matching relative paths keep their playlists and favorites.",
                 cx,
             ))
@@ -83,11 +120,14 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(inputs::field(&self.folders.new_place).flex_1())
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            inputs::field(&self.folders.new_place)
+                                .aria_label("New folder location"),
+                        ),
+                    )
                     .child(
                         Button::new("choose-new-place")
-                            .small()
-                            .rounded_full()
                             .label("Choose…")
                             .disabled(self.picking_file)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -122,7 +162,9 @@ impl MusicApp {
             "Reset library",
             true,
             move |this, window, cx| {
+                this.undo = None;
                 this.queue.clear();
+                this.selection.clear_queued();
                 this.stop();
                 this.send_library(LibraryCommand::Reset(all));
                 this.close_overlay(window, cx);
@@ -196,8 +238,10 @@ impl MusicApp {
                 cx,
             ))
             .action(confirm(
-"Remove folder", true,
+                "Remove folder",
+                true,
                 move |this, window, cx| {
+                    this.undo = None;
                     this.send_library(LibraryCommand::RemoveFolder(root.clone()));
                     this.close_overlay(window, cx);
                 },

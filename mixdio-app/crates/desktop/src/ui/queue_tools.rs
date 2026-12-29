@@ -37,6 +37,7 @@ impl MusicApp {
                 self.load_current();
             }
         }
+        self.selection.clear_queued();
         self.persist_queue();
         self.queue_changed();
     }
@@ -44,6 +45,7 @@ impl MusicApp {
     pub(in crate::ui) fn clear_queue(&mut self) {
         self.remember_queue("Cleared the queue.".into());
         self.queue.clear();
+        self.selection.clear_queued();
         self.stop();
         self.queue_changed();
     }
@@ -51,6 +53,7 @@ impl MusicApp {
     fn clear_upcoming(&mut self) {
         self.remember_queue("Cleared upcoming tracks.".into());
         self.queue.clear_upcoming();
+        self.selection.clear_queued();
         self.persist_queue();
         self.queue_changed();
     }
@@ -65,6 +68,7 @@ impl MusicApp {
         let queue = std::mem::replace(&mut self.queue, before);
         self.remember_queue(format!("Removed {}.", count_label(removed, "repeat")));
         self.queue = queue;
+        self.selection.clear_queued();
         self.persist_queue();
         self.queue_changed();
     }
@@ -96,8 +100,6 @@ impl MusicApp {
         let empty = self.queue.is_empty();
         Button::new(id)
             .ghost()
-            .small()
-            .rounded_full()
             .icon(Icon::new(IconName::Ellipsis))
             .accessibility_label("Queue actions")
             .tooltip("Queue actions")

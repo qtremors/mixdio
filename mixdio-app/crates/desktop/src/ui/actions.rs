@@ -179,10 +179,18 @@ impl MusicApp {
                 let Some(song_ids) = self.library_ids(&songs) else {
                     return cx.notify();
                 };
-                if song_ids.is_empty() || self.scanning || self.file_work.is_some() {
-                    self.status = "Wait for the current scan to finish.".into();
+                if song_ids.is_empty() {
+                    self.status = "There are no tracks here to measure.".into();
+                } else if self.scanning || self.file_work.is_some() {
+                    self.status = "Wait for the current work on your files to finish.".into();
                 } else {
                     self.library.cancel.store(false, Ordering::Relaxed);
+                    self.file_work = Some(FileProgress {
+                        task: Task::Loudness,
+                        done: 0,
+                        total: song_ids.len(),
+                        current: String::new(),
+                    });
                     self.status = format!(
                         "Measuring the loudness of {}…",
                         count_label(song_ids.len(), "track")
@@ -280,9 +288,8 @@ impl MusicApp {
                 }
             }
             (Act::Artwork, page) => {
-                if let Some(key) = artwork_key(page) {
-                    self.pick_file(file_tasks::FileTask::Artwork(key));
-                }
+                let choices = self.first_covers(page);
+                self.open_overlay(Overlay::Cover(page.clone(), choices), window, cx);
             }
             (Act::ResetArtwork, page) => {
                 if let Some(key) = artwork_key(page) {
@@ -323,7 +330,9 @@ impl MusicApp {
     /// Play a track where it is: from its list, from its place in the queue, or by itself.
     fn play_track(&mut self, song: &Arc<Song>, place: Place) {
         if let Some(index) = place.queue_index {
-            self.queue.select(index);
+            if self.queue.select(index).is_none() {
+                return;
+            }
         } else {
             let songs = self.visible_songs();
             let index = match place.playlist {
@@ -338,6 +347,8 @@ impl MusicApp {
                 Some(index) => self.queue.replace(songs, index),
                 None => self.queue.replace(vec![Arc::clone(song)], 0),
             }
+            self.selection.clear_queued();
+            self.clear_undo_queue();
         }
         self.load_current();
         self.queue_changed();
@@ -349,9 +360,13 @@ impl MusicApp {
             [song] => format!("{} plays next.", song.title),
             _ => format!("{} play next.", count_label(songs.len(), "track")),
         };
-        self.queue.play_all_next(songs);
-        self.persist_queue();
-        self.queue_changed();
+        if !songs.is_empty() {
+            self.queue.play_all_next(songs);
+            self.selection.clear_queued();
+            self.clear_undo_queue();
+            self.persist_queue();
+            self.queue_changed();
+        }
     }
 
     /// Add to the end of the queue, or at a place in it.
@@ -361,10 +376,14 @@ impl MusicApp {
             [song] => format!("Added {} to the queue.", song.title),
             _ => format!("Added {} to the queue.", count_label(songs.len(), "track")),
         };
-        let at = at.unwrap_or(self.queue.len());
-        self.queue.insert_at(at, songs);
-        self.persist_queue();
-        self.queue_changed();
+        if !songs.is_empty() {
+            let at = at.unwrap_or(self.queue.len());
+            self.queue.insert_at(at, songs);
+            self.selection.clear_queued();
+            self.clear_undo_queue();
+            self.persist_queue();
+            self.queue_changed();
+        }
     }
 
     /// Add tracks to a playlist and say so.
@@ -373,6 +392,7 @@ impl MusicApp {
             self.status = "There is nothing to add here.".into();
             return;
         }
+        self.clear_undo_playlist(Some(playlist));
         self.status = format!(
             "Added {} to {}.",
             count_label(songs.len(), "track"),
@@ -403,9 +423,12 @@ impl MusicApp {
         if let Some(position) = place.queue_index {
             self.queue
                 .move_to(position, position.saturating_add_signed(by));
+            self.selection.clear_queued();
+            self.clear_undo_queue();
             self.persist_queue();
             self.queue_changed();
         } else if let Some((playlist, entry)) = place.playlist {
+            self.clear_undo_playlist(Some(playlist));
             self.send_library(LibraryCommand::MoveEntry(playlist, entry, by));
         }
         cx.notify();
@@ -417,6 +440,7 @@ pub(super) fn artwork_key(page: &Page) -> Option<String> {
     match page {
         Page::Artist(name) => Some(format!("artist:{name}")),
         Page::Playlist(id) => Some(format!("playlist:{id}")),
+        Page::SmartPlaylist(id) => Some(format!("mix:{id}")),
         _ => None,
     }
 }

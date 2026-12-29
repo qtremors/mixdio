@@ -422,3 +422,69 @@ fn album_replaygain_selects_album_tags_and_falls_back_to_track_peaks() {
     assert_eq!(replay_gain(&details, true, false), 1.);
     assert_eq!(replay_gain(&details, false, true), 1.);
 }
+
+/// What changed while the app was closed shows up at the next start, and a start that finds
+/// nothing new says nothing.
+#[test]
+fn starting_looks_for_music_that_changed_while_the_app_was_closed() {
+    use mixdio_core::{
+        service::{self, LibraryCommand, LibraryEvent},
+        settings::AppPaths,
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("music");
+    std::fs::create_dir(&root).unwrap();
+    let tone = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tone.flac");
+    std::fs::copy(&tone, root.join("first.flac")).unwrap();
+    std::fs::write(root.join("broken.flac"), b"no music").unwrap();
+    let paths = AppPaths::at(temp.path().join("data")).unwrap();
+    let start = || service::spawn(paths.clone(), &Default::default(), Default::default());
+    let wait = Duration::from_secs(12);
+    let quit = |handle: service::LibraryHandle| {
+        let (ack, done) = std::sync::mpsc::channel();
+        let shutdown = LibraryCommand::Shutdown {
+            session: Default::default(),
+            preferences: Default::default(),
+            ack,
+        };
+        handle.commands.send(shutdown).unwrap();
+        done.recv_timeout(wait).unwrap().unwrap();
+    };
+    let next_music = |handle: &service::LibraryHandle| loop {
+        if let LibraryEvent::Snapshot(snapshot) = handle.events.recv_timeout(wait).unwrap() {
+            break snapshot.songs.len();
+        }
+    };
+
+    let handle = start();
+    assert_eq!(next_music(&handle), 0);
+    let add = LibraryCommand::AddFolderAndScan(root.clone());
+    handle.commands.send(add).unwrap();
+    while next_music(&handle) == 0 {}
+    quit(handle);
+
+    let handle = start();
+    assert_eq!(next_music(&handle), 1);
+    let quiet = handle.events.recv_timeout(Duration::from_secs(3));
+    assert!(quiet.is_err(), "A start without news is not worth a word");
+    quit(handle);
+
+    std::fs::copy(&tone, root.join("second.flac")).unwrap();
+    let handle = start();
+    assert_eq!(next_music(&handle), 1);
+    assert_eq!(next_music(&handle), 2);
+    quit(handle);
+
+    std::fs::remove_file(root.join("first.flac")).unwrap();
+    let handle = start();
+    assert_eq!(next_music(&handle), 2);
+    let removed = loop {
+        match handle.events.recv_timeout(wait).unwrap() {
+            LibraryEvent::ScanFinished { message, .. } => break message,
+            LibraryEvent::Snapshot(_) => panic!("The scan ends before it shows the result"),
+            _ => {}
+        }
+    };
+    assert_eq!(removed, "Scan complete: 1 track removed, 1 warning.");
+    assert_eq!(next_music(&handle), 1);
+}

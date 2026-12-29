@@ -9,7 +9,6 @@ use ebur128::{EbuR128, Mode};
 use lofty::{
     config::WriteOptions,
     file::{AudioFile, TaggedFileExt},
-    probe::Probe,
     tag::{ItemKey, Tag},
 };
 use std::{
@@ -29,7 +28,8 @@ pub struct ReplayGainResult {
     pub album_peak: Option<f64>,
 }
 
-fn analyze_file_state(path: &Path) -> Result<(EbuR128, f64, f64)> {
+/// Nothing if it was cancelled, which can happen in the middle of a long file.
+fn analyze_file_state(path: &Path, cancel: &AtomicBool) -> Result<Option<(EbuR128, f64, f64)>> {
     let mut decoder = UniversalDecoder::open(path)?;
     let channels = u32::from(decoder.channels());
     let rate = decoder.sample_rate();
@@ -38,6 +38,9 @@ fn analyze_file_state(path: &Path) -> Result<(EbuR128, f64, f64)> {
     let mut buf = Vec::with_capacity(4096 * channels as usize);
     let mut total_samples = 0usize;
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
         let n = decoder.read_samples(&mut buf, 4096 * channels as usize);
         if n == 0 {
             break;
@@ -65,7 +68,7 @@ fn analyze_file_state(path: &Path) -> Result<(EbuR128, f64, f64)> {
             peak = peak.max(p);
         }
     }
-    Ok((ebu, gain_db, peak.max(0.000_001)))
+    Ok(Some((ebu, gain_db, peak.max(0.000_001))))
 }
 
 /// Scan a group of tracks (an album or single track) offline using EBU R128 + True Peak.
@@ -73,10 +76,9 @@ pub fn scan_group(paths: &[PathBuf], cancel: &AtomicBool) -> Result<Vec<ReplayGa
     let mut states = Vec::with_capacity(paths.len());
     let mut track_stats = Vec::with_capacity(paths.len());
     for path in paths {
-        if cancel.load(Ordering::Relaxed) {
+        let Some((state, gain, peak)) = analyze_file_state(path, cancel)? else {
             return Ok(Vec::new());
-        }
-        let (state, gain, peak) = analyze_file_state(path)?;
+        };
         states.push(state);
         track_stats.push((path.clone(), gain, peak));
     }
@@ -109,28 +111,56 @@ pub fn scan_group(paths: &[PathBuf], cancel: &AtomicBool) -> Result<Vec<ReplayGa
         .collect())
 }
 
-/// Write ReplayGain 2.0 tags into a local audio file atomically via a temp copy + swap.
-pub fn write_replaygain_tags(result: &ReplayGainResult, holder: &Holder) -> Result<()> {
-    let path = &result.path;
+/// Formats whose containers support writing ReplayGain tags safely.
+pub fn supports_replaygain_tags(path: &Path) -> bool {
+    if crate::cue::split_virtual_track_path(path).is_some() {
+        return false;
+    }
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    // Skip read-only formats without Lofty tag write support (DSF/DFF/CUE virtual paths).
-    if matches!(ext.as_str(), "dsf" | "dff" | "caf" | "mka" | "webm") {
-        return Ok(());
-    }
-    let mut tagged = Probe::open(path)
-        .with_context(|| format!("Cannot open {}", path.display()))?
-        .read()
+    !matches!(
+        ext.as_str(),
+        "" | "dsf" | "dff" | "caf" | "mka" | "webm" | "cue"
+    )
+}
+
+/// Write ReplayGain 2.0 tags into a local audio file atomically via a temp copy + swap.
+pub fn write_replaygain_tags(result: &ReplayGainResult, holder: &Holder) -> Result<()> {
+    let path = &result.path;
+    anyhow::ensure!(
+        supports_replaygain_tags(path),
+        "ReplayGain tags are not supported for this file format"
+    );
+    let sym_meta = std::fs::symlink_metadata(path)
+        .with_context(|| format!("Cannot inspect {}", path.display()))?;
+    anyhow::ensure!(
+        !sym_meta.file_type().is_symlink(),
+        "Cannot write ReplayGain tags to a symbolic link"
+    );
+    anyhow::ensure!(
+        sym_meta.file_type().is_file(),
+        "Not a regular audio file: {}",
+        path.display()
+    );
+    anyhow::ensure!(
+        !sym_meta.permissions().readonly(),
+        "The music file is read-only"
+    );
+    let stamp = crate::scanner::fingerprint(path);
+    let mut tagged = crate::metadata::open(path)
         .with_context(|| format!("Cannot read tags from {}", path.display()))?;
+    let expected_type = tagged.file_type();
+    let expected_rate = tagged.properties().sample_rate();
+    let expected_channels = tagged.properties().channels();
     let tag_type = tagged.primary_tag_type();
     if tagged.primary_tag().is_none() {
         tagged.insert_tag(Tag::new(tag_type));
     }
     let Some(tag) = tagged.primary_tag_mut() else {
-        return Ok(());
+        anyhow::bail!("This file format does not support ReplayGain tags");
     };
     tag.insert_text(
         ItemKey::ReplayGainTrackGain,
@@ -164,12 +194,30 @@ pub fn write_replaygain_tags(result: &ReplayGainResult, holder: &Holder) -> Resu
     tagged
         .save_to(temp.as_file_mut(), WriteOptions::default())
         .with_context(|| format!("Cannot write ReplayGain tags to {}", path.display()))?;
+    anyhow::ensure!(
+        temp.as_file().metadata()?.len() > 0,
+        "ReplayGain tag write produced an empty file; original file was kept"
+    );
+    temp.as_file_mut().seek(SeekFrom::Start(0))?;
+    let verified = lofty::read_from(temp.as_file_mut())
+        .context("Updated file did not pass validation; original file was kept")?;
+    anyhow::ensure!(
+        verified.file_type() == expected_type
+            && verified.properties().sample_rate() == expected_rate
+            && verified.properties().channels() == expected_channels,
+        "Updated audio properties changed; original file was kept"
+    );
+    anyhow::ensure!(
+        crate::scanner::fingerprint(path) == stamp,
+        "File changed while saving ReplayGain tags; original file was kept"
+    );
     crate::file_io::replace(path, temp, holder).context("Cannot replace the music file")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lofty::probe::Probe;
 
     #[test]
     fn scans_and_writes_replaygain_tags_offline() {
@@ -191,6 +239,9 @@ mod tests {
         }
         writer.finalize().unwrap();
 
+        let cancelled = scan_group(std::slice::from_ref(&path), &AtomicBool::new(true));
+        assert!(cancelled.unwrap().is_empty());
+
         let cancel = AtomicBool::new(false);
         let results = scan_group(std::slice::from_ref(&path), &cancel).unwrap();
         assert_eq!(results.len(), 1);
@@ -202,5 +253,30 @@ mod tests {
         let tag = tagged.primary_tag().unwrap();
         assert!(tag.get_string(ItemKey::ReplayGainTrackGain).is_some());
         assert!(tag.get_string(ItemKey::ReplayGainTrackPeak).is_some());
+    }
+
+    #[test]
+    fn unsupported_formats_are_rejected_without_claiming_success() {
+        assert!(supports_replaygain_tags(Path::new("/music/song.flac")));
+        assert!(supports_replaygain_tags(Path::new("/music/song.mp3")));
+        assert!(supports_replaygain_tags(Path::new("/music/song.wav")));
+        assert!(!supports_replaygain_tags(Path::new("/music/track.dsf")));
+        assert!(!supports_replaygain_tags(Path::new("/music/track.dff")));
+        assert!(!supports_replaygain_tags(Path::new("/music/track.webm")));
+        assert!(!supports_replaygain_tags(Path::new("/music/track.mka")));
+        assert!(!supports_replaygain_tags(Path::new("/music/track.caf")));
+        assert!(!supports_replaygain_tags(Path::new("/music/Album.cue#01")));
+
+        let dir = tempfile::tempdir().unwrap();
+        let dsf = dir.path().join("track.dsf");
+        std::fs::write(&dsf, b"dummy").unwrap();
+        let result = ReplayGainResult {
+            path: dsf,
+            track_gain_db: -3.0,
+            track_peak: 0.8,
+            album_gain_db: None,
+            album_peak: None,
+        };
+        assert!(write_replaygain_tags(&result, &Holder::default()).is_err());
     }
 }

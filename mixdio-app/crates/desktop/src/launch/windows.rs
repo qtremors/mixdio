@@ -9,7 +9,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs::{File, OpenOptions},
     hash::{Hash, Hasher},
-    io::{self, Read, Write},
+    io::{self, Write},
     os::windows::{
         ffi::{OsStrExt, OsStringExt},
         fs::OpenOptionsExt,
@@ -20,15 +20,20 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_PIPE_BUSY,
-        ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE,
+        ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING,
+        ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
+        WAIT_TIMEOUT,
     },
     Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND, SECURITY_IDENTIFICATION,
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_INBOUND, ReadFile,
+        SECURITY_IDENTIFICATION,
     },
-    System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
-        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+    System::{
+        IO::{CancelIoEx, GetOverlappedResultEx, OVERLAPPED},
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+        },
     },
     UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow},
 };
@@ -40,6 +45,8 @@ pub enum Claim {
 
 /// How long to wait while other copies are being served.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// How long a connected client has to finish sending its request before being disconnected.
+const READ_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub fn encode(path: &OsStr, bytes: &mut Vec<u8>) {
     bytes.extend(path.encode_wide().chain([0]).flat_map(u16::to_le_bytes));
@@ -59,11 +66,31 @@ pub fn decode(bytes: &[u8]) -> Vec<OsString> {
         .collect()
 }
 
-pub fn claim(message: &[u8], data: &Path, requests: Sender<Request>) -> io::Result<Claim> {
+fn pipe_name(data: &Path) -> String {
     // The library lives in the user's profile, so its path also keeps accounts apart.
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     data.hash(&mut hash);
-    let name = format!(r"\\.\pipe\Mixdio-{:016x}", hash.finish());
+    format!(r"\\.\pipe\Mixdio-{:016x}", hash.finish())
+}
+
+/// Deliver a request only if an instance is already listening, without creating a pipe.
+pub fn send_existing(message: &[u8], data: &Path) -> io::Result<bool> {
+    let name = pipe_name(data);
+    let started = Instant::now();
+    loop {
+        match send(message, &name) {
+            Ok(()) => return Ok(true),
+            Err(error) if is(&error, ERROR_FILE_NOT_FOUND) => return Ok(false),
+            Err(error) if is(&error, ERROR_PIPE_BUSY) && started.elapsed() < PATIENCE => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+pub fn claim(message: &[u8], data: &Path, requests: Sender<Request>) -> io::Result<Claim> {
+    let name = pipe_name(data);
     let started = Instant::now();
     loop {
         match send(message, &name) {
@@ -108,7 +135,7 @@ fn create(name: &str) -> io::Result<File> {
     unsafe {
         let pipe = CreateNamedPipeW(
             name.as_ptr(),
-            PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
             PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1,
             0,
@@ -123,24 +150,95 @@ fn create(name: &str) -> io::Result<File> {
     }
 }
 
+/// Read one client request up to `MAX_REQUEST_BYTES` within `timeout`, cancelling any pending I/O
+/// before returning so no stack buffer outlives an overlapped operation.
+fn read_message(handle: HANDLE, timeout: Duration) -> io::Result<Vec<u8>> {
+    let deadline = Instant::now() + timeout;
+    let mut message = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while (message.len() as u64) < MAX_REQUEST_BYTES {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "pipe read timed out",
+            ));
+        }
+        let room = (MAX_REQUEST_BYTES - message.len() as u64).min(chunk.len() as u64) as u32;
+        let mut read = 0u32;
+        // SAFETY: `OVERLAPPED` is an all-zeros C struct; `chunk` and `overlapped` remain alive
+        // until the overlapped operation either finishes or is cancelled and drained below.
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        let ok = unsafe { ReadFile(handle, chunk.as_mut_ptr(), room, &mut read, &mut overlapped) };
+        if ok == 0 {
+            let error = io::Error::last_os_error();
+            if is(&error, ERROR_BROKEN_PIPE) {
+                break;
+            }
+            if !is(&error, ERROR_IO_PENDING) {
+                return Err(error);
+            }
+            let wait_ms = remaining.as_millis().clamp(1, u32::MAX as u128 - 1) as u32;
+            let done = unsafe { GetOverlappedResultEx(handle, &overlapped, &mut read, wait_ms, 0) };
+            if done == 0 {
+                let error = io::Error::last_os_error();
+                if is(&error, ERROR_BROKEN_PIPE) {
+                    break;
+                }
+                unsafe {
+                    CancelIoEx(handle, &overlapped);
+                    let _ = GetOverlappedResultEx(handle, &overlapped, &mut read, u32::MAX, 0);
+                }
+                return Err(if is(&error, WAIT_TIMEOUT) {
+                    io::Error::new(io::ErrorKind::TimedOut, "pipe read timed out")
+                } else {
+                    error
+                });
+            }
+        }
+        if read == 0 {
+            break;
+        }
+        message.extend_from_slice(&chunk[..read as usize]);
+    }
+    Ok(message)
+}
+
 fn serve(pipe: File, requests: &Sender<Request>) {
+    let handle = pipe.as_raw_handle() as HANDLE;
     loop {
-        // SAFETY: `pipe` owns the handle for the whole loop.
-        let connected = unsafe { ConnectNamedPipe(pipe.as_raw_handle(), std::ptr::null_mut()) };
+        // SAFETY: `pipe` owns the handle for the whole loop and `overlapped` outlives the wait.
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        let connected = unsafe { ConnectNamedPipe(handle, &mut overlapped) };
         if connected == 0 {
             let error = io::Error::last_os_error();
-            // A quick sender has connected already, or even left. Its message is still there.
-            if !is(&error, ERROR_PIPE_CONNECTED) && !is(&error, ERROR_NO_DATA) {
+            if is(&error, ERROR_IO_PENDING) {
+                let mut transferred = 0u32;
+                let ok = unsafe {
+                    GetOverlappedResultEx(handle, &overlapped, &mut transferred, u32::MAX, 0)
+                };
+                if ok == 0 {
+                    let error = io::Error::last_os_error();
+                    if is(&error, ERROR_BROKEN_PIPE) || is(&error, ERROR_NO_DATA) {
+                        unsafe { DisconnectNamedPipe(handle) };
+                        continue;
+                    }
+                    if !is(&error, ERROR_PIPE_CONNECTED) {
+                        log::warn!("Stopped listening for other copies of Mixdio: {error}");
+                        return;
+                    }
+                }
+            } else if !is(&error, ERROR_PIPE_CONNECTED) && !is(&error, ERROR_NO_DATA) {
                 log::warn!("Stopped listening for other copies of Mixdio: {error}");
                 return;
             }
         }
-        let mut message = Vec::new();
-        // Reading ends when the other copy closes its side.
-        let read = (&pipe).take(MAX_REQUEST_BYTES).read_to_end(&mut message);
-        let listening = read.is_err() || deliver(&message, requests);
+        let listening = match read_message(handle, READ_TIMEOUT) {
+            Ok(message) => deliver(&message, requests),
+            Err(_) => true,
+        };
         // SAFETY: as above.
-        unsafe { DisconnectNamedPipe(pipe.as_raw_handle()) };
+        unsafe { DisconnectNamedPipe(handle) };
         if !listening {
             return;
         }

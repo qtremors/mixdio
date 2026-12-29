@@ -160,6 +160,8 @@ impl MusicApp {
                 self.enqueue(None, opened.songs);
             } else {
                 self.queue.replace(opened.songs, 0);
+                self.selection.clear_queued();
+                self.clear_undo_queue();
                 self.load_current();
                 self.queue_changed();
                 self.status.clear();

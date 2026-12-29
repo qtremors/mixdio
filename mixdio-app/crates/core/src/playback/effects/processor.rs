@@ -190,17 +190,21 @@ impl Crossfeed {
             return;
         };
         let fs = (rate as f64).max(8000.0);
-        // BS2B standard gain matching so overall loudness stays neutral.
-        let g_lo = 10_f64.powf(-feed_db / 20.0);
-        let g_hi = 1.0 - g_lo / 2.0;
+        let fc = fc.min(fs * 0.45);
+        // BS2B channel separation at DC: direct_dc / cross_dc = 10^(feed_db / 20),
+        // normalized so direct_dc + cross_dc = 1.0 (0 dB mono sum).
+        let k = 10_f64.powf(-feed_db / 20.0);
+        let g_lo = k / (1.0 + k);
         let x = (-2.0 * PI * fc / fs).exp();
+        // Low-pass crossfeed: H_lo(z) = g_lo * (1 - x) / (1 - x * z^-1)
         self.a0_lo = g_lo * (1.0 - x);
         self.b1_lo = x;
-        let fc_hi = fc * 1.45;
-        let x_hi = (-2.0 * PI * fc_hi / fs).exp();
-        self.a0_hi = g_hi;
-        self.a1_hi = -g_hi * x_hi * 0.65;
-        self.b1_hi = x_hi * 0.65;
+        // Complementary high-shelf direct filter: H_hi(z) = 1 - H_lo(z)
+        //   = (1 - g_lo * (1 - x) - x * z^-1) / (1 - x * z^-1)
+        // At DC: H_hi(1) = 1 - g_lo; at HF: H_hi(-1) -> 1.0; mono sum H_hi(z) + H_lo(z) == 1.0.
+        self.a0_hi = 1.0 - self.a0_lo;
+        self.a1_hi = -x;
+        self.b1_hi = x;
         self.active = true;
     }
 
@@ -278,7 +282,7 @@ impl Processor {
         let crossfeed_changed = self.effects.crossfeed != next.crossfeed;
         self.rebuild_all(next);
         if enabling || mode_changed {
-            self.reset_filters();
+            self.reset();
         }
         if crossfeed_changed {
             self.crossfeed.reset();
@@ -286,7 +290,7 @@ impl Processor {
     }
 
     /// Clear filter delay lines without disturbing interleaved channel alignment.
-    fn reset_filters(&mut self) {
+    pub fn reset(&mut self) {
         for channel in &mut self.filters {
             for f in channel {
                 f.z1 = 0.;
@@ -312,8 +316,8 @@ impl Processor {
         let balance = self.effects.balance as f64;
 
         for frame in samples.chunks_exact_mut(channels) {
-            let mut vals = [0.0f64; 8];
-            let ch_count = channels.min(8);
+            let mut vals = [0.0f64; 16];
+            let ch_count = channels.min(vals.len());
             for (ch, s) in frame.iter().enumerate().take(ch_count) {
                 let mut v = if s.is_finite() { *s as f64 } else { 0.0 };
                 if eq_enabled {
@@ -339,7 +343,7 @@ impl Processor {
                     }
                 }
             }
-            for (dst, v) in frame.iter_mut().zip(vals) {
+            for (dst, v) in frame.iter_mut().zip(vals).take(ch_count) {
                 *dst = v as f32;
             }
         }

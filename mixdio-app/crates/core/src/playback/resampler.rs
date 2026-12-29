@@ -4,12 +4,17 @@
 //! Audiophile-grade windowed-sinc resampling (Rubato) and channel routing.
 //! Completely bypassed when source rate, channels, and playback speed match output.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rubato::{
     Adjustable, Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
     WindowFunction, audioadapter_buffers::direct::InterleavedSlice,
 };
 use serde::{Deserialize, Serialize};
+
+const MIN_RATE: u32 = 4_000;
+const MAX_RATE: u32 = 1_536_000;
+const MAX_CHANNELS: usize = 16;
+const MAX_RATIO: f64 = 64.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ResamplerQuality {
@@ -78,9 +83,13 @@ pub fn remix_channels(input: &[f32], src_ch: usize, dst_ch: usize, out: &mut Vec
     let frames = input.len() / src_ch;
     out.reserve(frames * dst_ch);
     for frame in input.chunks_exact(src_ch) {
-        if src_ch == 1 && dst_ch == 2 {
+        if src_ch == 1 && dst_ch >= 2 {
+            // Center mono in L + R and leave any surround/LFE channels silent.
             out.push(frame[0]);
             out.push(frame[0]);
+            for _ in 2..dst_ch {
+                out.push(0.0);
+            }
         } else if src_ch >= 2 && dst_ch == 1 {
             out.push((frame[0] + frame[1]) * 0.5);
         } else if src_ch >= 6 && dst_ch == 2 {
@@ -99,7 +108,7 @@ pub fn remix_channels(input: &[f32], src_ch: usize, dst_ch: usize, out: &mut Vec
             out.push(r * 0.65);
         } else {
             for ch in 0..dst_ch {
-                out.push(frame[ch.min(src_ch - 1)]);
+                out.push(frame.get(ch).copied().unwrap_or(0.0));
             }
         }
     }
@@ -134,9 +143,18 @@ impl SincResampler {
         speed: f32,
         quality: ResamplerQuality,
     ) -> Result<Self> {
-        let channels = channels.max(1);
+        if channels == 0 || channels > MAX_CHANNELS {
+            bail!("Unsupported channel count for resampling: {channels}");
+        }
+        if !(MIN_RATE..=MAX_RATE).contains(&src_rate) || !(MIN_RATE..=MAX_RATE).contains(&dst_rate)
+        {
+            bail!("Unsupported sample rate for resampling: {src_rate} -> {dst_rate} Hz");
+        }
         let speed = sane_speed(speed);
         let ratio = f64::from(dst_rate) / (f64::from(src_rate) * f64::from(speed));
+        if !ratio.is_finite() || ratio <= 0.0 || ratio > MAX_RATIO || ratio < (1.0 / MAX_RATIO) {
+            bail!("Resampling ratio {ratio:.2} is outside supported bounds");
+        }
         let inner = Async::<f32>::new_sinc(
             ratio,
             4.0,
@@ -241,10 +259,15 @@ impl SincResampler {
         }
         self.flushed = true;
         while self.owed >= 0.5 {
+            let prev_lead = self.lead_in;
+            let prev_owed = self.owed;
             let missing = self.inner.input_frames_next() * self.channels;
             self.pending_in
                 .resize(missing.max(self.pending_in.len()), 0.);
             self.process_available()?;
+            if self.lead_in == prev_lead && self.owed >= prev_owed {
+                break;
+            }
         }
         // The silence that pushed the music out is not part of it.
         let extra = (-self.owed).round().max(0.) as usize * self.channels;
@@ -337,5 +360,50 @@ mod tests {
             let error = (out[frame * 2] - expected(frame)).abs();
             assert!(error < HALF_SAMPLE, "frame {frame} is off by {error}");
         }
+    }
+
+    #[test]
+    fn remix_channels_keeps_surround_silent_for_stereo_and_mono() {
+        let mut out = Vec::new();
+        remix_channels(&[0.25, -0.75], 2, 6, &mut out);
+        assert_eq!(out, [0.25, -0.75, 0.0, 0.0, 0.0, 0.0]);
+
+        remix_channels(&[0.25, -0.75], 2, 8, &mut out);
+        assert_eq!(out, [0.25, -0.75, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+
+        remix_channels(&[0.5], 1, 6, &mut out);
+        assert_eq!(out, [0.5, 0.5, 0.0, 0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn rejects_unbounded_sample_rates_and_ratios() {
+        assert!(SincResampler::new(2, 1, 192_000, 1.0, ResamplerQuality::Fast).is_err());
+        assert!(SincResampler::new(2, 44_100, 5_000_000, 1.0, ResamplerQuality::Fast).is_err());
+        assert!(SincResampler::new(0, 44_100, 48_000, 1.0, ResamplerQuality::Fast).is_err());
+        assert!(SincResampler::new(32, 44_100, 48_000, 1.0, ResamplerQuality::Fast).is_err());
+        assert!(SincResampler::new(2, 4_000, 1_536_000, 0.5, ResamplerQuality::Fast).is_err());
+    }
+
+    #[test]
+    fn finish_preserves_full_tail_at_high_upsampling_and_half_speed() {
+        // 44.1 kHz -> 192 kHz at 0.5x speed (~8.7x ratio): 4410 input frames = 38,400 output frames.
+        let mut r = SincResampler::new(2, 44_100, 192_000, 0.5, ResamplerQuality::Fast).unwrap();
+        r.push_input(&tone(0..4410));
+        r.process_available().unwrap();
+        let mut drained = Vec::new();
+        while r.available() > 0 {
+            drained.extend_from_slice(r.take(2048 * 2));
+        }
+        r.finish().unwrap();
+        // Flushed tail exceeds a single 2048-frame ring chunk and must drain completely in chunks.
+        assert!(r.available() > 2048 * 2);
+        while r.available() > 0 {
+            drained.extend_from_slice(r.take(2048 * 2));
+        }
+        let frames = drained.len() / 2;
+        assert!(
+            frames.abs_diff(38_400) <= 2,
+            "expected ~38400 frames, got {frames}"
+        );
     }
 }

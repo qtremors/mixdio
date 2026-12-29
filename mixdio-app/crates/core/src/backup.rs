@@ -9,7 +9,7 @@ mod restore;
 pub use mapping::Mapping;
 pub use restore::{Restore, restore};
 
-use crate::{file_io, library::Library, settings::Preferences};
+use crate::{collage::Collage, drawing::Drawing, file_io, library::Library, settings::Preferences};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -33,6 +33,9 @@ pub struct Backup {
     pub songs: Vec<TrackCuration>,
     pub playlists: Vec<SavedPlaylist>,
     pub artwork: Vec<SavedArtwork>,
+    /// Covers that Mixdio draws or puts together, in archives since 0.3.0. Earlier versions pass over them.
+    #[serde(default)]
+    pub drawings: Vec<SavedDrawing>,
     /// Absent from archives written before listening history existed.
     #[serde(default)]
     pub listens: Vec<SavedListen>,
@@ -61,8 +64,17 @@ pub struct SavedPlaylist {
 pub struct SavedArtwork {
     pub artist: Option<String>,
     pub playlist: Option<usize>,
+    #[serde(default)]
+    pub mix: Option<String>,
     #[serde(with = "base64_bytes")]
     pub bytes: Vec<u8>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SavedDrawing {
+    pub artist: Option<String>,
+    pub playlist: Option<usize>,
+    pub mix: Option<String>,
+    pub drawing: PathBuf,
 }
 pub fn write(library: &Library, destination: &Path) -> Result<()> {
     ensure!(
@@ -75,9 +87,12 @@ pub fn write(library: &Library, destination: &Path) -> Result<()> {
     let snapshot = library.full_snapshot()?;
     let by_id: HashMap<_, _> = snapshot.songs.iter().map(|s| (s.id, &s.path)).collect();
     let mut artwork = Vec::new();
+    let mut drawings = Vec::new();
     for (key, path) in &snapshot.artwork {
-        let (artist, playlist) = if let Some(artist) = key.strip_prefix("artist:") {
-            (Some(artist.to_owned()), None)
+        let (artist, playlist, mix) = if let Some(artist) = key.strip_prefix("artist:") {
+            (Some(artist.to_owned()), None, None)
+        } else if let Some(mix) = key.strip_prefix("mix:") {
+            (None, None, Some(mix.to_owned()))
         } else if let Some(id) = key
             .strip_prefix("playlist:")
             .and_then(|id| id.parse::<i64>().ok())
@@ -86,10 +101,19 @@ pub fn write(library: &Library, destination: &Path) -> Result<()> {
             let Some(index) = snapshot.playlists.iter().position(|p| p.id == id) else {
                 continue;
             };
-            (None, Some(index))
+            (None, Some(index), None)
         } else {
             continue;
         };
+        if is_made_up(path) {
+            drawings.push(SavedDrawing {
+                artist,
+                playlist,
+                mix,
+                drawing: path.clone(),
+            });
+            continue;
+        }
         // Skip cover files missing from disk instead of aborting the entire backup.
         let Ok(meta) = std::fs::metadata(path) else {
             continue;
@@ -104,6 +128,7 @@ pub fn write(library: &Library, destination: &Path) -> Result<()> {
         artwork.push(SavedArtwork {
             artist,
             playlist,
+            mix,
             bytes,
         });
     }
@@ -165,6 +190,7 @@ pub fn write(library: &Library, destination: &Path) -> Result<()> {
             })
             .collect(),
         artwork,
+        drawings,
         listens,
     };
     let bytes = serde_json::to_vec(&archive)?;
@@ -203,6 +229,7 @@ fn validate(backup: &Backup) -> Result<()> {
         backup.songs.len() <= 200_000
             && backup.playlists.len() <= 10_000
             && backup.artwork.len() <= MAX_ARTWORK_ITEMS
+            && backup.drawings.len() <= MAX_ARTWORK_ITEMS
             && backup.listens.len() <= MAX_LISTENS,
         "Backup contains too many records"
     );
@@ -227,15 +254,38 @@ fn validate(backup: &Backup) -> Result<()> {
     }
     for art in &backup.artwork {
         ensure!(
-            art.bytes.len() <= 8 * 1024 * 1024 && art.artist.is_some() != art.playlist.is_some(),
+            art.bytes.len() <= 8 * 1024 * 1024,
             "Invalid artwork in backup"
         );
-        if let Some(index) = art.playlist {
-            ensure!(
-                index < backup.playlists.len(),
-                "Invalid artwork playlist reference"
-            );
-        }
+        validate_owner(&art.artist, art.playlist, &art.mix, backup)?;
     }
+    for art in &backup.drawings {
+        ensure!(is_made_up(&art.drawing), "Invalid artwork in backup");
+        validate_owner(&art.artist, art.playlist, &art.mix, backup)?;
+    }
+    Ok(())
+}
+
+/// Whether a cover is only a description, which needs no picture beside it.
+fn is_made_up(cover: &Path) -> bool {
+    Drawing::from_path(cover).is_some() || Collage::from_path(cover).is_some()
+}
+
+/// Artwork belongs to exactly one artist, playlist, or mix.
+fn validate_owner(
+    artist: &Option<String>,
+    playlist: Option<usize>,
+    mix: &Option<String>,
+    backup: &Backup,
+) -> Result<()> {
+    let owners = [artist.is_some(), playlist.is_some(), mix.is_some()];
+    ensure!(
+        owners.into_iter().filter(|owner| *owner).count() == 1,
+        "Invalid artwork in backup"
+    );
+    ensure!(
+        playlist.is_none_or(|index| index < backup.playlists.len()),
+        "Invalid artwork playlist reference"
+    );
     Ok(())
 }

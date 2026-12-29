@@ -23,12 +23,9 @@ impl ApeStream {
         let decoder = ApeDecoder::new(BufReader::new(file))
             .map_err(|e| anyhow!("Cannot open APE {}: {e}", path.display()))?;
         let info = decoder.info().clone();
+        validate_stream_params(info.sample_rate, info.channels)?;
         let total_frames = decoder.total_frames();
-        let duration = if info.sample_rate > 0 {
-            Some(info.total_samples as f64 / info.sample_rate as f64)
-        } else {
-            None
-        };
+        let duration = Some(info.total_samples as f64 / info.sample_rate as f64);
         let bitrate = duration
             .filter(|d| *d > 0.0)
             .map(|d| ((file_size as f64 * 8.0) / (d * 1000.0)) as u32);

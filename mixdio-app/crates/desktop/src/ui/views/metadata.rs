@@ -9,6 +9,38 @@ use super::{
 use crate::ui::file_tasks::FileTask;
 use mixdio_core::metadata::PictureType;
 
+/// What a picture shows, in the words of the menu.
+const PICTURES: [(PictureType, &str); 21] = [
+    (PictureType::CoverFront, "Front cover"),
+    (PictureType::CoverBack, "Back cover"),
+    (PictureType::Leaflet, "Booklet"),
+    (PictureType::Media, "Disc or record"),
+    (PictureType::Artist, "Artist"),
+    (PictureType::Band, "Band"),
+    (PictureType::Composer, "Composer"),
+    (PictureType::Illustration, "Illustration"),
+    (PictureType::BandLogo, "Band logo"),
+    (PictureType::PublisherLogo, "Publisher logo"),
+    (PictureType::Other, "Other"),
+    (PictureType::Icon, "Icon"),
+    (PictureType::OtherIcon, "Other icon"),
+    (PictureType::LeadArtist, "Lead artist"),
+    (PictureType::Conductor, "Conductor"),
+    (PictureType::Lyricist, "Lyricist"),
+    (PictureType::RecordingLocation, "Recording location"),
+    (PictureType::DuringRecording, "During recording"),
+    (PictureType::DuringPerformance, "During performance"),
+    (PictureType::ScreenCapture, "Screen capture"),
+    (PictureType::BrightFish, "Bright fish"),
+];
+
+fn picture_name(kind: PictureType) -> &'static str {
+    PICTURES
+        .iter()
+        .find(|(known, _)| *known == kind)
+        .map_or("Other", |(_, name)| *name)
+}
+
 impl MusicApp {
     pub(in crate::ui) fn render_metadata(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let Some(editor) = &self.metadata else {
@@ -55,14 +87,20 @@ impl MusicApp {
                     )
                     .into_any_element();
             }
-            return div().px_8().child("Reading tags…").into_any_element();
+            return div()
+                .px_8()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child("Reading tags…")
+                .into_any_element();
         };
         let id = editor.document.song_id;
         let saving = editor.saving;
         let simple_pictures = editor.document.tag_type == mixdio_core::metadata::TagType::Mp4Ilst;
         let view = cx.entity().downgrade();
         let fields = editor.document.available_fields();
-        let mut form = div().flex().flex_wrap().mx_neg_2();
+        // The last row needs no room below it.
+        let mut form = div().flex().flex_wrap().mx_neg_2().mb_neg_4();
         for (index, (field, input)) in editor
             .document
             .fields
@@ -110,38 +148,15 @@ impl MusicApp {
                         .flex_col()
                         .gap_2()
                         .child(
-                            Button::new(("picture-type", index))
-                                .small()
-                                .rounded_full()
-                                .label(format!("{:?}", artwork.picture.pic_type()))
-                                .disabled(saving || simple_pictures)
-                                .dropdown_menu(move |mut menu, _, _| {
-                                    for kind in [
-                                        PictureType::CoverFront,
-                                        PictureType::CoverBack,
-                                        PictureType::Leaflet,
-                                        PictureType::Media,
-                                        PictureType::Artist,
-                                        PictureType::Band,
-                                        PictureType::Composer,
-                                        PictureType::Illustration,
-                                        PictureType::BandLogo,
-                                        PictureType::PublisherLogo,
-                                        PictureType::Other,
-                                        PictureType::Icon,
-                                        PictureType::OtherIcon,
-                                        PictureType::LeadArtist,
-                                        PictureType::Conductor,
-                                        PictureType::Lyricist,
-                                        PictureType::RecordingLocation,
-                                        PictureType::DuringRecording,
-                                        PictureType::DuringPerformance,
-                                        PictureType::ScreenCapture,
-                                        PictureType::BrightFish,
-                                    ] {
-                                        let view = view.clone();
-                                        menu = menu.item(
-                                            PopupMenuItem::new(format!("{kind:?}")).on_click(
+                            div().flex().child(
+                                Button::new(("picture-type", index))
+                                    .label(picture_name(artwork.picture.pic_type()))
+                                    .child(Icon::new(IconName::ChevronDown).size_4())
+                                    .disabled(saving || simple_pictures)
+                                    .dropdown_menu(move |mut menu, _, _| {
+                                        for (kind, name) in PICTURES {
+                                            let view = view.clone();
+                                            menu = menu.item(PopupMenuItem::new(name).on_click(
                                                 move |_, _, cx| {
                                                     let _ = view.update(cx, |this, cx| {
                                                         if let Some(editor) = &mut this.metadata
@@ -157,11 +172,11 @@ impl MusicApp {
                                                         }
                                                     });
                                                 },
-                                            ),
-                                        );
-                                    }
-                                    menu
-                                }),
+                                            ));
+                                        }
+                                        menu
+                                    }),
+                            ),
                         )
                         .child(
                             div()
@@ -192,8 +207,6 @@ impl MusicApp {
                 picture = picture.child(
                     Button::new((label, index))
                         .ghost()
-                        .small()
-                        .rounded_full()
                         .icon(Icon::new(icon))
                         .tooltip(title)
                         .accessibility_label(title)
@@ -219,9 +232,6 @@ impl MusicApp {
             }
             picture = picture.child(
                 Button::new(("remove-picture", index))
-                    .ghost()
-                    .small()
-                    .rounded_full()
                     .label("Remove")
                     .disabled(saving)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -244,13 +254,11 @@ impl MusicApp {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_2()
             .child(
                 Button::new("save-metadata")
                     .primary()
-                    .small()
-                    .rounded_full()
-                    .px_4()
+                    .w(px(132.))
                     .label(if saving { "Saving…" } else { "Save to file" })
                     .disabled(saving || !editor.dirty)
                     .tooltip("Ctrl+S")
@@ -258,8 +266,7 @@ impl MusicApp {
             )
             .child(
                 Button::new("reload-metadata")
-                    .small()
-                    .rounded_full()
+                    .w(px(92.))
                     .label(if editor.dirty { "Revert" } else { "Reload" })
                     .tooltip("Read the file again")
                     .disabled(saving)
@@ -267,6 +274,7 @@ impl MusicApp {
             )
             .child(
                 div()
+                    .pl_1()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child(if editor.message.is_empty() {
@@ -319,13 +327,13 @@ impl MusicApp {
                                 )
                             })
                             .child(form)
-                            .child(
+                            .child({
+                                let no_fields = fields.is_empty();
                                 div().flex().child(
                                     Button::new("add-metadata-field")
-                                        .small()
-                                        .rounded_full()
+                                        .icon(Icon::new(IconName::Plus))
                                         .label("Add extended field")
-                                        .disabled(saving)
+                                        .disabled(saving || no_fields)
                                         .dropdown_menu(move |mut menu, _, _| {
                                             for (index, (_, label)) in fields.iter().enumerate() {
                                                 let view = view.clone();
@@ -343,8 +351,8 @@ impl MusicApp {
                                             }
                                             menu
                                         }),
-                                ),
-                            ),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -374,8 +382,7 @@ impl MusicApp {
                             .child(
                                 div().flex().child(
                                     Button::new("add-metadata-picture")
-                                        .small()
-                                        .rounded_full()
+                                        .icon(Icon::new(IconName::Plus))
                                         .label("Add artwork")
                                         .disabled(saving || self.picking_file)
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -389,7 +396,7 @@ impl MusicApp {
                         div()
                             .text_xs()
                             .text_color(cx.theme().muted_foreground)
-                            .child("Available fields depend on the file format. Audio properties are read-only. Playback pauses if this track is open or preloaded while saving."),
+                            .child("Available fields depend on the file format. Audio properties are read-only. Tags save cleanly without interrupting playback."),
                     ),
             ), &self.page_scroll);
         div()

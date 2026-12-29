@@ -42,6 +42,8 @@ struct Heard {
     track: Track,
     duration: Option<Duration>,
     seconds: f64,
+    sample_rate: u32,
+    channels: u16,
 }
 
 /// A following track that is already buffered behind the one being heard.
@@ -50,6 +52,8 @@ struct Handover {
     frames: u64,
     track: Track,
     duration: Option<Duration>,
+    sample_rate: u32,
+    channels: u16,
 }
 
 /// What is to blame when a track cannot start.
@@ -63,6 +67,12 @@ fn why_unplayable(path: &Path, error: &anyhow::Error) -> String {
         let name = path.file_name().unwrap_or(path.as_os_str());
         format!("Cannot play {}: {error:#}", name.to_string_lossy())
     })
+}
+
+fn why_silent(error: &anyhow::Error) -> String {
+    // What the system says about its devices helps in a report, and nobody else.
+    log::error!("Could not open the sound output: {error:#}");
+    "This sound output does not work. Choose another one in Settings.".into()
 }
 
 fn safe_gain(gain: f32) -> f32 {
@@ -99,6 +109,9 @@ struct Player {
     generation: u64,
 
     output: Option<AudioOutput>,
+    /// The `(rate, channels)` last requested when opening `output`, so Exclusive fallback to
+    /// Shared does not tear down and retry on every track of the same album.
+    requested_format: Option<(u32, u16)>,
     source: Option<Source>,
     heard: Option<Heard>,
     handover: Option<Handover>,
@@ -139,6 +152,7 @@ pub(super) fn run(commands: Receiver<AudioCommand>, events: signal::Sender<Audio
                 Err(_) => break,
             },
         };
+        player.advance();
         player.check_device();
         if let Some(command) = command {
             player.handle(command);
@@ -157,6 +171,7 @@ impl Player {
             device_failed: None,
             generation: 0,
             output: None,
+            requested_format: None,
             source: None,
             heard: None,
             handover: None,
@@ -209,11 +224,14 @@ impl Player {
         // Be on time for the next track and for the end.
         let next = match (&self.handover, &self.source) {
             (Some(handover), _) => Some(handover.frames),
-            (None, Some(source)) if source.ended => Some(out.ring.waiting_frames()),
+            (None, Some(source)) if source.ended && !source.has_tail() => {
+                Some(out.ring.waiting_frames())
+            }
             _ => None,
         };
         let until = next.map_or(TOP_UP, |frames| {
-            Duration::from_secs_f64(frames as f64 / f64::from(out.info.sample_rate))
+            Duration::try_from_secs_f64(frames as f64 / f64::from(out.info.sample_rate.max(1)))
+                .unwrap_or(TOP_UP)
         });
         Some(until.clamp(Duration::from_millis(5), TOP_UP))
     }
@@ -256,7 +274,7 @@ impl Player {
                                 reason: why_unplayable(&path, &error),
                             }),
                             LoadError::Output(error) => {
-                                self.fail(format!("Cannot use this output: {error:#}"), true);
+                                self.fail(why_silent(&error), true);
                             }
                         }
                     }
@@ -390,6 +408,8 @@ impl Player {
             track: source.track.clone(),
             duration,
             seconds: start.as_secs_f64(),
+            sample_rate: source.decoder.sample_rate(),
+            channels: source.decoder.channels(),
         });
         self.source = Some(source);
         Ok(duration)

@@ -182,3 +182,16 @@ fn opened_tracks_stay_queued_until_the_library_gains_them() {
     assert_eq!(names(std::slice::from_ref(current)), ["2 two.wav"]);
     assert!(!current.is_outside());
 }
+
+#[test]
+fn opening_a_folder_skips_cached_library_tracks_deleted_from_disk() {
+    let music = Music::new();
+    std::fs::remove_file(music.root.join("Known/1.wav")).unwrap();
+    let opened = music.open(&["Known"]);
+    assert_eq!(names(&opened.songs), ["2.wav"]);
+    assert!(opened.failed.is_empty());
+
+    let missing_file = music.open(&["Known/1.wav"]);
+    assert!(missing_file.songs.is_empty());
+    assert_eq!(missing_file.failed.len(), 1);
+}

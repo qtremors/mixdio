@@ -9,6 +9,8 @@ mod desktop;
 mod library_events;
 mod startup;
 
+pub(in crate::ui) use startup::Arrival;
+
 use super::*;
 
 impl MusicApp {

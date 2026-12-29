@@ -21,25 +21,31 @@ pub(super) fn apart(content: Div) -> Div {
     })
 }
 
-/// Background of an entry. Pointing at a selected or playing one must not hide that it is.
+/// Mark an entry that plays or is selected, and light it up under the pointer. Also tells how far it
+/// is lit.
 pub(super) fn highlight(
     entry: Stateful<Div>,
-    playing: bool,
-    selected: bool,
-    hover: Hsla,
-    cx: &App,
-) -> Stateful<Div> {
-    let strength = if selected {
-        0.18
-    } else if playing {
-        0.09
-    } else {
-        return entry.hover(|d| d.bg(hover));
-    };
+    id: impl Into<ElementId>,
+    marked: (bool, bool),
+    palette: theme::StudioPalette,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Stateful<Div>, f32) {
     let primary = cx.theme().primary;
-    entry
-        .bg(primary.opacity(strength))
-        .hover(|d| d.bg(primary.opacity(strength + 0.05)))
+    let strength = match marked {
+        (_, true) => 0.18,
+        (true, false) => 0.09,
+        (false, false) => {
+            let surface = motion::Surface::bare(palette.card, palette.card_high);
+            return motion::lit(entry, id, surface, window, cx);
+        }
+    };
+    let surface = motion::Surface {
+        rest: primary.opacity(strength),
+        over: primary.opacity(strength + 0.05),
+        held: primary.opacity(strength + 0.1),
+    };
+    motion::lit(entry, id, surface, window, cx)
 }
 
 impl MusicApp {
@@ -52,12 +58,16 @@ impl MusicApp {
     ) {
         window.focus(&self.focus, cx);
         if let Some(qindex) = queue_index {
-            self.queue.select(qindex);
+            if self.queue.select(qindex).is_none() {
+                return;
+            }
         } else {
             let Some(selected) = song_index(self.listed(), index) else {
                 return;
             };
             self.queue.replace(self.visible_songs(), selected);
+            self.selection.clear_queued();
+            self.clear_undo_queue();
         }
         self.load_current();
         self.queue_changed();
@@ -78,7 +88,8 @@ impl MusicApp {
         div()
             .w_full()
             .h(px(self.row_height()))
-            .px_3()
+            // Starts where the title of the page does.
+            .pr_3()
             .pb(px(6.))
             .flex()
             .items_end()

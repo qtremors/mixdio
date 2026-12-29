@@ -37,7 +37,11 @@ pub fn open(_: &Window, signal: &Signal) -> (Option<Controls>, Receiver<Event>) 
     let (changes, change_rx) = mpsc::channel();
     let state = Arc::new(Mutex::new(State {
         track: None,
-        playback: Playback::default(),
+        playback: Playback {
+            stopped: true,
+            speed: 1.,
+            ..Playback::default()
+        },
         since: Instant::now(),
     }));
     let shared = state.clone();

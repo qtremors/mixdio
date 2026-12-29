@@ -8,8 +8,11 @@
 
 use super::*;
 
-/// Time to cover about two thirds of what is left of the way.
-const PACE: f32 = 0.055;
+/// Quickness of an area. It sets off gently, is halfway after two divided by this, in seconds, and
+/// settles without passing its destination.
+const QUICKNESS: f32 = 26.;
+/// A new journey starts as if it had been under way for this long, so that its first frame moves.
+const HEAD_START: Duration = Duration::from_millis(12);
 /// Close enough to be there.
 const THERE: f32 = 0.5;
 /// Longer ways than this many views are jumped, instead of rushing past everything on them.
@@ -24,6 +27,8 @@ struct Journey {
     destination: Point<Pixels>,
     /// Where this left the area. If it is elsewhere, something else moved it, and has the say.
     left: Point<Pixels>,
+    /// How fast it is, in each second.
+    speed: Point<Pixels>,
     since: Instant,
 }
 
@@ -50,9 +55,14 @@ fn within(point: Point<Pixels>, handle: &ScrollHandle) -> Point<Pixels> {
     )
 }
 
-/// How much of the way is left after some time.
-fn left_after(seconds: f32) -> f32 {
-    (-seconds / PACE).exp()
+/// The way that is left, and the speed, after some time.
+fn after(way: f32, speed: f32, seconds: f32) -> (f32, f32) {
+    let pull = speed + QUICKNESS * way;
+    let fading = (-QUICKNESS * seconds).exp();
+    (
+        (way + pull * seconds) * fading,
+        (speed - QUICKNESS * pull * seconds) * fading,
+    )
 }
 
 impl Journey {
@@ -66,10 +76,17 @@ impl Journey {
         if !close(self.handle.offset(), self.left) {
             return false;
         }
-        let left = left_after(now.saturating_duration_since(self.since).as_secs_f32());
+        let seconds = now.saturating_duration_since(self.since).as_secs_f32();
         self.since = now;
         let to = self.destination;
-        let mut next = to + (self.left - to) * left;
+        let axis = |left: Pixels, to: Pixels, speed: Pixels| {
+            let (way, speed) = after((left - to).into(), speed.into(), seconds);
+            (to + px(way), px(speed))
+        };
+        let (x, speed_x) = axis(self.left.x, to.x, self.speed.x);
+        let (y, speed_y) = axis(self.left.y, to.y, self.speed.y);
+        self.speed = gpui_kit::point(speed_x, speed_y);
+        let mut next = gpui_kit::point(x, y);
         let arrived = close(next, to);
         if arrived {
             next = to;
@@ -126,7 +143,8 @@ pub(super) fn to(
                 view,
                 destination,
                 left: handle.offset(),
-                since: now,
+                speed: Point::default(),
+                since: now.checked_sub(HEAD_START).unwrap_or(now),
             });
         }
     }
@@ -206,6 +224,7 @@ mod tests {
             view: EntityId::from(1),
             destination: at(to),
             left: at(from),
+            speed: Point::default(),
             since: Instant::now(),
         }
     }

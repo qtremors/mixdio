@@ -34,17 +34,22 @@ pub(super) struct Context {
     pub cancel: Arc<AtomicBool>,
 }
 
+struct Waiting {
+    command: Command,
+    cancel_was_set: bool,
+}
+
 pub(super) struct Worker {
     pub library: Library,
     pub paths: AppPaths,
     pub holder: Holder,
     pub cancel: Arc<AtomicBool>,
     pub watch: Watch,
-    current: Arc<Snapshot>,
+    pub current: Arc<Snapshot>,
     events: Events,
     inbox: Receiver<Command>,
     /// Commands that arrived during a scan and have to wait for its end.
-    waiting: VecDeque<Command>,
+    waiting: VecDeque<Waiting>,
 }
 
 pub(super) fn run(context: Context) {
@@ -148,22 +153,49 @@ impl Worker {
         }
     }
 
+    /// Check whether a `Shutdown` command is already queued, without reordering pending commands.
+    pub fn shutdown_pending(&mut self) -> bool {
+        let cancel_was_set = self.cancel.load(Ordering::Relaxed);
+        while let Ok(command) = self.inbox.try_recv() {
+            self.waiting.push_back(Waiting {
+                command,
+                cancel_was_set,
+            });
+        }
+        self.waiting
+            .iter()
+            .any(|item| matches!(item.command, Command::Shutdown { .. }))
+    }
+
     fn serve(&mut self) -> Result<()> {
         loop {
             self.watch.update(&self.library);
-            let command = match self.waiting.pop_front() {
-                Some(command) => Ok(command),
+            let next = match self.waiting.pop_front() {
+                Some(item) => Ok(item),
                 None => match self.watch.patience() {
-                    Some(patience) => self.inbox.recv_timeout(patience),
-                    None => self.inbox.recv().map_err(RecvTimeoutError::from),
+                    Some(patience) => self.inbox.recv_timeout(patience).map(|command| Waiting {
+                        command,
+                        cancel_was_set: true,
+                    }),
+                    None => self
+                        .inbox
+                        .recv()
+                        .map(|command| Waiting {
+                            command,
+                            cancel_was_set: true,
+                        })
+                        .map_err(RecvTimeoutError::from),
                 },
             };
-            let command = match command {
-                Ok(command) => command,
+            let item = match next {
+                Ok(item) => item,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(RecvTimeoutError::Timeout) if self.watch.take_due_scan() => {
-                    self.cancel.store(false, Ordering::Relaxed);
-                    Command::Scan
+                    if !self.shutdown_pending() {
+                        self.cancel.store(false, Ordering::Relaxed);
+                        self.scan(false)?;
+                    }
+                    continue;
                 }
                 Err(RecvTimeoutError::Timeout) => continue,
             };
@@ -171,7 +203,7 @@ impl Worker {
                 session,
                 preferences,
                 ack,
-            } = command
+            } = item.command
             {
                 let saved = self
                     .library
@@ -180,18 +212,32 @@ impl Worker {
                 let _ = ack.send(saved);
                 return Ok(());
             }
-            self.handle(command)?;
+            let cancelled_while_queued =
+                !item.cancel_was_set && self.cancel.load(Ordering::Relaxed);
+            self.handle(item.command, cancelled_while_queued)?;
         }
     }
 
     /// Carry out what cannot wait for a scan to end.
     pub fn serve_meanwhile(&mut self) {
+        let mut kept = VecDeque::with_capacity(self.waiting.len());
+        while let Some(item) = self.waiting.pop_front() {
+            if can_interrupt(&item.command) {
+                let _ = self.handle(item.command, false);
+            } else {
+                kept.push_back(item);
+            }
+        }
+        self.waiting = kept;
         while let Ok(command) = self.inbox.try_recv() {
             if can_interrupt(&command) {
                 // Without anyone listening, the scan is cancelled as well.
-                let _ = self.handle(command);
+                let _ = self.handle(command, false);
             } else {
-                self.waiting.push_back(command);
+                self.waiting.push_back(Waiting {
+                    command,
+                    cancel_was_set: self.cancel.load(Ordering::Relaxed),
+                });
             }
         }
     }
@@ -215,7 +261,7 @@ impl Worker {
         }
     }
 
-    fn handle(&mut self, command: Command) -> Result<()> {
+    fn handle(&mut self, command: Command, cancelled_while_queued: bool) -> Result<()> {
         match command {
             Command::Shutdown { .. } => unreachable!("handled where the worker ends"),
             Command::FoldersChanged | Command::Recover(_) => {}
@@ -252,7 +298,11 @@ impl Worker {
                 Ok(None) => {}
                 Err(error) => self.fail(&error)?,
             },
-            Command::Scan => self.scan()?,
+            Command::Scan => {
+                if !self.shutdown_pending() {
+                    self.scan(true)?;
+                }
+            }
             Command::AddFolderAndScan(folder) => {
                 let added = self.library.add_root(&folder);
                 self.scan_after(added)?;
@@ -264,11 +314,40 @@ impl Worker {
             Command::ScanReplayGain {
                 song_ids,
                 album_mode,
-            } => self.scan_replay_gain(&song_ids, album_mode)?,
+            } => {
+                if self.shutdown_pending() {
+                    return Ok(());
+                }
+                if cancelled_while_queued {
+                    self.tell(
+                        super::work::Tally::new(super::work::Task::Loudness, 0).finish(true),
+                    )?;
+                    return Ok(());
+                }
+                self.scan_replay_gain(&song_ids, album_mode)?;
+            }
             Command::ApplyBatchMetadata(songs, patch) => {
+                if self.shutdown_pending() {
+                    return Ok(());
+                }
+                if cancelled_while_queued {
+                    self.tell(super::work::Tally::new(super::work::Task::Tags, 0).finish(true))?;
+                    return Ok(());
+                }
                 self.save_tags_together(&songs, patch)?;
             }
-            Command::Discard(songs) => self.discard(&songs)?,
+            Command::Discard(songs) => {
+                if self.shutdown_pending() {
+                    return Ok(());
+                }
+                if cancelled_while_queued {
+                    self.tell(
+                        super::work::Tally::new(super::work::Task::Discarding, 0).finish(true),
+                    )?;
+                    return Ok(());
+                }
+                self.discard(&songs)?;
+            }
             command if operations::handles(&command) => self.operate(&command)?,
             command => {
                 let change = change_of(&command);
@@ -301,7 +380,10 @@ impl Worker {
         }
         self.watch.forget_settings(&Change::Everything);
         self.show(&Change::Everything)?;
-        self.scan()
+        if self.shutdown_pending() {
+            return Ok(());
+        }
+        self.scan(true)
     }
 
     /// Operations on files report how they went in their own way.

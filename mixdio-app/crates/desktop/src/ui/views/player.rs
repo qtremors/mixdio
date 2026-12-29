@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::ui::assets::Solid;
+use crate::ui::button::TOOL;
 
 /// Solid and tinted for a favorite, an outline otherwise.
 pub(in crate::ui) fn favorite_icon(favorite: bool, cx: &App) -> Icon {
@@ -46,8 +47,15 @@ impl MusicApp {
                     cx.theme().muted_foreground,
                 )
             };
+            let aria = format!("Signal path: {badge_text}");
             div()
                 .id("dock-signal-pill")
+                .focusable()
+                .tab_index(0)
+                .key_context("CollectionCard")
+                .role(gpui_kit::accesskit::Role::Button)
+                .aria_label(aria)
+                .focus_visible(|d| d.border_1().border_color(cx.theme().ring))
                 .cursor_pointer()
                 .px_2()
                 .py(px(2.))
@@ -68,6 +76,10 @@ impl MusicApp {
                         .truncate()
                         .child(badge_text),
                 )
+                .on_action(cx.listener(|this, _: &ActivateCollection, window, cx| {
+                    this.open_overlay(Overlay::SignalPath, window, cx);
+                    cx.notify();
+                }))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_overlay(Overlay::SignalPath, window, cx);
                     cx.notify();
@@ -91,9 +103,8 @@ impl MusicApp {
         };
         Button::new(id)
             .ghost()
-            .small()
-            .rounded_full()
-            .icon(favorite_icon(favorite, cx).size_4())
+            .height(TOOL)
+            .icon(favorite_icon(favorite, cx))
             .accessibility_label(label)
             .toggled(favorite)
             .tooltip(label)
@@ -107,28 +118,24 @@ impl MusicApp {
     /// Shuffle, previous, play, next, and repeat.
     pub(in crate::ui) fn transport_controls(&self, large: bool, cx: &mut Context<Self>) -> Div {
         let disabled = self.playback_disabled();
-        let icon = px(if large { 20. } else { 16. });
-        let size = if large {
-            gpui_kit::component::Size::Large
-        } else {
-            gpui_kit::component::Size::Small
-        };
+        let (height, icon) = if large { (44., 22.) } else { (TOOL, 17.) };
+        let play = if large { 60. } else { 40. };
         let play_pause_btn = Button::new("play-pause")
             .primary()
-            .size(px(if large { 52. } else { 38. }))
-            .p_0()
-            .rounded_full()
+            .height(play)
+            .icon_size(if large { 26. } else { 18. })
+            // Round while it rests, and squarer while the music plays.
+            .corner(play * if self.is_playing { 0.34 } else { 0.5 })
             .icon(
                 if self.is_playing {
                     Solid::Pause
                 } else {
                     Solid::Play
                 }
-                .icon()
-                .size(px(if large { 24. } else { 18. })),
+                .icon(),
             )
             .accessibility_label(if self.is_playing { "Pause" } else { "Play" })
-            .disabled(self.loading || (disabled && self.snapshot.songs.is_empty()))
+            .disabled(disabled && self.snapshot.songs.is_empty())
             .tooltip(if self.loading {
                 "Loading audio…"
             } else {
@@ -144,19 +151,17 @@ impl MusicApp {
             .flex()
             .items_center()
             .justify_center()
-            .when(large, |d| d.gap_5())
-            .when(!large, |d| d.gap_2())
+            .when(large, |d| d.gap_4())
+            .when(!large, |d| d.gap_1())
             .child(
                 Button::new("shuffle")
                     .ghost()
-                    .with_size(size)
-                    .rounded_full()
+                    .height(height)
+                    .icon_size(icon)
                     .icon(
-                        Icon::new(IconName::Shuffle)
-                            .size(icon)
-                            .when(self.queue.shuffle, |icon| {
-                                icon.text_color(cx.theme().primary)
-                            }),
+                        Icon::new(IconName::Shuffle).when(self.queue.shuffle, |icon| {
+                            icon.text_color(cx.theme().primary)
+                        }),
                     )
                     .accessibility_label(if self.queue.shuffle {
                         "Shuffle on"
@@ -171,9 +176,9 @@ impl MusicApp {
             .child(
                 Button::new("previous")
                     .ghost()
-                    .with_size(size)
-                    .rounded_full()
-                    .icon(Solid::Previous.icon().size(icon))
+                    .height(height)
+                    .icon_size(icon)
+                    .icon(Solid::Previous.icon())
                     .accessibility_label("Previous track")
                     .disabled(disabled)
                     .tooltip("Previous / restart · Ctrl+Left")
@@ -186,9 +191,9 @@ impl MusicApp {
             .child(
                 Button::new("next")
                     .ghost()
-                    .with_size(size)
-                    .rounded_full()
-                    .icon(Solid::Next.icon().size(icon))
+                    .height(height)
+                    .icon_size(icon)
+                    .icon(Solid::Next.icon())
                     .accessibility_label("Next track")
                     .disabled(disabled)
                     .tooltip("Next · Ctrl+Right")
@@ -200,15 +205,14 @@ impl MusicApp {
             .child(
                 Button::new("repeat")
                     .ghost()
-                    .with_size(size)
-                    .rounded_full()
+                    .height(height)
+                    .icon_size(icon)
                     .icon(
                         Icon::new(if self.queue.repeat == RepeatMode::One {
                             IconName::Repeat1
                         } else {
                             IconName::Repeat
                         })
-                        .size(icon)
                         .when(self.queue.repeat != RepeatMode::Off, |icon| {
                             icon.text_color(cx.theme().primary)
                         }),
@@ -225,9 +229,20 @@ impl MusicApp {
             )
     }
 
+    /// Width for the times beside a seek bar, which stays the same while a track plays. A length of
+    /// hours needs more, and `sign` leaves room for a minus.
+    pub(in crate::ui) fn time_width(&self, sign: bool) -> f32 {
+        /// Of a digit in the small size of the monospaced font.
+        const DIGIT: f32 = 7.2;
+        let digits = duration_label(self.duration).len().max(5) + usize::from(sign);
+        (digits as f32 * DIGIT).ceil()
+    }
+
     /// Elapsed time, seek bar, and length. In fullscreen the times line up with the artwork's edges.
     pub(in crate::ui) fn seek_controls(&self, large: bool, cx: &mut Context<Self>) -> Div {
         let disabled = self.playback_disabled();
+        // The same on both sides, so that the bar is centered below the buttons.
+        let time = self.time_width(true);
         div()
             .w_full()
             .flex()
@@ -235,7 +250,9 @@ impl MusicApp {
             .gap_3()
             .child(
                 div()
-                    .w(px(40.))
+                    .w(px(time))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
                     .when(!large, |d| d.text_right())
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_xs()
@@ -245,14 +262,27 @@ impl MusicApp {
             .child(
                 div().flex_1().child(
                     Slider::new(&self.seek)
-                        .horizontal()
+                        .quiet()
+                        .accessibility_label("Playback position")
                         .disabled(disabled || self.duration <= 0.),
                 ),
             )
             .child(
                 div()
                     .id("track-length")
-                    .w(px(44.))
+                    .focusable()
+                    .tab_index(0)
+                    .key_context("CollectionCard")
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label(if self.preferences.show_remaining {
+                        "Show total track length"
+                    } else {
+                        "Show remaining track time"
+                    })
+                    .focus_visible(|d| d.text_color(cx.theme().foreground).underline())
+                    .w(px(time))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
                     .when(large, |d| d.text_right())
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_xs()
@@ -267,6 +297,11 @@ impl MusicApp {
                     } else {
                         duration_label(self.duration)
                     })
+                    .on_action(cx.listener(|this, _: &ActivateCollection, _, cx| {
+                        this.preferences.show_remaining = !this.preferences.show_remaining;
+                        this.save_preferences_soon();
+                        cx.notify();
+                    }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.preferences.show_remaining = !this.preferences.show_remaining;
                         this.save_preferences_soon();
@@ -287,9 +322,8 @@ impl MusicApp {
         let label = if self.muted { "Unmute" } else { "Mute" };
         Button::new("mute")
             .ghost()
-            .small()
-            .rounded_full()
-            .icon(Icon::new(icon).size_4())
+            .height(TOOL)
+            .icon(Icon::new(icon))
             .accessibility_label(label)
             .tooltip(format!(
                 "Volume {:.0}% · {label} with Ctrl+M",
@@ -315,6 +349,7 @@ impl MusicApp {
     }
 
     pub(in crate::ui) fn volume_controls(&self, width: f32, cx: &mut Context<Self>) -> Div {
+        let quiet = cx.theme().foreground.opacity(0.75);
         div()
             .flex()
             .flex_shrink_0()
@@ -325,10 +360,12 @@ impl MusicApp {
             }))
             .child(self.mute_button(cx))
             .child(
-                div()
-                    .w(px(width))
-                    .flex_shrink_0()
-                    .child(Slider::new(&self.volume).horizontal()),
+                div().w(px(width)).flex_shrink_0().child(
+                    Slider::new(&self.volume)
+                        .quiet()
+                        .fill(quiet)
+                        .accessibility_label("Volume"),
+                ),
             )
     }
 }

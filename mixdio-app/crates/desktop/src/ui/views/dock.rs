@@ -4,6 +4,11 @@
 //! The player at the bottom of the window.
 
 use super::{controls::round_button, *};
+use crate::ui::button::TOOL;
+
+fn tool(id: &'static str, icon: Icon, label: impl Into<SharedString>) -> Button {
+    round_button(id, icon, label).height(TOOL)
+}
 
 impl MusicApp {
     pub(in crate::ui) fn render_dock(
@@ -16,20 +21,28 @@ impl MusicApp {
         let active_tint = self.active_artwork_tint(cx);
         let (_, width) = self.dock_frame(window);
         // A narrow window keeps the controls people reach for and drops what has a home elsewhere.
-        let narrow = width < 820.;
+        let narrow = width < 920.;
+        let volume = if width < 1120. { 60. } else { 84. };
+        // The buttons are in the middle of the dock as long as the tools leave them that much room.
+        let inner = width - 2. * (16. + 1. + 12.);
+        let tools = if narrow { 5. } else { 7. } * TOOL + volume + 17.;
+        let center = (inner - 2. * (16. + tools))
+            .min(0.36 * inner)
+            .clamp(220., 560.);
         let left = self.dock_track(width, cx);
         let center = div()
-            .w(relative(if narrow { 0.38 } else { 0.42 }))
-            .max_w(px(560.))
+            .w(px(center))
             .flex_shrink_0()
             .flex()
             .flex_col()
             .items_center()
             .gap(px(2.))
+            // The times below are smaller than the buttons above, so this looks centered.
+            .pt(px(5.))
             .child(self.transport_controls(false, cx))
             .child(self.seek_controls(false, cx));
 
-        let right = self.dock_tools(narrow, cx);
+        let right = self.dock_tools(narrow, volume, cx);
         // Opaque, so the page never shows through where the artwork colours the dock.
         let surface = active_tint.map_or(palette.dock, |tint| {
             palette
@@ -49,7 +62,8 @@ impl MusicApp {
                     .size_full()
                     // Rows underneath must not react to the pointer.
                     .occlude()
-                    .px_4()
+                    // As far from the side as the artwork is from the top.
+                    .px_3()
                     .rounded_2xl()
                     .border_1()
                     .border_color(palette.outline)
@@ -78,7 +92,7 @@ impl MusicApp {
             || "Select a track or press Space".into(),
             |song| song.artist.clone(),
         );
-        let signal_pill = (width >= 900.).then(|| self.signal_pill(cx)).flatten();
+        let signal_pill = (width >= 1000.).then(|| self.signal_pill(cx)).flatten();
         let favorite = current
             .as_ref()
             .map(|song| self.favorite_button("player-favorite", song, cx));
@@ -109,22 +123,22 @@ impl MusicApp {
                     .ghost()
                     .p_0()
                     .size(px(52.))
-                    .flex_shrink_0()
                     .accessibility_label("Open fullscreen")
                     .tooltip("Fullscreen · F11")
-                    .child(artwork)
+                    .child(div().rounded_2xl().bg(cx.theme().muted).child(artwork))
                     .on_click(cx.listener(|this, _, window, cx| this.fullscreen(window, cx))),
             )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
                     .child(
+                        // Both lines keep their height, whatever stands beside the text.
                         div()
+                            .h(px(20.))
                             .flex()
                             .items_center()
                             .gap_1()
@@ -137,8 +151,21 @@ impl MusicApp {
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(cx.theme().foreground)
                                     .when(playing, |d| {
-                                        d.cursor_pointer()
+                                        d.focusable()
+                                            .tab_index(0)
+                                            .key_context("CollectionCard")
+                                            .role(gpui_kit::accesskit::Role::Button)
+                                            .aria_label(format!("Show current track: {title}"))
+                                            .focus_visible(|d| {
+                                                d.text_color(cx.theme().primary).underline()
+                                            })
+                                            .cursor_pointer()
                                             .hover(|d| d.text_color(cx.theme().primary).underline())
+                                            .on_action(cx.listener(
+                                                |this, _: &ActivateCollection, window, cx| {
+                                                    this.show_current(window, cx)
+                                                },
+                                            ))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.show_current(window, cx)
                                             }))
@@ -149,6 +176,7 @@ impl MusicApp {
                     )
                     .child(
                         div()
+                            .h(px(20.))
                             .flex()
                             .items_center()
                             .gap_2()
@@ -160,10 +188,24 @@ impl MusicApp {
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .when_some(artist_page, |d, page| {
-                                        d.cursor_pointer()
+                                        let key_page = page.clone();
+                                        d.focusable()
+                                            .tab_index(0)
+                                            .key_context("CollectionCard")
+                                            .role(gpui_kit::accesskit::Role::Button)
+                                            .aria_label(format!("Open artist: {artist}"))
+                                            .focus_visible(|d| {
+                                                d.text_color(cx.theme().foreground).underline()
+                                            })
+                                            .cursor_pointer()
                                             .hover(|d| {
                                                 d.text_color(cx.theme().foreground).underline()
                                             })
+                                            .on_action(cx.listener(
+                                                move |this, _: &ActivateCollection, window, cx| {
+                                                    this.navigate(key_page.clone(), window, cx)
+                                                },
+                                            ))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.navigate(page.clone(), window, cx)
                                             }))
@@ -181,7 +223,7 @@ impl MusicApp {
     }
 
     /// Panels, the timer, the volume, and other forms of the player.
-    fn dock_tools(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
+    fn dock_tools(&self, narrow: bool, volume: f32, cx: &mut Context<Self>) -> Div {
         let primary = cx.theme().primary;
         // What is on or open has the colour of the accent.
         let marked =
@@ -197,10 +239,10 @@ impl MusicApp {
             format!("Sleep timer · {}", self.timer_label)
         };
         let effects = (!narrow).then(|| {
-            round_button(
+            tool(
                 "dock-dsp",
                 marked(IconName::AudioWaveform, dsp_active),
-                "DSP & Equalizer",
+                "Equalizer",
             )
             .selected(self.page == Page::Settings && self.settings_tab == SettingsTab::DspEq)
             .on_click(cx.listener(|this, _, window, cx| {
@@ -208,7 +250,7 @@ impl MusicApp {
                 this.navigate(Page::Settings, window, cx);
             }))
         });
-        let lyrics = round_button(
+        let lyrics = tool(
             "show-lyrics",
             marked(IconName::Mic, lyrics_active),
             "Lyrics",
@@ -218,7 +260,7 @@ impl MusicApp {
         .on_click(cx.listener(|this, _, _, cx| {
             this.toggle_drawer(RightDrawer::Lyrics, cx);
         }));
-        let queue = round_button(
+        let queue = tool(
             "show-queue",
             marked(IconName::ListMusic, queue_active),
             "Up next",
@@ -228,7 +270,7 @@ impl MusicApp {
         .on_click(cx.listener(|this, _, _, cx| {
             this.toggle_drawer(RightDrawer::Queue, cx);
         }));
-        let sleep = round_button(
+        let sleep = tool(
             "sleep-timer",
             marked(IconName::Clock, self.sleep_timer.is_some()),
             timer,
@@ -238,28 +280,30 @@ impl MusicApp {
             this.open_overlay(Overlay::SleepTimer, window, cx);
             cx.notify();
         }));
-        let mini = round_button(
+        let mini = tool(
             "mini-player",
             Icon::new(IconName::PictureInPicture2),
             "Mini player",
         )
         .tooltip("Mini player · Ctrl+Shift+M")
         .on_click(cx.listener(|this, _, window, cx| this.enter_mini_player(window, cx)));
-        let fullscreen = round_button(
-            "fullscreen-player",
-            Icon::new(IconName::Maximize),
-            "Fullscreen",
-        )
-        .tooltip("Fullscreen · F11")
-        .on_click(cx.listener(|this, _, window, cx| this.fullscreen(window, cx)));
+        // The artwork opens it too.
+        let fullscreen = (!narrow).then(|| {
+            tool(
+                "fullscreen-player",
+                Icon::new(IconName::Maximize),
+                "Fullscreen",
+            )
+            .tooltip("Fullscreen · F11")
+            .on_click(cx.listener(|this, _, window, cx| this.fullscreen(window, cx)))
+        });
+        // Never smaller than what is in it, which would cover the time beside the seek bar.
         div()
             .flex_1()
             .flex_basis(px(0.))
-            .min_w_0()
             .flex()
             .items_center()
             .justify_end()
-            .gap_1()
             .children(effects)
             .child(lyrics)
             .child(
@@ -280,8 +324,8 @@ impl MusicApp {
                     .mx_1()
                     .bg(self.studio_palette().hairline),
             )
-            .child(self.volume_controls(if narrow { 60. } else { 84. }, cx))
-            .child(mini)
-            .child(fullscreen)
+            .child(self.volume_controls(volume, cx))
+            .child(mini.ml_1())
+            .children(fullscreen)
     }
 }

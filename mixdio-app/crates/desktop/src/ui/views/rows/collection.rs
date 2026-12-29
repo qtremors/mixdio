@@ -11,7 +11,6 @@ fn row_artwork(cover: Option<PathBuf>, size: f32, round: bool, cx: &App) -> AnyE
         Some(path) if round => covers::cover_image(path, size)
             .size(px(size))
             .rounded_full()
-            .object_fit(ObjectFit::Cover)
             .into_any_element(),
         cover => cover_element(cover, size, cx),
     }
@@ -79,8 +78,9 @@ impl MusicApp {
         };
         let round = matches!(page, Page::Artist(_));
         let size = if compact { 24. } else { 38. };
-        let mut element = div()
-            .id(("group", index))
+        let id = ("group", index);
+        let (row, _) = highlight(div().id(id), id, (false, selected), palette, window, cx);
+        let mut element = row
             .track_focus(&focus)
             .tab_stop(true)
             .key_context("CollectionCard")
@@ -96,15 +96,19 @@ impl MusicApp {
             )
             .w_full()
             .h(px(self.row_height()))
-            .px_3()
+            // With its border as much as the headings and tracks have.
+            .px(px(11.))
             .map(|row| self.join_selected(row, index, selected))
             .flex()
             .items_center()
             .gap_3()
             .cursor_pointer()
-            .map(|row| highlight(row, false, selected, palette.card, cx))
             .when(self.selection.choosing, |d| {
                 d.child(self.selection_box(index, &title, selected, cx))
+            })
+            // Among tracks, covers and names line up with theirs, which come after a number.
+            .when(!collections, |d| {
+                d.child(div().w(px(columns::NUMBER)).flex_shrink_0())
             })
             .child(
                 div()
@@ -163,22 +167,30 @@ impl MusicApp {
                 }
             }
         }
+        let play = slim_button(("group-play", index), format!("Play {title}"), "Play", cx)
+            .child(crate::ui::assets::Solid::Play.icon().size_3())
+            .text_color(muted)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.play_songs(this.songs_of(&play_page), false, cx);
+            }));
+        let arrow = Icon::new(IconName::ChevronRight)
+            .size(px(14.))
+            .text_color(muted.opacity(0.6));
+        // As wide as the two buttons at the end of a track.
+        let ending = div()
+            .flex_shrink_0()
+            .flex()
+            .child(apart(div()).child(play))
+            .child(
+                div()
+                    .size(px(button::ENTRY))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(arrow),
+            );
         element
-            .child(
-                apart(div().flex_shrink_0()).child(
-                    slim_button(("group-play", index), format!("Play {title}"), "Play", cx)
-                        .child(crate::ui::assets::Solid::Play.icon().size_3())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.play_songs(this.songs_of(&play_page), false, cx);
-                        })),
-                ),
-            )
-            .child(
-                Icon::new(IconName::ChevronRight)
-                    .size(px(14.))
-                    .flex_shrink_0()
-                    .text_color(muted.opacity(0.6)),
-            )
+            .child(ending)
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, _, cx| this.point_at_entry(index, cx)),

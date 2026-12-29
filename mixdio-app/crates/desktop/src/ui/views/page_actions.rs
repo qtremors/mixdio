@@ -19,6 +19,8 @@ impl MusicApp {
         self.queue.set_shuffle(false);
         self.queue.replace(songs, 0);
         self.queue.set_shuffle(shuffle);
+        self.selection.clear_queued();
+        self.clear_undo_queue();
         self.persist_modes();
         self.load_current();
         self.queue_changed();
@@ -26,10 +28,9 @@ impl MusicApp {
     }
 
     pub(super) fn render_page_actions(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let palette = self.studio_palette();
         let count = self.row_summary.count;
         let mut actions = div()
-            .min_h(px(24.))
+            .min_h(px(button::CONTROL))
             .flex()
             .flex_wrap()
             .items_center()
@@ -39,20 +40,15 @@ impl MusicApp {
                 .child(
                     Button::new("play-all")
                         .primary()
-                        .rounded_full()
-                        .small()
-                        .px_4()
                         .label("Play")
-                        .icon(crate::ui::assets::Solid::Play.icon().size_3())
+                        .icon(crate::ui::assets::Solid::Play.icon())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.play_songs(this.page_songs(), false, cx)
                         })),
                 )
                 .child(
                     Button::new("shuffle-all")
-                        .small()
-                        .rounded_full()
-                        .icon(Icon::new(IconName::Shuffle).size_3())
+                        .icon(Icon::new(IconName::Shuffle))
                         .map(|button| {
                             // Beside the artwork of a narrow page there is only room for the icon.
                             if self.has_cover_heading() && self.page_width(window) < 800. {
@@ -71,8 +67,6 @@ impl MusicApp {
             actions = actions.child(
                 Button::new("save-search")
                     .ghost()
-                    .small()
-                    .rounded_full()
                     .label("Save as smart mix")
                     .on_click(cx.listener(|this, _, window, cx| {
                         let query = this.query.trim().to_owned();
@@ -84,8 +78,6 @@ impl MusicApp {
         if self.page == Page::Issue(Issue::Duplicates) && count > 0 {
             actions = actions.child(
                 Button::new("select-copies")
-                    .small()
-                    .rounded_full()
                     .label("Select extra copies")
                     .tooltip("Select every copy but the best one of each track")
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -101,16 +93,12 @@ impl MusicApp {
             actions = actions
                 .child(
                     Button::new("page-new-playlist")
-                        .small()
-                        .rounded_full()
                         .label("New playlist")
-                        .icon(Icon::new(IconName::Plus).size_3())
+                        .icon(Icon::new(IconName::Plus))
                         .on_click(cx.listener(|this, _, window, cx| this.new_playlist(window, cx))),
                 )
                 .child(
                     Button::new("import-playlist")
-                        .small()
-                        .rounded_full()
                         .label("Import M3U")
                         .disabled(self.picking_file)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -142,7 +130,6 @@ impl MusicApp {
                     this.selection.clear();
                     this.page_revision += 1;
                 },
-                palette,
                 cx,
             ));
         }
@@ -150,8 +137,6 @@ impl MusicApp {
         if self.page == Page::Folders && !self.snapshot.roots.is_empty() {
             actions = actions.child(
                 Button::new("browse-folders")
-                    .small()
-                    .rounded_full()
                     .label("Browse folders")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.navigate(Page::FolderBrowser, window, cx)
@@ -163,8 +148,7 @@ impl MusicApp {
             let choosing = self.selection.choosing;
             actions = actions.child(
                 Button::new("select-entries")
-                    .small()
-                    .rounded_full()
+                    .w(px(84.))
                     .label(if choosing { "Done" } else { "Select" })
                     .selected(choosing)
                     .when(choosing, |b| b.primary())
@@ -182,14 +166,16 @@ impl MusicApp {
         if (count > 0 && !matches!(self.page, Page::Queue | Page::Search))
             || matches!(self.page, Page::Playlist(_) | Page::SmartPlaylist(_))
         {
-            actions = actions.child(controls::dots_button(
+            let dots = controls::dots_control(
                 "page-menu",
-                "More actions",
                 MenuOf::collection(&self.page, false),
                 Anchor::TopLeft,
                 self,
                 cx,
-            ));
+            );
+            // By itself on an empty page, its dots start below the title.
+            let alone = self.rows.is_empty() && !self.filter_open;
+            actions = actions.child(div().when(alone, |d| d.ml(px(-12.))).child(dots));
         }
         actions
     }

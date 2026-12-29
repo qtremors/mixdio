@@ -76,6 +76,7 @@ impl MusicApp {
             }
             Event::SetShuffle(shuffle) => {
                 self.queue.set_shuffle(shuffle);
+                self.selection.clear_queued();
                 self.persist_modes();
             }
             Event::SetRepeat(repeat) => {
@@ -84,16 +85,12 @@ impl MusicApp {
                 self.persist_modes();
             }
             Event::Raise => self.bring_forward(window, cx),
-            Event::Mini => {
-                if self.mini.is_none() {
-                    self.enter_mini_player(window, cx);
-                }
-            }
+            Event::Mini => self.enter_mini_player(window, cx),
             Event::Quit => {
                 if self.metadata_busy() {
                     self.status = "Finish saving your edits before closing.".into();
                     self.bring_forward(window, cx);
-                } else if self.draft_dirty() {
+                } else if self.draft_dirty() || self.file_work.is_some() {
                     self.open_overlay(Overlay::CloseUnsaved, window, cx);
                     self.bring_forward(window, cx);
                 } else {
@@ -117,6 +114,7 @@ impl MusicApp {
             }
             media.set_playback(crate::media::Playback {
                 playing: self.is_playing,
+                stopped: song.is_none() || (!self.loaded && !self.loading && !self.is_playing),
                 position: self.position,
                 speed: self.preferences.playback_speed as f64,
                 volume: if self.muted {

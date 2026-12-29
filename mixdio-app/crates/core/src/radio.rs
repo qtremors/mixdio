@@ -65,16 +65,21 @@ impl Seed {
 
     /// How well a track fits. Zero means the tags show no connection.
     fn affinity(&self, song: &Song) -> f64 {
-        let artist = song
-            .split_artists()
-            .iter()
-            .any(|name| self.artists.contains(&name.to_lowercase()));
-        let genres = genre_terms(song);
-        let shared = genres.intersection(&self.genres).count();
-        let genre = if self.genres.is_empty() || genres.is_empty() {
+        let artist = !self.artists.is_empty()
+            && song
+                .split_artists()
+                .iter()
+                .any(|name| self.artists.contains(&name.to_lowercase()));
+        let genre = if self.genres.is_empty() || song.genre.is_empty() {
             0.
         } else {
-            shared as f64 / self.genres.len().min(genres.len()) as f64
+            let genres = genre_terms(song);
+            if genres.is_empty() {
+                0.
+            } else {
+                let shared = genres.intersection(&self.genres).count();
+                shared as f64 / self.genres.len().min(genres.len()) as f64
+            }
         };
         let mut score = genre * 4. + if artist { 3. } else { 0. };
         if score == 0. {
@@ -117,42 +122,85 @@ pub fn similar(
     now: i64,
     rng: &mut impl Rng,
 ) -> Vec<Arc<Song>> {
+    if limit == 0 || songs.is_empty() {
+        return Vec::new();
+    }
+    struct Candidate<'a> {
+        related: bool,
+        score: f64,
+        song: &'a Arc<Song>,
+    }
+    impl PartialEq for Candidate<'_> {
+        fn eq(&self, other: &Self) -> bool {
+            self.cmp(other) == std::cmp::Ordering::Equal
+        }
+    }
+    impl Eq for Candidate<'_> {}
+    impl PartialOrd for Candidate<'_> {
+        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+            Some(self.cmp(other))
+        }
+    }
+    impl Ord for Candidate<'_> {
+        fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+            self.related
+                .cmp(&other.related)
+                .then_with(|| self.score.total_cmp(&other.score))
+        }
+    }
+
     let profile = Seed::new(seed);
     let seed_artist = seed.artist.to_lowercase();
+    // Bounded min-heap keeps only the top candidates instead of sorting the entire library.
+    let pool = limit.saturating_mul(16).max(256);
+    let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<Candidate<'_>>> =
+        std::collections::BinaryHeap::with_capacity(pool.min(songs.len()) + 1);
     // Weighted sampling without replacement: the largest random keys win.
-    let mut candidates: Vec<(bool, f64, &Arc<Song>)> = songs
-        .iter()
-        .filter(|song| song.id != seed.id && !avoid.contains(&song.id))
-        .filter(|song| {
-            natural_key(&song.title) != profile.title || song.artist.to_lowercase() != seed_artist
-        })
-        .map(|song| {
-            let affinity = profile.affinity(song);
-            let mut weight = if affinity > 0. { affinity.powi(2) } else { 0.2 };
-            if song.favorite {
-                weight *= 1.6;
-            }
-            if song
-                .last_played
-                .is_some_and(|played| now.saturating_sub(played) < RECENT_SECONDS)
-            {
-                weight *= 0.2;
-            }
-            let random: f64 = rng.random_range(f64::MIN_POSITIVE..1.);
-            (affinity > 0., random.ln() / weight, song)
-        })
-        .collect();
+    for song in songs {
+        if song.id == seed.id || avoid.contains(&song.id) {
+            continue;
+        }
+        if song.artist.to_lowercase() == seed_artist && natural_key(&song.title) == profile.title {
+            continue;
+        }
+        let affinity = profile.affinity(song);
+        let mut weight = if affinity > 0. { affinity.powi(2) } else { 0.2 };
+        if song.favorite {
+            weight *= 1.6;
+        }
+        if song
+            .last_played
+            .is_some_and(|played| now.saturating_sub(played) < RECENT_SECONDS)
+        {
+            weight *= 0.2;
+        }
+        let random: f64 = rng.random_range(f64::MIN_POSITIVE..1.);
+        let candidate = Candidate {
+            related: affinity > 0.,
+            score: random.ln() / weight,
+            song,
+        };
+        if heap.len() < pool {
+            heap.push(std::cmp::Reverse(candidate));
+        } else if let Some(mut worst) = heap.peek_mut()
+            && candidate > worst.0
+        {
+            worst.0 = candidate;
+        }
+    }
     // Related music always comes before filler.
-    candidates.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
+    let mut candidates: Vec<_> = heap.into_iter().map(|std::cmp::Reverse(c)| c).collect();
+    candidates.sort_by(|a, b| b.cmp(a));
 
     let mut chosen: Vec<Arc<Song>> = Vec::with_capacity(limit);
     let mut held_back = Vec::new();
     let mut titles = HashSet::new();
     let mut per_artist: HashMap<String, usize> = HashMap::new();
-    for (_, _, song) in candidates {
+    for candidate in candidates {
         if chosen.len() == limit {
             break;
         }
+        let song = candidate.song;
         let artist = song.artist.to_lowercase();
         // A second copy or format of the same recording adds nothing.
         if !titles.insert((natural_key(&song.title), artist.clone())) {

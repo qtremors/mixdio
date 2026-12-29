@@ -101,38 +101,44 @@ impl MusicApp {
         let is_cue = song.is_cue_track();
         let mono = cx.theme().mono_font_family.clone();
         let spec_cell = |label: &str, value: String| {
-            div().w(relative(0.5)).px_1().pb_2().child(
-                div()
-                    .p_3()
-                    .rounded_xl()
-                    .bg(cx.theme().background)
-                    .border_1()
-                    .border_color(palette.hairline)
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(label.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .font_family(mono.clone())
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(value),
-                    ),
-            )
+            div()
+                .flex_1()
+                .min_w_0()
+                .p_3()
+                .rounded_xl()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(palette.hairline)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label.to_owned()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .font_family(mono.clone())
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(value),
+                )
         };
 
-        let specs = div().flex().flex_wrap().mx_neg_1().children(
-            facts(&song)
-                .into_iter()
-                .map(|(label, value)| spec_cell(label, value)),
-        );
+        let mut specs = div().flex().flex_col().gap_2();
+        for pair in facts(&song).chunks(2) {
+            let mut row = div().flex().gap_2().children(
+                pair.iter()
+                    .map(|(label, value)| spec_cell(label, value.clone())),
+            );
+            if pair.len() < 2 {
+                row = row.child(div().flex_1());
+            }
+            specs = specs.child(row);
+        }
 
         dialog = dialog
             .child(
@@ -160,6 +166,9 @@ impl MusicApp {
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
+                            // Level with the first line of the title.
+                            .mt(px(3.))
                             .px_3()
                             .py(px(3.))
                             .rounded_full()
@@ -186,17 +195,37 @@ impl MusicApp {
 
         let id = song.id;
         let title_for_rg = song.title.clone();
-        dialog = dialog.child(
+        dialog = dialog.action(
             div()
                 .flex()
-                .flex_wrap()
                 .gap_2()
+                .child(
+                    Button::new("details-scan-rg")
+                        .label("Measure loudness")
+                        .disabled(self.scanning || self.file_work.is_some() || song.is_outside())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if this.scanning || this.file_work.is_some() {
+                                return;
+                            }
+                            this.library.cancel.store(false, Ordering::Relaxed);
+                            this.file_work = Some(FileProgress {
+                                task: Task::Loudness,
+                                done: 0,
+                                total: 1,
+                                current: String::new(),
+                            });
+                            this.status = format!("Measuring the loudness of {title_for_rg}…");
+                            this.send_library(LibraryCommand::ScanReplayGain {
+                                song_ids: vec![id],
+                                album_mode: false,
+                            });
+                            this.close_overlay(window, cx);
+                            cx.notify();
+                        })),
+                )
                 .child(
                     Button::new("details-edit-metadata")
                         .primary()
-                        .small()
-                        .rounded_full()
-                        .px_4()
                         .label("Edit tags")
                         .disabled(is_cue || song.is_outside())
                         .tooltip(if is_cue {
@@ -206,23 +235,6 @@ impl MusicApp {
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_metadata(id, window, cx)
-                        })),
-                )
-                .child(
-                    Button::new("details-scan-rg")
-                        .small()
-                        .rounded_full()
-                        .label("Measure loudness")
-                        .disabled(self.file_work.is_some() || song.is_outside())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.library.cancel.store(false, Ordering::Relaxed);
-                            this.status = format!("Measuring the loudness of {title_for_rg}…");
-                            this.send_library(LibraryCommand::ScanReplayGain {
-                                song_ids: vec![id],
-                                album_mode: false,
-                            });
-                            this.close_overlay(window, cx);
-                            cx.notify();
                         })),
                 ),
         );

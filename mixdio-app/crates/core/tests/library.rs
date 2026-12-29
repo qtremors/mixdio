@@ -559,3 +559,169 @@ fn one_unreadable_setting_does_not_reset_the_others() {
     assert_eq!(read.volume, 0.25);
     assert_eq!(read.repeat, mixdio_core::settings::RepeatMode::Off);
 }
+
+#[test]
+fn replace_root_preserves_cue_sheet_tracks_and_updates_audio_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
+    let old = base.join("old");
+    let new = base.join("new");
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::create_dir_all(&new).unwrap();
+
+    let cue_text = "PERFORMER \"Band\"\nTITLE \"Album\"\nFILE \"album.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"First\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Second\"\n    INDEX 01 00:00:50\n";
+    for dir in [&old, &new] {
+        wav(&dir.join("album.wav"));
+        std::fs::write(dir.join("album.cue"), cue_text).unwrap();
+    }
+
+    let mut library = Library::open(&base.join("library.sqlite")).unwrap();
+    library.add_root(&old).unwrap();
+    let scanned =
+        scanner::scan(&old, &base.join("covers"), &AtomicBool::new(false), |_| {}).unwrap();
+    assert_eq!(scanned.songs.len(), 2);
+    library
+        .apply_scan(&old, &scanned.songs, &scanned.seen, true)
+        .unwrap();
+
+    library.replace_root(&old, &new).unwrap();
+    let after = library.full_snapshot().unwrap();
+    assert_eq!(after.songs.len(), 2);
+    for song in &after.songs {
+        assert!(song.is_cue_track());
+        let (cue_path, _) = mixdio_core::cue::split_virtual_track_path(&song.path).unwrap();
+        assert_eq!(cue_path, new.join("album.cue"));
+        let full = library.get_song(song.id).unwrap().unwrap();
+        assert_eq!(full.details.cue_audio_path, Some(new.join("album.wav")));
+    }
+}
+
+#[test]
+fn scanner_skips_os_trash_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("drive");
+    std::fs::create_dir_all(&root).unwrap();
+    wav(&root.join("real.wav"));
+    for trash_dir in [
+        ".Trash-1000/files",
+        ".Trash/1000/files",
+        ".Trashes/501",
+        "$RECYCLE.BIN/S-1-5-21",
+        "System Volume Information",
+    ] {
+        let dir = root.join(trash_dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        wav(&dir.join("deleted.wav"));
+    }
+    let scan = scanner::scan(
+        &root,
+        &temp.path().join("covers"),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(scan.songs.len(), 1);
+    assert_eq!(scan.songs[0].path, root.join("real.wav"));
+    assert_eq!(scan.seen.len(), 1);
+}
+
+#[test]
+fn cue_sheet_cannot_escape_its_folder_or_hide_unrelated_tracks() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(temp.path()).unwrap().join("music");
+    let album_dir = root.join("Album");
+    let other_dir = root.join("Other");
+    std::fs::create_dir_all(&album_dir).unwrap();
+    std::fs::create_dir_all(&other_dir).unwrap();
+    let secret = other_dir.join("secret.wav");
+    wav(&secret);
+
+    let traversal_cue = album_dir.join("escape.cue");
+    std::fs::write(
+        &traversal_cue,
+        "TITLE \"Escape\"\nFILE \"../Other/secret.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Stolen\"\n    INDEX 01 00:00:00\n",
+    )
+    .unwrap();
+    assert!(mixdio_core::cue::parse_cue_file(&traversal_cue).is_err());
+
+    let abs_cue = album_dir.join("abs.cue");
+    std::fs::write(
+        &abs_cue,
+        format!(
+            "TITLE \"Abs\"\nFILE \"{}\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Stolen\"\n    INDEX 01 00:00:00\n",
+            secret.display()
+        ),
+    )
+    .unwrap();
+    assert!(mixdio_core::cue::parse_cue_file(&abs_cue).is_err());
+
+    let scan = scanner::scan(
+        &root,
+        &temp.path().join("covers"),
+        &AtomicBool::new(false),
+        |_| {},
+    )
+    .unwrap();
+    assert_eq!(scan.songs.len(), 1);
+    assert_eq!(scan.songs[0].path, secret);
+    assert!(!scan.songs[0].is_cue_track());
+    assert_eq!(scan.warnings.len(), 2);
+}
+
+#[test]
+fn schema_creates_playlist_entries_song_index_and_rejects_newer_versions() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = temp.path().join("library.sqlite3");
+    let library = Library::open(&db).unwrap();
+    drop(library);
+
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let has_index: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_playlist_entries_song_id')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(has_index, "idx_playlist_entries_song_id must exist");
+
+    // Simulate a database written by a newer Mixdio version.
+    conn.execute_batch("PRAGMA user_version = 999;").unwrap();
+    drop(conn);
+    let err = Library::open(&db)
+        .err()
+        .expect("newer schema version must fail");
+    assert!(
+        err.to_string().contains("newer version"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn preferences_sanitized_clamps_non_finite_and_out_of_range_floats() {
+    let mut prefs = Preferences {
+        volume: f32::NAN,
+        playback_speed: f32::INFINITY,
+        crossfade: 99,
+        ..Default::default()
+    };
+    prefs.audio_effects.preamp_db = f32::NAN;
+    prefs.audio_effects.balance = f32::NEG_INFINITY;
+    prefs.audio_effects.bands[0] = f32::INFINITY;
+    let sanitized = prefs.sanitized();
+    assert!(sanitized.volume.is_finite() && (0. ..=1.).contains(&sanitized.volume));
+    assert!(sanitized.playback_speed.is_finite() && (0.5..=2.).contains(&sanitized.playback_speed));
+    assert_eq!(sanitized.crossfade, Preferences::LONGEST_CROSSFADE);
+    assert!(sanitized.audio_effects.preamp_db.is_finite());
+    assert!(sanitized.audio_effects.balance.is_finite());
+    assert!(sanitized.audio_effects.bands[0].is_finite());
+
+    let clamped = Preferences {
+        volume: 5.0,
+        playback_speed: 0.1,
+        ..Default::default()
+    }
+    .sanitized();
+    assert_eq!(clamped.volume, 1.0);
+    assert_eq!(clamped.playback_speed, 0.5);
+}

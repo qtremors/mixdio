@@ -4,6 +4,7 @@
 //! The bands of the parametric equalizer.
 
 use super::*;
+use crate::ui::button::ENTRY;
 use mixdio_core::playback::effects::{FilterType, ParametricBand};
 
 /// Changes one band of the parametric equalizer.
@@ -62,12 +63,12 @@ impl MusicApp {
         for (index, band) in fx.parametric.iter().enumerate() {
             list = list.child(self.parametric_band(index, band, cx));
         }
-        list.child(
-            div().pt_1().child(
+        // Without the equalizer, the bands do nothing.
+        let list = list.when(!fx.enabled, |bands| bands.opacity(0.5));
+        div().flex().flex_col().gap_3().child(list).child(
+            div().flex().child(
                 Button::new("peq-add-band")
-                    .small()
-                    .rounded_full()
-                    .icon(Icon::new(IconName::Plus).size_3())
+                    .icon(Icon::new(IconName::Plus))
                     .label("Add filter band")
                     .disabled(fx.parametric.len() >= 24)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -98,7 +99,7 @@ impl MusicApp {
             Step {
                 id: "peq-gain",
                 name: "gain",
-                value: format!("{:+.1} dB", band.gain_db),
+                value: format!("{} dB", signed(band.gain_db)),
                 width: 64.,
                 down: |band| band.gain_db = (band.gain_db - 0.5).clamp(-24., 24.),
                 up: |band| band.gain_db = (band.gain_db + 0.5).clamp(-24., 24.),
@@ -113,17 +114,20 @@ impl MusicApp {
             },
         ];
         let mut row = div()
-            .px_3()
+            .pl_3()
+            .pr_2()
             .py_2()
             .rounded_xl()
             .bg(cx.theme().background)
             .border_1()
             .border_color(palette.hairline)
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_2()
             .child(
                 Checkbox::new(("peq-on", index))
+                    .accessibility_label(format!("Enable filter band {}", index + 1))
                     .checked(band.enabled)
                     .on_click(cx.listener(move |this, _: &bool, _, cx| {
                         this.adjust_band(index, |band| band.enabled = !band.enabled, cx);
@@ -131,9 +135,8 @@ impl MusicApp {
             )
             .child(
                 Button::new(("peq-type", index))
-                    .small()
-                    .rounded_full()
-                    .w(px(92.))
+                    .height(ENTRY)
+                    .w(px(104.))
                     .label(band.filter_type.label())
                     .tooltip("Change the type of this filter")
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -147,12 +150,12 @@ impl MusicApp {
         for step in steps {
             row = row.child(self.band_step(index, step, cx));
         }
-        row.child(div().flex_1()).child(
+        row.child(
             Button::new(("peq-del", index))
                 .ghost()
-                .small()
-                .rounded_full()
-                .icon(Icon::new(IconName::X).size_3())
+                .height(ENTRY)
+                .ml_auto()
+                .icon(Icon::new(IconName::X))
                 .accessibility_label("Remove band")
                 .tooltip("Remove band")
                 .disabled(only)
@@ -171,9 +174,8 @@ impl MusicApp {
             let label = format!("{} {}", if up { "Raise" } else { "Lower" }, step.name);
             Button::new((step.id, index * 2 + usize::from(up)))
                 .ghost()
-                .small()
-                .rounded_full()
-                .icon(Icon::new(if up { IconName::Plus } else { IconName::Minus }).size_3())
+                .height(ENTRY)
+                .icon(Icon::new(if up { IconName::Plus } else { IconName::Minus }))
                 .accessibility_label(label.clone())
                 .tooltip(label)
                 .on_click(cx.listener(move |this, _, _, cx| this.adjust_band(index, adjust, cx)))

@@ -149,3 +149,36 @@ fn bom_indented_ttml_nested_spans_and_lrc_edge_cases_parse_cleanly() {
     doc.text = "<tt><p begin=\"1s\">unclosed".into();
     assert!(lyrics::file::save(&doc).is_err());
 }
+
+#[test]
+fn spaces_around_word_times_are_not_doubled() {
+    let lines = parse_lrc("[00:01.00] <00:01.00> Slow <00:01.50> tide, <00:02.00> <00:02.50>");
+    assert_eq!(lines[0].text, "Slow tide,");
+    let words: Vec<_> = lines[0]
+        .words
+        .iter()
+        .map(|word| &lines[0].text[word.start..word.end])
+        .collect();
+    assert_eq!(words, ["Slow ", "tide,"]);
+}
+
+#[test]
+fn ttml_quoted_angle_brackets_do_not_trip_xml_depth_check() {
+    let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" title="a > b"><body><div note="x > y"><p begin="1s" label="1 > 0"><span begin="0s" tag="a > b" />Hello world</p></div></body></tt>"#;
+    let lines = parse_lrc(xml);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text, "Hello world");
+    assert_eq!(lines[0].seconds, 1.);
+}
+
+#[test]
+fn cue_tracks_cannot_open_shared_sidecar_lyric_documents() {
+    let temp = tempfile::tempdir().unwrap();
+    let cue = temp.path().join("Album.cue");
+    let song = Song {
+        path: mixdio_core::cue::virtual_track_path(&cue, 1),
+        ..Default::default()
+    };
+    assert!(lyrics::file::read(&song).is_err());
+    assert!(!temp.path().join("Album.lrc").exists());
+}

@@ -26,7 +26,7 @@ pub fn save(document: &MetadataDocument, holder: &Holder) -> Result<()> {
         fingerprint(path) == document.stamp,
         "This file or its lyrics changed outside the editor. Reopen it before saving."
     );
-    let file = lofty::read_from_path(path)?;
+    let file = open(path)?;
     let mut tag = editing_tag(&file);
     ensure!(
         tag.tag_type() == document.tag_type,

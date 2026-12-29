@@ -68,6 +68,9 @@ impl Span {
             left.start = track.end;
             let media = find_box(&mut file, track.clone(), b"mdia")?;
             let handler = find_box(&mut file, media.clone(), b"hdlr")?;
+            if handler.start.checked_add(12)? > handler.end {
+                continue;
+            }
             if bytes::<4>(&mut file, handler.start + 8)? != *b"soun" {
                 continue;
             }
@@ -88,18 +91,30 @@ fn single_edit(
     scale: u32,
     movie_scale: u32,
 ) -> Option<Span> {
+    let entries_start = list.start.checked_add(8)?;
+    if entries_start > list.end {
+        return None;
+    }
     let [version, .., a, b, c, d] = bytes::<8>(file, list.start)?;
+    if version > 1 {
+        return None;
+    }
+    let entry_size: u64 = if version == 1 { 20 } else { 12 };
     let mut found = None;
     for entry in 0..u64::from(u32::from_be_bytes([a, b, c, d])).min(16) {
+        let entry_offset = entries_start.checked_add(entry.checked_mul(entry_size)?)?;
+        if entry_offset.checked_add(entry_size)? > list.end {
+            return None;
+        }
         let (length, start) = if version == 1 {
-            let entry = bytes::<16>(file, list.start + 8 + entry * 20)?;
+            let entry = bytes::<16>(file, entry_offset)?;
             let (length, start) = entry.split_at(8);
             (
                 u64::from_be_bytes(length.try_into().ok()?),
                 i64::from_be_bytes(start.try_into().ok()?),
             )
         } else {
-            let [a, b, c, d, start @ ..] = bytes::<8>(file, list.start + 8 + entry * 12)?;
+            let [a, b, c, d, start @ ..] = bytes::<8>(file, entry_offset)?;
             (
                 u64::from(u32::from_be_bytes([a, b, c, d])),
                 i64::from(i32::from_be_bytes(start)),
@@ -124,9 +139,16 @@ fn single_edit(
 
 /// Units per second, from the header of a movie or of its media.
 fn time_scale(file: &mut (impl Read + Seek), header: std::ops::Range<u64>) -> Option<u32> {
+    if header.start >= header.end {
+        return None;
+    }
     let [version] = bytes::<1>(file, header.start)?;
     let dates = if version == 1 { 16 } else { 8 };
-    bytes::<4>(file, header.start + 4 + dates).map(u32::from_be_bytes)
+    let offset = header.start.checked_add(4 + dates)?;
+    if offset.checked_add(4)? > header.end {
+        return None;
+    }
+    bytes::<4>(file, offset).map(u32::from_be_bytes)
 }
 
 /// Where the contents of the first box of a kind are.
@@ -136,19 +158,28 @@ fn find_box(
     kind: &[u8; 4],
 ) -> Option<std::ops::Range<u64>> {
     let mut at = within.start;
-    while at + 8 <= within.end {
+    while within.end.saturating_sub(at) >= 8 {
         let [a, b, c, d, name @ ..] = bytes::<8>(file, at)?;
         let (header, size) = match u32::from_be_bytes([a, b, c, d]) {
             0 => (8, within.end - at),
-            1 => (16, u64::from_be_bytes(bytes(file, at + 8)?)),
+            1 => {
+                if within.end.saturating_sub(at) < 16 {
+                    return None;
+                }
+                (16, u64::from_be_bytes(bytes(file, at + 8)?))
+            }
             size => (8, u64::from(size)),
         };
         if size < header {
             return None;
         }
         let end = at.checked_add(size)?.min(within.end);
+        let body_start = at.checked_add(header)?;
+        if body_start > end {
+            return None;
+        }
         if name == *kind {
-            return Some(at + header..end);
+            return Some(body_start..end);
         }
         at = end;
     }
@@ -187,5 +218,22 @@ mod tests {
     fn boxes_that_make_no_sense_end_the_search() {
         let mut file = std::io::Cursor::new([0, 0, 0, 3, b'f', b'r', b'e', b'e', 0, 0, 0, 0]);
         assert_eq!(find_box(&mut file, 0..12, b"moov"), None);
+    }
+
+    #[test]
+    fn truncated_edit_list_does_not_read_past_box_end() {
+        // An elst box claiming 1 entry (needs 8 + 12 = 20 bytes), truncated to 12 bytes,
+        // followed by valid-looking bytes in a neighboring box.
+        let mut data = vec![
+            0, 0, 0, 0, // version 0 + flags
+            0, 0, 0, 1, // entry_count = 1
+            0, 0, 1, 0, // truncated entry (4 bytes inside elst)
+        ];
+        // Neighboring box bytes right after list.end (12) that must NOT be read as elst entry.
+        data.extend_from_slice(&[0, 0, 4, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+        let mut cursor = std::io::Cursor::new(data);
+        assert_eq!(single_edit(&mut cursor, 0..12, 48_000, 1_000), None);
+        // Header shorter than 8 bytes is also rejected.
+        assert_eq!(single_edit(&mut cursor, 0..4, 48_000, 1_000), None);
     }
 }

@@ -17,13 +17,10 @@ impl MusicApp {
         .child(
             div()
                 .flex()
-                .gap_3()
+                .gap_2()
                 .child(
                     Button::new("backup-curation")
                         .primary()
-                        .small()
-                        .rounded_full()
-                        .px_4()
                         .label("Save backup")
                         .disabled(self.picking_file || self.scanning)
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -33,8 +30,6 @@ impl MusicApp {
                 )
                 .child(
                     Button::new("restore-curation")
-                        .small()
-                        .rounded_full()
                         .label("Restore a backup…")
                         .disabled(self.picking_file || self.scanning)
                         .on_click(cx.listener(|this, _, _, cx| {

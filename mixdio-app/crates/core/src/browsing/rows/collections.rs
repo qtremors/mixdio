@@ -6,6 +6,7 @@
 use super::{Request, tracks};
 use crate::{
     browsing::{BrowsePage as Page, BrowseRow as Row, GroupStats},
+    drawing::Drawing,
     model::{Snapshot, Song, count_label},
     text::contains_folded,
     views::{GroupLabel, PageView, SortKey, sort_collections, sort_songs},
@@ -136,7 +137,11 @@ impl Request<'_> {
                 continue;
             }
             let mut tally = Tally::default();
-            for song in self.songs.iter().filter(|s| s.path.starts_with(root)) {
+            for song in self
+                .songs
+                .iter()
+                .filter(|s| crate::settings::path_starts_with(&s.path, root))
+            {
                 tally.add_with_album(song);
             }
             rows.push(Row::Group {
@@ -159,7 +164,7 @@ impl Request<'_> {
         let mut children = BTreeMap::<PathBuf, Tally>::new();
         let mut direct_songs = Vec::new();
         for song in self.songs {
-            if let Ok(relative) = song.path.strip_prefix(folder) {
+            if let Some(relative) = crate::settings::strip_path_prefix(&song.path, folder) {
                 let parts: Vec<_> = relative.components().collect();
                 if parts.len() > 1 {
                     children
@@ -227,7 +232,9 @@ impl Request<'_> {
         found.rows(view, |genre, tally| Row::Group {
             title: genre.clone(),
             subtitle: count_label(tally.stats.tracks, "track"),
-            cover: tally.cover,
+            cover: tally
+                .cover
+                .or_else(|| Some(Drawing::for_name(&format!("genre:{genre}")).path())),
             page: Page::Genre(genre),
             stats: tally.stats,
         })
@@ -247,7 +254,7 @@ impl Request<'_> {
             rows.push(Row::Group {
                 title: pl.name.clone(),
                 subtitle: count_label(tally.stats.tracks, "track"),
-                cover: self.cover(&format!("playlist:{}", pl.id), tally.cover),
+                cover: Some(self.snapshot.list_cover(&format!("playlist:{}", pl.id))),
                 page: Page::Playlist(pl.id),
                 stats: tally.stats,
             });
@@ -297,7 +304,9 @@ pub fn album_rows<'a>(
             Some(Row::Group {
                 title: title.to_owned(),
                 subtitle: format!("{artist} · {}", count_label(tally.stats.tracks, "track")),
-                cover: tally.cover,
+                cover: tally
+                    .cover
+                    .or_else(|| Some(Drawing::for_album(artist, title).path())),
                 page: Page::Album(title.to_owned(), artist.to_owned()),
                 stats: tally.stats,
             })

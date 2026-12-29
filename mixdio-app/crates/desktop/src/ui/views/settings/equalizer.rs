@@ -22,6 +22,15 @@ const PRESETS: [(&str, [f32; 10], f32); 5] = [
     ),
 ];
 
+/// A level with its sign, which nothing at all does not have.
+pub(super) fn signed(db: f32) -> String {
+    if db.abs() < 0.05 {
+        "0.0".into()
+    } else {
+        format!("{db:+.1}")
+    }
+}
+
 fn preset_active(effects: &Effects, (_, bands, preamp): &(&str, [f32; 10], f32)) -> bool {
     let near = |(a, b): (&f32, &f32)| (a - b).abs() < 0.05;
     effects.enabled
@@ -52,13 +61,29 @@ impl MusicApp {
             .justify_between()
             .gap_3()
             .child(
-                switch(
-                    "equalizer-enabled",
-                    effects.enabled,
-                    |this, on, cx| this.change_effects(cx, |effects| effects.enabled = on),
-                    cx,
-                )
-                .label("Equalizer"),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    // Pressing the switch leaves the focus where it was, like that of a button.
+                    .capture_any_mouse_down(|event, window, _| {
+                        if event.button == MouseButton::Left {
+                            window.prevent_default();
+                        }
+                    })
+                    .child(switch(
+                        "equalizer-enabled",
+                        "Equalizer",
+                        effects.enabled,
+                        |this, on, cx| this.change_effects(cx, |effects| effects.enabled = on),
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Equalizer"),
+                    ),
             )
             .child(
                 div()
@@ -72,14 +97,11 @@ impl MusicApp {
                         |this, index, _, cx| {
                             this.change_effects(cx, |effects| effects.mode = MODES[index]);
                         },
-                        self.studio_palette(),
                         cx,
                     ))
                     .child(
                         Button::new("import-autoeq")
-                            .small()
-                            .rounded_full()
-                            .icon(Icon::new(IconName::Download).size_3())
+                            .icon(Icon::new(IconName::Download))
                             .label("Import AutoEq preset…")
                             .disabled(self.picking_file)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -98,9 +120,6 @@ impl MusicApp {
             let active = preset_active(fx, preset);
             presets = presets.child(
                 Button::new(("eq-preset", index))
-                    .small()
-                    .rounded_full()
-                    .px_3()
                     .label(preset.0)
                     .selected(active)
                     .when(active, |button| button.primary())
@@ -144,11 +163,20 @@ impl MusicApp {
             } else {
                 format!("{}", *frequency as i32)
             };
-            let column = resettable(
-                div(),
-                move |preferences| preferences.audio_effects.bands[i] = 0.,
-                cx,
-            );
+            let band_name = if *frequency >= 1000. {
+                format!("{} kHz equalizer band", (*frequency / 1000.) as i32)
+            } else {
+                format!("{} Hz equalizer band", *frequency as i32)
+            };
+            let column = if fx.enabled {
+                resettable(
+                    div(),
+                    move |preferences| preferences.audio_effects.bands[i] = 0.,
+                    cx,
+                )
+            } else {
+                div()
+            };
             console = console.child(
                 column
                     .flex_1()
@@ -163,7 +191,7 @@ impl MusicApp {
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(db_color)
-                            .child(format!("{db:+.1}")),
+                            .child(signed(db)),
                     )
                     .child(
                         div()
@@ -173,10 +201,13 @@ impl MusicApp {
                             .items_center()
                             .justify_center()
                             .child(
-                                Slider::new(&self.sound.bands[i])
-                                    .vertical()
-                                    .h(px(136.))
-                                    .disabled(!fx.enabled),
+                                div().h(px(128.)).child(
+                                    Slider::new(&self.sound.bands[i])
+                                        .vertical()
+                                        .neutral(0.5)
+                                        .accessibility_label(band_name)
+                                        .disabled(!fx.enabled),
+                                ),
                             ),
                     )
                     .child(

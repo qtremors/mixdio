@@ -28,6 +28,7 @@ pub(super) enum FocusTarget {
     Gallery(usize),
     Table(usize),
     Body(usize),
+    Lyric(usize),
     Shelf {
         scroll: ScrollHandle,
         item: usize,
@@ -66,6 +67,10 @@ impl MusicApp {
                                     .table_scroll
                                     .scroll_to_item_strict(*index, ScrollStrategy::Center),
                                 FocusTarget::Body(index) => this.page_scroll.scroll_to_item(*index),
+                                FocusTarget::Lyric(index) => {
+                                    this.lyric_follow = false;
+                                    this.lyrics_scroll.scroll_to_reveal_item(*index);
+                                }
                                 FocusTarget::Shelf {
                                     scroll,
                                     item,

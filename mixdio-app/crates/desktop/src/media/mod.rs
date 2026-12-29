@@ -72,6 +72,7 @@ impl Track {
 #[cfg_attr(windows, allow(dead_code))]
 pub struct Playback {
     pub playing: bool,
+    pub stopped: bool,
     /// Seconds into the track.
     pub position: f64,
     pub speed: f64,

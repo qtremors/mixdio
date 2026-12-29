@@ -94,16 +94,23 @@ pub struct Older {
     albums_descending: bool,
 }
 
+const DEFAULT_VOLUME: f32 = 0.85;
+
 /// What a place of the volume control does to the sound. Ears judge loudness by proportion, so half
 /// way is about half as loud only when it lets through much less than half of the amplitude.
 pub fn amplitude(volume: f32) -> f32 {
+    let volume = if volume.is_finite() {
+        volume.clamp(0., 1.)
+    } else {
+        0.
+    };
     volume * volume
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            volume: 0.85,
+            volume: DEFAULT_VOLUME,
             shuffle: false,
             repeat: RepeatMode::Off,
             light_theme: false,
@@ -152,12 +159,24 @@ impl Preferences {
     }
 
     pub fn sanitized(mut self) -> Self {
+        self.adopt_older();
+        self.volume = if self.volume.is_finite() {
+            self.volume.clamp(0., 1.)
+        } else {
+            DEFAULT_VOLUME
+        };
+        self.playback_speed = if self.playback_speed.is_finite() {
+            self.playback_speed.clamp(0.5, 2.)
+        } else {
+            1.
+        };
+        self.audio_effects = self.audio_effects.sanitized();
         let mut unique = Vec::new();
         for folder in self.excluded_folders {
             if let Some(normalized) = Self::normalize_excluded_folder(&folder)
                 && !unique
                     .iter()
-                    .any(|existing: &PathBuf| path_eq(existing, &normalized))
+                    .any(|existing: &PathBuf| paths_equal(existing, &normalized))
             {
                 unique.push(normalized);
             }
@@ -167,14 +186,13 @@ impl Preferences {
             *offset = (*offset).clamp(-10_000, 10_000);
         }
         self.crossfade = self.crossfade.min(Self::LONGEST_CROSSFADE);
-        self.adopt_older();
         self
     }
 
     /// Follow music that moved from one place to another. Returns whether anything refers to it.
     pub fn relocate(&mut self, from: &std::path::Path, to: &std::path::Path) -> bool {
         let moved = |path: &std::path::Path| {
-            let rest = path.strip_prefix(from).ok()?;
+            let rest = strip_path_prefix(path, from)?;
             // Joining nothing would end the path with a separator.
             Some(if rest.as_os_str().is_empty() {
                 to.to_path_buf()
@@ -304,11 +322,26 @@ impl LibraryFilter {
     }
 }
 
-fn path_eq(a: &std::path::Path, b: &std::path::Path) -> bool {
+pub(crate) fn paths_equal(a: &std::path::Path, b: &std::path::Path) -> bool {
     #[cfg(windows)]
     {
-        a.to_string_lossy()
-            .eq_ignore_ascii_case(&b.to_string_lossy())
+        let mut ca = a.components();
+        let mut cb = b.components();
+        loop {
+            match (ca.next(), cb.next()) {
+                (Some(x), Some(y)) => {
+                    if !x
+                        .as_os_str()
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&y.as_os_str().to_string_lossy())
+                    {
+                        return false;
+                    }
+                }
+                (None, None) => return true,
+                _ => return false,
+            }
+        }
     }
     #[cfg(not(windows))]
     {
@@ -316,30 +349,46 @@ fn path_eq(a: &std::path::Path, b: &std::path::Path) -> bool {
     }
 }
 
-pub(crate) fn path_starts_with(path: &std::path::Path, prefix: &std::path::Path) -> bool {
+pub(crate) fn strip_path_prefix<'a>(
+    path: &'a std::path::Path,
+    prefix: &std::path::Path,
+) -> Option<&'a std::path::Path> {
     if prefix.as_os_str().is_empty() {
-        return false;
+        return None;
     }
     #[cfg(windows)]
     {
         let mut p = path.components();
         for pre in prefix.components() {
-            let Some(cur) = p.next() else {
-                return false;
-            };
+            let cur = p.next()?;
             if !cur
                 .as_os_str()
                 .to_string_lossy()
                 .eq_ignore_ascii_case(&pre.as_os_str().to_string_lossy())
             {
-                return false;
+                return None;
             }
         }
-        true
+        Some(p.as_path())
     }
     #[cfg(not(windows))]
     {
-        path.starts_with(prefix)
+        path.strip_prefix(prefix).ok()
+    }
+}
+
+pub(crate) fn path_starts_with(path: &std::path::Path, prefix: &std::path::Path) -> bool {
+    strip_path_prefix(path, prefix).is_some()
+}
+
+pub(crate) fn path_key(path: &std::path::Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        PathBuf::from(path.to_string_lossy().to_lowercase())
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
     }
 }
 
@@ -348,22 +397,26 @@ pub struct AppPaths {
     pub data: PathBuf,
     pub database: PathBuf,
     pub covers: PathBuf,
+    /// Whether this is where the app keeps its data unless told otherwise.
+    pub(crate) usual: bool,
 }
 
 impl AppPaths {
     pub fn discover() -> Result<Self> {
-        let data = if let Some(path) = std::env::var_os("MIXDIO_DATA_DIR")
+        if let Some(path) = std::env::var_os("MIXDIO_DATA_DIR")
             .filter(|v| !v.is_empty())
             .or_else(|| std::env::var_os("TREMORS_DATA_DIR").filter(|v| !v.is_empty()))
         {
-            PathBuf::from(path)
-        } else {
-            ProjectDirs::from("com", "Tremors", "Mixdio")
-                .context("Cannot locate the local application data directory")?
-                .data_local_dir()
-                .to_path_buf()
-        };
-        Self::at(data)
+            return Self::at(PathBuf::from(path));
+        }
+        let data = ProjectDirs::from("com", "Tremors", "Mixdio")
+            .context("Cannot locate the local application data directory")?
+            .data_local_dir()
+            .to_path_buf();
+        Ok(Self {
+            usual: true,
+            ..Self::at(data)?
+        })
     }
 
     pub fn at(data: PathBuf) -> Result<Self> {
@@ -374,6 +427,7 @@ impl AppPaths {
             database: data.join("library.sqlite3"),
             covers,
             data,
+            usual: false,
         })
     }
 }

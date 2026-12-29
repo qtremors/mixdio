@@ -108,18 +108,39 @@ impl Source {
     /// How much there is left to decode, in time as it is heard.
     pub(super) fn left(&self, speed: f32) -> Option<Duration> {
         let left = self.duration?.saturating_sub(self.decoder.position());
-        Some(left.div_f32(speed))
+        Some(scale_by_speed(left, speed))
+    }
+
+    /// Finish the resampler once decoding ends so its remaining tail can be drained in chunks.
+    pub(super) fn finish_resampler(&mut self) {
+        if let Some(resampler) = &mut self.resampler
+            && let Err(error) = resampler.finish()
+        {
+            log::error!("Could not finish a track: {error:#}");
+        }
+    }
+
+    /// Whether flushed or buffered samples are still waiting in the resampler.
+    pub(super) fn has_tail(&self) -> bool {
+        self.resampler.as_ref().is_some_and(|r| r.available() > 0)
+    }
+
+    /// Take up to `limit` remaining tail samples from the resampler.
+    pub(super) fn take_tail(&mut self, limit: usize, out: &mut Vec<f32>) -> bool {
+        out.clear();
+        if let Some(resampler) = &mut self.resampler
+            && resampler.available() > 0
+        {
+            out.extend_from_slice(resampler.take(limit));
+            return !out.is_empty();
+        }
+        false
     }
 
     /// The end of the track that is still in the resampler.
     pub(super) fn flush(&mut self, out: &mut Vec<f32>) {
-        out.clear();
-        if let Some(resampler) = &mut self.resampler {
-            if let Err(error) = resampler.finish() {
-                log::error!("Could not finish a track: {error:#}");
-            }
-            out.extend_from_slice(resampler.take(usize::MAX / 2));
-        }
+        self.finish_resampler();
+        self.take_tail(usize::MAX / 2, out);
     }
 }
 
@@ -164,6 +185,49 @@ impl Leaving {
     }
 }
 
+pub(super) fn scale_by_speed(duration: Duration, speed: f32) -> Duration {
+    let speed = if speed.is_finite() {
+        speed.clamp(0.5, 2.0)
+    } else {
+        1.0
+    };
+    Duration::try_from_secs_f64(duration.as_secs_f64() / f64::from(speed)).unwrap_or(Duration::MAX)
+}
+
 pub(super) fn is_changed(speed: f32) -> bool {
     (speed - 1.).abs() > 1e-4
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scale_by_speed_scales_accurately_and_never_panics() {
+        assert_eq!(
+            scale_by_speed(Duration::from_secs(10), 2.0),
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            scale_by_speed(Duration::from_secs(10), 0.5),
+            Duration::from_secs(20)
+        );
+        assert_eq!(
+            scale_by_speed(Duration::from_secs(10), 0.0),
+            Duration::from_secs(20)
+        );
+        assert_eq!(
+            scale_by_speed(Duration::from_secs(10), -1.0),
+            Duration::from_secs(20)
+        );
+        assert_eq!(
+            scale_by_speed(Duration::from_secs(10), f32::NAN),
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            scale_by_speed(Duration::from_secs(10), f32::INFINITY),
+            Duration::from_secs(10)
+        );
+        assert_eq!(scale_by_speed(Duration::MAX, 0.5), Duration::MAX);
+    }
 }

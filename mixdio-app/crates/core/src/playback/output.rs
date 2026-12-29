@@ -98,20 +98,28 @@ impl AudioOutput {
 
     /// Let the device stop asking for audio while there is none, or start it again. Devices that
     /// cannot pause keep receiving silence.
-    pub fn set_resting(&mut self, resting: bool) {
+    pub fn set_resting(&mut self, resting: bool) -> Result<()> {
         if self.resting == resting {
-            return;
+            return Ok(());
         }
-        self.resting = resting;
         match &self.stream {
             StreamHandle::Cpal(stream) if resting => {
-                let _ = stream.pause();
+                if let Err(error) = stream.pause() {
+                    log::debug!("Could not pause idle output stream: {error}");
+                }
+                self.resting = true;
+                Ok(())
             }
             StreamHandle::Cpal(stream) => {
-                let _ = stream.play();
+                stream.play()?;
+                self.resting = false;
+                Ok(())
             }
             #[cfg(windows)]
-            StreamHandle::WasapiExclusive { .. } => {}
+            StreamHandle::WasapiExclusive { .. } => {
+                self.resting = resting;
+                Ok(())
+            }
         }
     }
 
@@ -133,11 +141,20 @@ impl AudioOutput {
                 Ok(output) => return Ok(output),
                 Err(error) => log::warn!("Sharing the output instead: {error:#}"),
             }
+            return shared::open(
+                preferred_device,
+                OutputMode::Shared,
+                true,
+                desired_rate,
+                desired_channels,
+                sound,
+            );
         }
 
         shared::open(
             preferred_device,
             mode,
+            false,
             desired_rate,
             desired_channels,
             sound,

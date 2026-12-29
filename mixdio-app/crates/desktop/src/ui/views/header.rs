@@ -13,14 +13,21 @@ impl MusicApp {
     ) -> AnyElement {
         let light = self.preferences.light_theme;
 
-        let artwork_key = actions::artwork_key(&self.page);
-
         let first_song_cover = self.row_summary.cover.clone();
-
-        let cover = artwork_key
-            .as_ref()
-            .and_then(|key| self.snapshot.artwork.get(key).cloned())
-            .or(first_song_cover);
+        let cover = match (&self.page, actions::artwork_key(&self.page)) {
+            (Page::Playlist(_) | Page::SmartPlaylist(_), Some(key)) => {
+                Some(self.snapshot.list_cover(&key))
+            }
+            (Page::Album(album, artist), _) => first_song_cover
+                .or_else(|| Some(mixdio_core::drawing::Drawing::for_album(artist, album).path())),
+            (_, Some(key)) => self
+                .snapshot
+                .artwork
+                .get(&key)
+                .cloned()
+                .or(first_song_cover),
+            _ => first_song_cover,
+        };
 
         let detail = self.has_cover_heading();
 
@@ -55,7 +62,9 @@ impl MusicApp {
             div()
                 .when(detail, |d| d.text_3xl())
                 .when(!detail, |d| d.text_2xl())
+                .line_height(relative(1.3))
                 .line_clamp(2)
+                .text_ellipsis()
                 .font_weight(FontWeight::EXTRA_BOLD)
                 .child(self.title()),
         );
@@ -66,14 +75,20 @@ impl MusicApp {
                 .next()
                 .map_or_else(|| Page::Artist(artist.clone()), Page::Artist);
             heading = heading.child(
-                div().flex().child(
+                div().flex().min_w_0().child(
                     Button::new("album-artist-link")
                         .ghost()
-                        .px_0()
-                        .small()
+                        .height(crate::ui::button::ENTRY)
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .max_w_full()
+                        // Its text starts below that of the title.
+                        .ml(px(-13.))
                         .accessibility_label(format!("Open artist {artist}"))
                         .child(
                             div()
+                                .min_w_0()
+                                .truncate()
                                 .text_base()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(cx.theme().primary)
@@ -85,56 +100,55 @@ impl MusicApp {
                 ),
             );
         }
-        heading = heading
-            .child(
-                div()
-                    .when(
-                        matches!(
-                            self.page,
-                            Page::Album(..) | Page::Home | Page::SmartPlaylist(_)
-                        ),
-                        |d| d.font_family(cx.theme().mono_font_family.clone()),
-                    )
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(description),
-            )
-            .when(self.has_page_actions(), |d| {
-                d.child(div().mt_3().child(self.render_page_actions(window, cx)))
-            });
-        // Order and layout sit at the end of the heading, level with its last line.
+        heading = heading.child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(description),
+        );
+        // Order and layout sit at the end of the line, or below the buttons if there is no room.
         let options = self.render_view_options(cx);
+        let actions = self.has_page_actions();
+        let heading = heading.when(actions || options.is_some(), |d| {
+            d.child(
+                div()
+                    .mt_3()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(if actions {
+                        self.render_page_actions(window, cx)
+                    } else {
+                        div()
+                    })
+                    .children(options),
+            )
+        });
 
         let hero = if detail {
-            let mut hero_row = div().px_8().pt_4().pb_5().flex().items_end().gap_7();
-            if !matches!(self.page, Page::SmartPlaylist(_)) || cover.is_some() {
-                hero_row = hero_row.child(
-                    div()
-                        .w(px(if self.page_width(window) < 800. {
-                            132.
-                        } else {
-                            172.
-                        }))
-                        .flex_shrink_0()
-                        .child(collection_artwork(
-                            cover,
-                            172.,
-                            matches!(self.page, Page::Artist(_)),
-                            cx,
-                        )),
-                );
-            }
-            hero_row.child(heading).children(options)
-        } else {
+            let edge = if self.page_width(window) < 800. {
+                132.
+            } else {
+                172.
+            };
             div()
                 .px_8()
-                .pt_2()
-                .pb_4()
+                .pt_4()
+                .pb_5()
                 .flex()
                 .items_end()
-                .gap_6()
+                .gap_7()
+                .child(div().w(px(edge)).flex_shrink_0().child(collection_artwork(
+                    cover,
+                    172.,
+                    matches!(self.page, Page::Artist(_)),
+                    cx,
+                )))
                 .child(heading)
-                .children(options)
+        } else {
+            div().px_8().pt_2().pb_4().flex().child(heading)
         };
 
         let mut wrapper = div()
@@ -189,7 +203,7 @@ impl MusicApp {
                 if !self.initialized {
                     String::new()
                 } else if self.snapshot.songs.is_empty() {
-                    "Your music, on this computer".to_owned()
+                    "No music added yet".to_owned()
                 } else {
                     let mut parts = vec![
                         count_label(overview.albums, "album"),
@@ -205,11 +219,10 @@ impl MusicApp {
                 }
             }
             Page::Search if self.query.trim().is_empty() => {
-                "Filter by title, artist, album, or query syntax like format:flac rate>=96000."
-                    .into()
+                "Songs, albums, artists, genres, and playlists".into()
             }
             Page::Search => format!(
-                "{} matching \"{}\"",
+                "{} matching “{}”",
                 count_label(
                     self.rows
                         .iter()
@@ -221,11 +234,9 @@ impl MusicApp {
             ),
             Page::Albums => format!("{} in library", count_label(self.rows.len(), "album")),
             Page::Artists => format!("{} in library", count_label(self.rows.len(), "artist")),
-            Page::Genres => count_label(self.rows.len(), "genre"),
-            Page::Playlists => format!(
-                "{} curated locally",
-                count_label(self.snapshot.playlists.len(), "playlist")
-            ),
+            Page::Genres => format!("{} in library", count_label(self.rows.len(), "genre")),
+            Page::Playlists if self.snapshot.playlists.is_empty() => "No playlists yet".into(),
+            Page::Playlists => count_label(self.snapshot.playlists.len(), "playlist"),
             Page::Recent => format!("{track_count} · Recently imported"),
             Page::LyricsEditor(id) | Page::Metadata(id) => self
                 .snapshot
@@ -237,16 +248,14 @@ impl MusicApp {
             Page::BatchMetadata(ids) => count_label(ids.len(), "track"),
             Page::RecentlyPlayed => format!("{track_count} · Listening history"),
             Page::MostPlayed => format!("{track_count} · Most played"),
-            Page::FolderBrowser => "Your music as it is stored on disk".into(),
+            Page::FolderBrowser => "By folders on disk".into(),
             Page::Folder(path) => path.display().to_string(),
-            Page::Folders => "Where your music is, and what to leave out".into(),
+            Page::Folders => "Folders to scan, and folders to leave out".into(),
             Page::Settings => "Sound, playback, library, and appearance".into(),
-            Page::Listening => "What you play, kept only on this computer".into(),
-            Page::CheckUp => {
-                "Tags and files worth a look. Checking never changes your music.".into()
-            }
+            Page::Listening => "History and statistics, stored on this computer".into(),
+            Page::CheckUp => "Problems in tags and files. Checking does not change them.".into(),
             Page::Issue(issue) => format!("{track_count} · {}", issue.advice()),
-            Page::Lyrics => "Synchronized and static lyrics from local files".into(),
+            Page::Lyrics => "From the file, or a lyric file beside it".into(),
             Page::SmartPlaylist(id) => {
                 let about = match mixdio_core::smart::builtin_description(id) {
                     Some(description) => description.to_owned(),
@@ -269,7 +278,7 @@ impl MusicApp {
                     if let Some(year) = year {
                         metadata.push(year.to_string());
                     }
-                    if !fmt.is_empty() {
+                    if !fmt.is_empty() && summary.one_format {
                         metadata.push(fmt.clone());
                     }
                 }

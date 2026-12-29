@@ -12,6 +12,8 @@ const HIGHEST: f64 = 20_000.;
 const SAMPLES: usize = 200;
 const HEIGHT: f32 = 112.;
 const LINE: f32 = 2.;
+/// Height of the text beside and below it.
+const LABEL: f32 = 16.;
 /// The bands of the graphic equalizer, so the curve and the faders read alike.
 const MARKS: [(f64, &str); 10] = [
     (31.25, "31"),
@@ -121,6 +123,7 @@ impl MusicApp {
             div()
                 .font_family(cx.theme().mono_font_family.clone())
                 .text_xs()
+                .line_height(px(LABEL))
                 .text_color(cx.theme().muted_foreground)
         };
         let line = || div().absolute().bg(palette.hairline);
@@ -160,8 +163,10 @@ impl MusicApp {
             .flex()
             .gap_3()
             .child(
+                // Each level stands in the middle of its line.
                 div()
-                    .h(px(HEIGHT))
+                    .h(px(HEIGHT + LABEL))
+                    .my(px(-LABEL / 2.))
                     .flex()
                     .flex_col()
                     .justify_between()

@@ -33,13 +33,18 @@ impl Worker {
     }
 
     fn tag_files(&mut self, songs: &[i64], patch: BatchMetadataPatch) -> Result<Event> {
+        if self.shutdown_pending() {
+            return Ok(Tally::new(Task::Tags, 0).finish(true));
+        }
         let edit = BatchEdit::new(patch, &self.paths.covers)?;
         // Whatever was cancelled before, it was not this.
         self.cancel.store(false, Ordering::Relaxed);
         let mut tally = Tally::new(Task::Tags, songs.len());
         let mut tagged = Vec::new();
+        let mut stopped = false;
         for id in songs {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.cancel.load(Ordering::Relaxed) || self.shutdown_pending() {
+                stopped = true;
                 break;
             }
             if let Some(song) = self.library.get_song(*id)? {
@@ -62,7 +67,7 @@ impl Worker {
             self.serve_meanwhile();
         }
         self.library.store(&tagged)?;
-        Ok(tally.finish(self.cancel.load(Ordering::Relaxed)))
+        Ok(tally.finish(stopped || self.cancel.load(Ordering::Relaxed)))
     }
 
     fn tag_file(&self, song: &Song, edit: &BatchEdit) -> Result<Song> {

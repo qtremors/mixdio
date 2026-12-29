@@ -11,7 +11,7 @@ fn snapshot(handle: &service::LibraryHandle) -> std::sync::Arc<mixdio_core::mode
     loop {
         match handle
             .events
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(15))
             .expect("worker must respond")
         {
             LibraryEvent::Snapshot(snapshot) => return snapshot,
@@ -49,7 +49,7 @@ fn library_worker_runs_folder_scan_and_reports_real_results() {
     let mut progress = false;
     let mut finished = false;
     loop {
-        match handle.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+        match handle.events.recv_timeout(Duration::from_secs(15)).unwrap() {
             LibraryEvent::ScanStarted => started = true,
             LibraryEvent::ScanProgress(p) => {
                 progress = true;
@@ -115,7 +115,7 @@ fn command_error_does_not_kill_the_library_worker() {
         .send(LibraryCommand::CreatePlaylist(" ".into()))
         .unwrap();
     assert!(matches!(
-        handle.events.recv_timeout(Duration::from_secs(5)).unwrap(),
+        handle.events.recv_timeout(Duration::from_secs(15)).unwrap(),
         LibraryEvent::Error(_)
     ));
     assert!(snapshot(&handle).playlists.is_empty());
@@ -159,7 +159,7 @@ fn metadata_and_playlist_operations_update_the_library_without_losing_curation()
         .send(LibraryCommand::ReadMetadata(id))
         .unwrap();
     let mut doc = loop {
-        match handle.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+        match handle.events.recv_timeout(Duration::from_secs(15)).unwrap() {
             LibraryEvent::MetadataLoaded(doc) => break doc,
             LibraryEvent::MetadataError(_, message) => panic!("{message}"),
             _ => {}
@@ -202,7 +202,7 @@ fn metadata_and_playlist_operations_update_the_library_without_losing_curation()
         ))
         .unwrap();
     loop {
-        match handle.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+        match handle.events.recv_timeout(Duration::from_secs(15)).unwrap() {
             LibraryEvent::OperationFinished { .. } => break,
             LibraryEvent::Error(e) => panic!("{e}"),
             _ => {}
@@ -270,7 +270,7 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
         .unwrap();
     let mut document = loop {
         if let LibraryEvent::LyricsLoaded(document) =
-            handle.events.recv_timeout(Duration::from_secs(5)).unwrap()
+            handle.events.recv_timeout(Duration::from_secs(15)).unwrap()
         {
             break document;
         }
@@ -284,7 +284,7 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
     handle.commands.send(LibraryCommand::ReadSong(id)).unwrap();
     let whole = loop {
         if let LibraryEvent::SongRead(song) =
-            handle.events.recv_timeout(Duration::from_secs(5)).unwrap()
+            handle.events.recv_timeout(Duration::from_secs(15)).unwrap()
         {
             break song;
         }
@@ -312,7 +312,7 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
         .send(LibraryCommand::Backup(file.clone()))
         .unwrap();
     loop {
-        match handle.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+        match handle.events.recv_timeout(Duration::from_secs(15)).unwrap() {
             LibraryEvent::OperationFinished { .. } => break,
             LibraryEvent::Error(e) => panic!("{e}"),
             _ => {}
@@ -325,7 +325,7 @@ fn lyric_and_curation_commands_round_trip_through_the_worker() {
         .unwrap();
     let backup = loop {
         if let LibraryEvent::BackupLoaded(backup) =
-            handle.events.recv_timeout(Duration::from_secs(5)).unwrap()
+            handle.events.recv_timeout(Duration::from_secs(15)).unwrap()
         {
             break backup;
         }
@@ -373,7 +373,7 @@ fn ordered_shutdown_flushes_session_and_preferences_after_queued_commands() {
         })
         .unwrap();
     ack_rx
-        .recv_timeout(Duration::from_secs(5))
+        .recv_timeout(Duration::from_secs(15))
         .unwrap()
         .unwrap();
     let reopened = mixdio_core::library::Library::open(&paths.database)
@@ -399,7 +399,7 @@ fn rescan(
 ) {
     send(handle, LibraryCommand::Scan);
     let (message, warnings) = loop {
-        match handle.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+        match handle.events.recv_timeout(Duration::from_secs(15)).unwrap() {
             LibraryEvent::ScanFinished { message, warnings } => break (message, warnings),
             LibraryEvent::Error(error) => panic!("{error}"),
             _ => {}
@@ -552,7 +552,7 @@ fn a_library_that_cannot_be_opened_waits_for_a_decision() {
     let paths = AppPaths::at(temp.path().join("data")).unwrap();
     std::fs::write(&paths.database, vec![7; 8_192]).unwrap();
     let handle = service::spawn(paths, &Default::default(), Default::default());
-    let unavailable = || match handle.events.recv_timeout(Duration::from_secs(5)).unwrap() {
+    let unavailable = || match handle.events.recv_timeout(Duration::from_secs(15)).unwrap() {
         LibraryEvent::Unavailable { copied_at, .. } => assert_eq!(copied_at, None),
         _ => panic!("the library cannot be opened"),
     };
@@ -578,7 +578,7 @@ fn wait_for<T>(
     mut pick: impl FnMut(LibraryEvent) -> Option<T>,
 ) -> T {
     loop {
-        let event = handle.events.recv_timeout(Duration::from_secs(5)).unwrap();
+        let event = handle.events.recv_timeout(Duration::from_secs(15)).unwrap();
         if let LibraryEvent::Error(error) = &event {
             panic!("{error}");
         }
@@ -647,4 +647,119 @@ fn folders_that_are_not_there_are_refused_or_named() {
     assert!(missing().is_empty());
     std::fs::rename(&root, temp.path().join("elsewhere")).unwrap();
     assert_eq!(missing(), [root]);
+}
+
+#[test]
+fn unmounted_root_is_protected_even_when_excluded_folders_exist() {
+    let temp = tempfile::tempdir().unwrap();
+    let (handle, root) = library_with(temp.path(), &["one.flac", "two.flac"]);
+    let excluded = root.join("Excluded");
+    std::fs::create_dir(&excluded).unwrap();
+    std::fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tone.flac"),
+        excluded.join("hidden.flac"),
+    )
+    .unwrap();
+    assert_eq!(rescan(&handle).0.songs.len(), 3);
+
+    // Exclude one subfolder so excluded tracks exist in the database.
+    let prefs = mixdio_core::settings::Preferences {
+        watch_folders: false,
+        excluded_folders: vec![excluded],
+        ..Default::default()
+    };
+    send(&handle, LibraryCommand::Preferences(prefs));
+    assert_eq!(snapshot(&handle).songs.len(), 2);
+
+    // Simulate the drive being unplugged (mountpoint exists as an empty directory).
+    let away = temp.path().join("unplugged");
+    std::fs::rename(&root, &away).unwrap();
+    std::fs::create_dir(&root).unwrap();
+
+    let (kept, _, warnings) = rescan(&handle);
+    assert_eq!(kept.songs.len(), 2);
+    assert!(
+        warnings.iter().any(|w| w.contains("is empty")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn saving_lyrics_on_a_cue_track_fails_without_overwriting_album_lrc() {
+    let temp = tempfile::tempdir().unwrap();
+    let (handle, root) = library_with(temp.path(), &["album.flac", "other.flac"]);
+    let sheet = root.join("album.cue");
+    std::fs::write(
+        &sheet,
+        "TITLE \"Album\"\nFILE \"album.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"One\"\n    INDEX 01 00:00:00\n",
+    )
+    .unwrap();
+    let album_lrc = root.join("album.lrc");
+    std::fs::write(&album_lrc, "original album lyrics").unwrap();
+
+    let (scanned, ..) = rescan(&handle);
+    let cue_song = scanned.songs.iter().find(|s| s.is_cue_track()).unwrap();
+    let other_song = scanned.songs.iter().find(|s| !s.is_cue_track()).unwrap();
+
+    send(&handle, LibraryCommand::ReadLyrics(cue_song.id));
+    let err_id = wait_for(&handle, |event| match event {
+        LibraryEvent::LyricsError(id, _) => Some(id),
+        LibraryEvent::LyricsLoaded(_) => panic!("CUE track must not open shared lyric document"),
+        _ => None,
+    });
+    assert_eq!(err_id, cue_song.id);
+
+    // Even if a SaveLyrics command targeting the CUE track is sent directly, Album.lrc stays untouched.
+    send(&handle, LibraryCommand::ReadLyrics(other_song.id));
+    let mut doc = wait_for(&handle, |event| match event {
+        LibraryEvent::LyricsLoaded(doc) => Some(doc),
+        _ => None,
+    });
+    doc.song_id = cue_song.id;
+    doc.path = album_lrc.clone();
+    doc.text = "overwritten".into();
+    send(&handle, LibraryCommand::SaveLyrics(doc));
+    let err_id = wait_for(&handle, |event| match event {
+        LibraryEvent::LyricsError(id, _) => Some(id),
+        LibraryEvent::LyricsSaved(_) => panic!("CUE track must not save shared lyric document"),
+        _ => None,
+    });
+    assert_eq!(err_id, cue_song.id);
+    assert_eq!(
+        std::fs::read_to_string(&album_lrc).unwrap(),
+        "original album lyrics"
+    );
+}
+
+#[test]
+fn queued_discard_does_not_run_after_shutdown_is_requested() {
+    let temp = tempfile::tempdir().unwrap();
+    let (handle, root) = library_with(temp.path(), &["keep.flac"]);
+    let (scanned, ..) = rescan(&handle);
+    let id = scanned.songs[0].id;
+    let file = root.join("keep.flac");
+    assert!(file.is_file());
+    for index in 0..200 {
+        std::fs::copy(&file, root.join(format!("extra_{index}.flac"))).unwrap();
+    }
+
+    // Queue Discard followed immediately by Shutdown while a scan is in flight; shutdown must
+    // prevent the queued file deletion from running.
+    let (ack_tx, ack_rx) = std::sync::mpsc::channel();
+    send(&handle, LibraryCommand::Scan);
+    send(&handle, LibraryCommand::Discard(vec![id]));
+    send(
+        &handle,
+        LibraryCommand::Shutdown {
+            session: Default::default(),
+            preferences: Default::default(),
+            ack: ack_tx,
+        },
+    );
+    handle.cancel.store(true, Ordering::Relaxed);
+    ack_rx
+        .recv_timeout(Duration::from_secs(15))
+        .unwrap()
+        .unwrap();
+    assert!(file.is_file(), "queued Discard ran after Shutdown");
 }

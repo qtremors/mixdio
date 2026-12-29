@@ -14,12 +14,16 @@ impl MusicApp {
         element
             .on_action(cx.listener(|this, _: &ToggleShuffle, window, cx| {
                 // The same keys save in an editor, also when no field has the focus.
-                if !this.save_draft(window, cx) {
+                if this.mini.is_some() || !this.save_draft(window, cx) {
                     this.toggle_shuffle(cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &SaveDraft, window, cx| {
-                this.save_draft(window, cx);
+                if this.mini.is_some() {
+                    this.toggle_shuffle(cx);
+                } else {
+                    this.save_draft(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &CycleRepeat, _, cx| this.cycle_repeat(cx)))
             .on_action(cx.listener(|this, _: &FavoriteCurrent, _, cx| {
@@ -73,6 +77,9 @@ impl Render for MusicApp {
         covers::begin_frame(cx.entity_id(), cx);
         self.sync_window_title(window);
         glide::allow(!self.preferences.reduce_motion, cx);
+        if cx.reduce_motion() != self.preferences.reduce_motion {
+            cx.set_reduce_motion(self.preferences.reduce_motion);
+        }
         let shade = self.shade.follow(
             self.overlay.is_some(),
             self.preferences.reduce_motion,
@@ -235,8 +242,8 @@ impl Render for MusicApp {
             .on_action(cx.listener(|this, _: &Fullscreen, window, cx| {
                 this.fullscreen(window, cx);
             }))
-            .on_action(cx.listener(|this, _: &Undo, _, cx| {
-                this.undo_last();
+            .on_action(cx.listener(|this, _: &Undo, window, cx| {
+                this.undo_last(window, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {

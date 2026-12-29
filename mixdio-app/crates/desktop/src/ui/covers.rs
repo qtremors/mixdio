@@ -61,6 +61,8 @@ struct Entry {
     /// When it was last drawn anywhere, to release the oldest first.
     used: u64,
     bytes: usize,
+    /// When it was drawn for the first time, if there was nothing in its place before.
+    appeared: Option<Instant>,
 }
 
 /// A part of the window that draws on its own, identified by its view.
@@ -95,6 +97,9 @@ impl<K: Clone + Eq + std::hash::Hash> Usage<K> {
         let used = self.clock;
         if let Some(entry) = self.entries.get_mut(key) {
             entry.used = used;
+            if entry.bytes == 0 && bytes > 0 {
+                entry.appeared = Some(Instant::now());
+            }
             entry.bytes = bytes;
             match entry.seen.iter_mut().find(|(seen, _)| *seen == region) {
                 Some((_, seen)) => *seen = frame,
@@ -102,8 +107,13 @@ impl<K: Clone + Eq + std::hash::Hash> Usage<K> {
             }
         } else {
             let seen = vec![(region, frame)];
-            self.entries
-                .insert(key.clone(), Entry { seen, used, bytes });
+            let entry = Entry {
+                seen,
+                used,
+                bytes,
+                appeared: None,
+            };
+            self.entries.insert(key.clone(), entry);
         }
     }
 
@@ -147,12 +157,34 @@ struct CoverCache(RefCell<Usage<CoverKey>>);
 
 impl Global for CoverCache {}
 
-/// Image source for a cached cover, decoded for the given display size in logical pixels.
-pub(super) fn cover_image(path: PathBuf, size: f32) -> Img {
-    img(move |window: &mut Window, cx: &mut App| {
+/// A cached cover, decoded for the given display size in logical pixels. It fades in unless it was
+/// there already.
+#[derive(IntoElement)]
+pub(super) struct Cover {
+    path: PathBuf,
+    size: f32,
+    style: StyleRefinement,
+}
+
+pub(super) fn cover_image(path: PathBuf, size: f32) -> Cover {
+    Cover {
+        path,
+        size,
+        style: StyleRefinement::default(),
+    }
+}
+
+impl Styled for Cover {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Cover {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = CoverKey {
-            path: path.clone(),
-            edge: edge_for(size * window.scale_factor()),
+            path: self.path,
+            edge: edge_for(self.size * window.scale_factor()),
         };
         let result = window.use_asset::<CoverLoader>(&key, cx);
         let bytes = match &result {
@@ -163,12 +195,32 @@ pub(super) fn cover_image(path: PathBuf, size: f32) -> Img {
             Some(Err(_)) => FAILED_BYTES,
             None => 0,
         };
+        let mut shown = 1.;
         if let Some(cache) = cx.try_global::<CoverCache>() {
             let region = window.current_view().as_u64();
-            cache.0.borrow_mut().touch(region, &key, bytes);
+            let mut usage = cache.0.borrow_mut();
+            usage.touch(region, &key, bytes);
+            if let Some(entry) = usage.entries.get_mut(&key)
+                && let Some(since) = entry.appeared
+            {
+                shown = motion::appearing(since);
+                if shown >= 1. {
+                    entry.appeared = None;
+                }
+            }
         }
-        result
-    })
+        if cx.reduce_motion() {
+            shown = 1.;
+        }
+        if shown < 1. {
+            window.request_animation_frame();
+        }
+        let mut image = img(move |_: &mut Window, _: &mut App| result.clone())
+            .object_fit(ObjectFit::Cover)
+            .opacity(shown);
+        image.style().refine(&self.style);
+        image
+    }
 }
 
 /// Mark the start of a region's render so visible covers can be told apart from idle ones.
@@ -188,25 +240,40 @@ pub(super) fn end_frames(region: EntityId, cx: &mut App) {
 }
 
 /// Release idle covers beyond the memory budget. Call between frames.
-pub(super) fn trim(window: &mut Window, cx: &mut App) {
-    release(BUDGET_BYTES, window, cx);
+pub(super) fn trim(window: &mut Window, other: Option<AnyWindowHandle>, cx: &mut App) {
+    release(BUDGET_BYTES, window, other, cx);
 }
 
 /// Release every cover that no region shows.
-pub(super) fn release_idle(window: &mut Window, cx: &mut App) {
-    release(0, window, cx);
+pub(super) fn release_idle(window: &mut Window, other: Option<AnyWindowHandle>, cx: &mut App) {
+    release(0, window, other, cx);
 }
 
-fn release(budget: usize, window: &mut Window, cx: &mut App) {
+fn release(budget: usize, window: &mut Window, other: Option<AnyWindowHandle>, cx: &mut App) {
     let Some(cache) = cx.try_global::<CoverCache>() else {
         return;
     };
     let expired = cache.0.borrow_mut().expired(budget);
+    let mut for_other = Vec::new();
     for key in expired {
         if let Some(Ok(image)) = cx.fetch_asset::<CoverLoader>(&key) {
+            if other.is_some() {
+                for_other.push(Arc::clone(&image));
+            }
             cx.drop_image(image, Some(window));
         }
         cx.remove_asset::<CoverLoader>(&key);
+    }
+    if let Some(other) = other
+        && !for_other.is_empty()
+    {
+        cx.defer(move |cx| {
+            let _ = other.update(cx, |_, window, cx| {
+                for image in for_other {
+                    cx.drop_image(image, Some(window));
+                }
+            });
+        });
     }
 }
 

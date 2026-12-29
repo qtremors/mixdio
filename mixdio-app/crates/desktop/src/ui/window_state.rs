@@ -40,7 +40,7 @@ impl Placement {
         })
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    fn parse(text: &str, minimum: (f32, f32)) -> Option<Self> {
         let values: Vec<f32> = text
             .split_whitespace()
             .map(|value| value.parse().ok().filter(|value: &f32| value.is_finite()))
@@ -51,19 +51,21 @@ impl Placement {
         Some(Self {
             x,
             y,
-            width: width.max(MINIMUM.0),
-            height: height.max(MINIMUM.1),
+            width: width.max(minimum.0),
+            height: height.max(minimum.1),
             maximized: maximized != 0.,
         })
     }
 
     /// Whether the window can be seen and moved on one of these screens.
     fn reachable(&self, screens: &[(f32, f32, f32, f32)]) -> bool {
+        let reach_x = REACHABLE.min(self.width * 0.5);
+        let reach_y = REACHABLE.min(self.height * 0.5);
         screens.iter().any(|(x, y, width, height)| {
-            self.x + self.width >= x + REACHABLE
-                && self.x <= x + width - REACHABLE
+            self.x + self.width >= x + reach_x
+                && self.x <= x + width - reach_x
                 && self.y >= y - 8.
-                && self.y <= y + height - REACHABLE
+                && self.y <= y + height - reach_y
         })
     }
 
@@ -109,7 +111,7 @@ pub(super) fn identity() -> WindowOptions {
 }
 
 /// A placement saved earlier, if a screen still shows it.
-fn saved(file: &Path, cx: &App) -> Option<Placement> {
+fn saved(file: &Path, minimum: (f32, f32), fixed_size: bool, cx: &App) -> Option<Placement> {
     let screens: Vec<_> = cx
         .displays()
         .iter()
@@ -125,7 +127,14 @@ fn saved(file: &Path, cx: &App) -> Option<Placement> {
         .collect();
     std::fs::read_to_string(file)
         .ok()
-        .and_then(|text| Placement::parse(&text))
+        .and_then(|text| Placement::parse(&text, minimum))
+        .map(|mut placement| {
+            if fixed_size {
+                placement.width = minimum.0;
+                placement.height = minimum.1;
+            }
+            placement
+        })
         .filter(|placement| !cfg!(windows) || placement.reachable(&screens))
 }
 
@@ -136,8 +145,9 @@ pub(super) fn mini_bounds(
     margin: Pixels,
     cx: &App,
 ) -> Bounds<Pixels> {
+    let minimum = (f32::from(size.width), f32::from(size.height));
     let saved = cfg!(windows)
-        .then(|| saved(&folder.join(MINI_FILE), cx))
+        .then(|| saved(&folder.join(MINI_FILE), minimum, true, cx))
         .flatten();
     let origin = match (saved, cx.primary_display()) {
         (Some(saved), _) => point(px(saved.x), px(saved.y)),
@@ -155,7 +165,7 @@ pub(super) fn mini_bounds(
 
 /// The last placement if a screen still shows it, otherwise the middle of the main screen.
 pub(super) fn initial_bounds(folder: &Path, cx: &App) -> WindowBounds {
-    let saved = saved(&folder.join(FILE), cx);
+    let saved = saved(&folder.join(FILE), MINIMUM, false, cx);
     let Some(saved) = saved else {
         let size = size(px(DEFAULT.0), px(DEFAULT.1));
         return WindowBounds::Windowed(Bounds::centered(None, size, cx));
@@ -196,20 +206,38 @@ mod tests {
         placement.save(&folder).unwrap();
         let text = std::fs::read_to_string(folder.join(FILE)).unwrap();
         std::fs::remove_dir_all(&folder).unwrap();
-        assert_eq!(Placement::parse(&text), Some(placement));
+        assert_eq!(Placement::parse(&text, MINIMUM), Some(placement));
     }
 
     #[test]
     fn damaged_and_unreachable_placements_are_ignored() {
         for text in ["", "1 2 3", "a b c d e", "NaN 0 1200 800 0", "1 2 3 4 5 6"] {
-            assert_eq!(Placement::parse(text), None, "{text:?}");
+            assert_eq!(Placement::parse(text, MINIMUM), None, "{text:?}");
         }
-        let at = |x, y| Placement::parse(&format!("{x} {y} 1200 800 0")).unwrap();
+        let at = |x, y| Placement::parse(&format!("{x} {y} 1200 800 0"), MINIMUM).unwrap();
         assert!(at(100, 100).reachable(&[SCREEN]));
         // A second screen that is no longer connected.
         assert!(!at(2500, 100).reachable(&[SCREEN]));
         assert!(!at(100, -500).reachable(&[SCREEN]));
         assert!(!at(100, 100).reachable(&[]));
-        assert_eq!(Placement::parse("0 0 10 10 0").unwrap().width, MINIMUM.0);
+        assert_eq!(
+            Placement::parse("0 0 10 10 0", MINIMUM).unwrap().width,
+            MINIMUM.0
+        );
+    }
+
+    #[test]
+    fn mini_player_off_unplugged_left_monitor_is_unreachable() {
+        const MINI: (f32, f32) = (388., 134.);
+        let at = |x, y| Placement::parse(&format!("{x} {y} 388 134 0"), MINI).unwrap();
+        assert_eq!(at(-600, 200).width, MINI.0);
+        // Entirely on an unplugged left monitor.
+        assert!(!at(-600, 200).reachable(&[SCREEN]));
+        // Barely peeking onto the primary screen (88px < 120px reachable width).
+        assert!(!at(-300, 200).reachable(&[SCREEN]));
+        // Plenty visible on the primary screen.
+        assert!(at(-200, 200).reachable(&[SCREEN]));
+        // Below the bottom edge of the screen.
+        assert!(!at(100, 1050).reachable(&[SCREEN]));
     }
 }

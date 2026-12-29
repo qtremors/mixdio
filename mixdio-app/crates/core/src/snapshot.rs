@@ -35,31 +35,52 @@ pub fn load(library: &Library) -> Result<Snapshot> {
 
 /// Bring a snapshot up to date, sharing every unchanged track with the previous one.
 pub fn refresh(library: &Library, previous: &Snapshot, change: &Change) -> Result<Snapshot> {
-    let mut next = match change {
+    match change {
         Change::Songs(ids) => {
             let ids: HashSet<_> = ids.iter().copied().collect();
             let mut next = previous.clone();
+            let mut favorites_delta = 0isize;
+            let mut plays_changed = false;
             for song in &mut next.songs {
                 if ids.contains(&song.id) {
                     let Some(updated) = library.get_listed_song(song.id)? else {
                         return refresh(library, previous, &Change::Everything);
                     };
+                    if song.favorite != updated.favorite {
+                        favorites_delta += if updated.favorite { 1 } else { -1 };
+                    }
+                    if song.play_count != updated.play_count
+                        || song.last_played != updated.last_played
+                    {
+                        plays_changed = true;
+                    }
                     *song = updated;
                 }
             }
-            next
+            let mut overview = previous.overview.clone();
+            overview.refresh_songs(&next, favorites_delta, plays_changed);
+            next.overview = overview;
+            Ok(next)
         }
-        Change::Curation => library.snapshot_with(previous.songs.clone())?,
+        Change::Curation => {
+            let mut next = library.snapshot_with(previous.songs.clone())?;
+            let roots_changed = next.roots != previous.roots;
+            let artwork_changed = next.artwork != previous.artwork;
+            let mut overview = previous.overview.clone();
+            overview.refresh_curation(&next, roots_changed, artwork_changed);
+            next.overview = overview;
+            Ok(next)
+        }
         Change::Preferences => {
             let preferences = library.preferences()?;
             if !preferences.same_filter(&previous.preferences) {
                 return refresh(library, previous, &Change::Everything);
             }
             // Counts and shelves do not depend on preferences.
-            return Ok(Snapshot {
+            Ok(Snapshot {
                 preferences,
                 ..previous.clone()
-            });
+            })
         }
         Change::Everything => {
             let mut next = library.snapshot()?;
@@ -70,9 +91,8 @@ pub fn refresh(library: &Library, previous: &Snapshot, change: &Change) -> Resul
                     *song = Arc::clone(same);
                 }
             }
-            next
+            next.overview = Overview::new(&next);
+            Ok(next)
         }
-    };
-    next.overview = Overview::new(&next);
-    Ok(next)
+    }
 }

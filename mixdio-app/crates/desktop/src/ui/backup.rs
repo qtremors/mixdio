@@ -3,7 +3,11 @@
 
 //! Looking through a backup before it is restored, and saying where its folders are now.
 
-use super::{views::controls::hint, *};
+use super::{
+    dialogs::dialog_option,
+    views::controls::{dialog_text, dialog_title, hint},
+    *,
+};
 use mixdio_core::backup::{Backup, Mapping, Restore};
 use std::{collections::HashSet, path::Path};
 
@@ -181,7 +185,6 @@ impl MusicApp {
         };
         let document = &review.document;
         let preferences = Switch::new("restore-preferences")
-            .label("Also restore preferences")
             .checked(review.preferences)
             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                 if let Some(review) = &mut this.backup_review {
@@ -191,7 +194,6 @@ impl MusicApp {
             }));
         let restore = Button::new("apply-restore")
             .primary()
-            .rounded_full()
             .label("Restore")
             .disabled(self.scanning)
             .on_click(cx.listener(|this, _, window, cx| this.restore_backup(window, cx)));
@@ -208,18 +210,13 @@ impl MusicApp {
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child("Restore a backup"),
-            )
+            .child(dialog_title("Restore a backup"))
             .child(
                 hint(holds.join(" · "), cx)
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_color(cx.theme().primary),
             )
-            .child(hint(
+            .child(dialog_text(
                 "This adds new playlists and merges favorites and play history. Playlists you have now stay, and so do your music files. Tracks that are not in your library are skipped.",
                 cx,
             ))
@@ -230,7 +227,7 @@ impl MusicApp {
                     .enumerate()
                     .map(|(index, folder)| self.render_old_folder(index, folder, cx)),
             )
-            .child(preferences)
+            .child(dialog_option("Also restore preferences", preferences))
             .into_any_element();
         (body, Some(restore.into_any_element()))
     }
@@ -281,11 +278,16 @@ impl MusicApp {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(inputs::field(&folder.now).flex_1())
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                inputs::field(&folder.now).aria_label(format!(
+                                    "New location for {}",
+                                    folder.path.display()
+                                )),
+                            ),
+                        )
                         .child(
                             Button::new(("choose-moved-folder", index))
-                                .small()
-                                .rounded_full()
                                 .label("Choose…")
                                 .disabled(self.picking_file)
                                 .on_click(cx.listener(move |this, _, _, cx| {

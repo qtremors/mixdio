@@ -54,7 +54,7 @@ impl DeviceWatch {
 fn register(
     changed: &Arc<AtomicBool>,
 ) -> Result<wasapi::DeviceEventRegistration, wasapi::WasapiError> {
-    use wasapi::{DeviceEnumerator, DeviceEventCallbacks, DeviceState, Direction, Role};
+    use wasapi::{DeviceEnumerator, DeviceEventCallbacks, Direction, Role};
 
     let _ = wasapi::initialize_mta();
     // These run on a thread of the system, which must not have to wait.
@@ -66,11 +66,9 @@ fn register(
         }
     });
     let mark = changed.clone();
-    callbacks.set_device_state_callback(move |_, state| {
-        // The device that was chosen may be back. One that is gone reports that by itself.
-        if state == DeviceState::Active {
-            mark.store(true, Ordering::Relaxed);
-        }
+    callbacks.set_device_state_callback(move |_, _| {
+        // Notice returning devices as well as ones removed or disabled while resting.
+        mark.store(true, Ordering::Relaxed);
     });
     DeviceEnumerator::new()?.register_notification_callback(callbacks)
 }

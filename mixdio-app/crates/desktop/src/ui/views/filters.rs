@@ -43,15 +43,14 @@ impl MusicApp {
                     .gap_2()
                     .child(hint("Hide tracks shorter than", cx).text_sm())
                     .child(
-                        div()
-                            .w(px(96.))
-                            .child(inputs::field(&self.folders.minimum)),
+                        div().w(px(96.)).child(
+                            inputs::field(&self.folders.minimum)
+                                .aria_label("Minimum track length in seconds"),
+                        ),
                     )
                     .child(hint("seconds", cx).text_sm())
                     .child(
                         Button::new("apply-minimum-duration")
-                            .small()
-                            .rounded_full()
                             .label("Apply")
                             .accessibility_label("Hide short tracks")
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -61,8 +60,6 @@ impl MusicApp {
                     .child(div().flex_1())
                     .child(
                         Button::new("exclude-folder")
-                            .small()
-                            .rounded_full()
                             .label("Leave out a folder…")
                             .disabled(self.picking_file || self.scanning)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -75,9 +72,10 @@ impl MusicApp {
             let path = path.clone();
             filters = filters.child(
                 div()
-                    .px_3()
-                    .py_2()
-                    .rounded_xl()
+                    .pl_4()
+                    .pr(px(3.))
+                    .py(px(3.))
+                    .rounded_full()
                     .bg(cx.theme().background)
                     .border_1()
                     .border_color(palette.hairline)
@@ -96,8 +94,6 @@ impl MusicApp {
                     .child(
                         Button::new(("include-folder", index))
                             .ghost()
-                            .small()
-                            .rounded_full()
                             .label("Include again")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.include_folder(&path, cx);

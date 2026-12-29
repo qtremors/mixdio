@@ -4,13 +4,14 @@
 //! Track table geometry shared by the header and rows. The title always keeps usable space:
 //! secondary columns fold away as the window narrows or the side panel opens.
 
-use super::*;
+use super::{button::ENTRY, *};
 
 pub(super) const SIDEBAR_WIDTH: f32 = 236.;
-/// The sidebar with nothing but icons.
-pub(super) const RAIL_WIDTH: f32 = 58.;
+/// The sidebar with nothing but icons. The icons stay where they are beside their names, and this is
+/// as wide as it takes for the same room on both sides of them.
+pub(super) const RAIL_WIDTH: f32 = 66.;
 /// A narrower window, such as one that fills half of a screen, always has the small sidebar.
-const ROOM_FOR_SIDEBAR: f32 = 980.;
+const ROOM_FOR_SIDEBAR: f32 = 1000.;
 pub(super) const DRAWER_WIDTH: f32 = 320.;
 
 /// The dock floats over the page. Scrolling areas end with this much room so their last entries
@@ -21,7 +22,7 @@ pub(super) const CARD_TEXT: f32 = 50.;
 pub(super) const DOCK_GAP: f32 = 8.;
 pub(super) const DOCK_MARGIN: f32 = 14.;
 const DOCK_HEIGHT: f32 = 78.;
-const DOCK_MAX_WIDTH: f32 = 1240.;
+const DOCK_MAX_WIDTH: f32 = 1400.;
 /// Beside an open side panel, the dock keeps to the page if at least this much is left.
 const DOCK_ROOMY: f32 = 860.;
 
@@ -102,9 +103,9 @@ impl TableColumns {
             title -= CHECKBOX + gap;
         }
         let actions = |reorder| match (content.curated, reorder) {
-            (false, _) => 48.,
-            (true, false) => 74.,
-            (true, true) => 124.,
+            (false, _) => 2. * ENTRY,
+            (true, false) => 3. * ENTRY,
+            (true, true) => 5. * ENTRY,
         };
         let reorder = content.curated
             && content.movable
@@ -155,6 +156,23 @@ pub(super) struct Grid {
 }
 
 impl Grid {
+    /// Width of a card. Only whole pixels are drawn, so fractions would add up along a row.
+    pub(super) fn card(&self) -> f32 {
+        self.cell.floor()
+    }
+
+    /// From the start of one card to that of the next, so that the last one ends where the page does.
+    pub(super) fn pitch(&self) -> f32 {
+        let between = self.columns.saturating_sub(1).max(1) as f32;
+        (self.cell * self.columns as f32 + self.gap * between - self.card()) / between
+    }
+
+    /// The same for one card, in whole pixels.
+    pub(super) fn step(&self, index: usize) -> f32 {
+        let start = |index: usize| (index as f32 * self.pitch()).round();
+        start(index + 1) - start(index)
+    }
+
     pub fn new(available: f32, gap: f32, layout: Layout) -> Self {
         let target = match layout {
             Layout::LargeGrid => 236.,
@@ -283,10 +301,12 @@ impl MusicApp {
             .copied()
             .filter(|column| match self.page {
                 // Every track of an album shares these.
-                Page::Album(..) => !matches!(
-                    column,
-                    Column::Artist | Column::Album | Column::Genre | Column::Year
-                ),
+                Page::Album(..) => {
+                    !matches!(
+                        column,
+                        Column::Artist | Column::Album | Column::Genre | Column::Year
+                    ) && !(*column == Column::Format && self.row_summary.one_format)
+                }
                 // Results mix tracks with collections, so there are no headings.
                 Page::Search => *column == Column::Format,
                 _ => true,
@@ -314,7 +334,8 @@ impl MusicApp {
     }
 
     pub(in crate::ui) fn row_artwork(&self) -> bool {
-        self.preferences.show_artwork && self.view().layout != Layout::Compact
+        let shown_above = matches!(self.page, Page::Album(..)) && self.row_summary.one_cover;
+        self.preferences.show_artwork && self.view().layout != Layout::Compact && !shown_above
     }
 
     pub(in crate::ui) fn row_height(&self) -> f32 {
@@ -430,12 +451,26 @@ mod tests {
     }
 
     #[test]
+    fn cards_end_where_the_page_does() {
+        for available in 380..2400 {
+            for layout in [Layout::LargeGrid, Layout::Grid, Layout::SmallGrid] {
+                let grid = Grid::new(available as f32, 10., layout);
+                let last = grid.columns - 1;
+                let steps: f32 = (0..last).map(|index| grid.step(index)).sum();
+                let end = steps + grid.card();
+                assert!((end - available as f32).abs() <= 1., "{available}: {end}");
+                assert!((0..last).all(|index| grid.step(index).fract() == 0.));
+            }
+        }
+    }
+
+    #[test]
     fn dock_stays_centred_over_the_page_or_spans_a_narrow_side_panel() {
         // Default window, with and without the side panel.
         assert_eq!(super::dock_frame(964., 0.), (0., 964.));
         assert_eq!(super::dock_frame(644., 320.), (0., 964.));
         // A large window leaves the side panel uncovered.
-        assert_eq!(super::dock_frame(1364., 320.), (320. + 62., 1240.));
+        assert_eq!(super::dock_frame(1500., 320.), (320. + 50., 1400.));
     }
 
     #[test]

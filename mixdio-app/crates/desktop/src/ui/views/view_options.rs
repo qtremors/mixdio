@@ -16,6 +16,11 @@ fn layout_icon(layout: Layout) -> IconName {
     }
 }
 
+/// How high a menu may be. In a low window it covers its button instead of hiding its last entries.
+fn menu_height(window: &Window) -> Pixels {
+    (window.viewport_size().height - px(16.)).min(px(600.))
+}
+
 impl MusicApp {
     /// Order and layout controls for the current page, if it lists anything.
     pub(in crate::ui) fn render_view_options(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -38,9 +43,7 @@ impl MusicApp {
     fn filter_control(&self, cx: &mut Context<Self>) -> AnyElement {
         if !self.filter_open {
             return Button::new("open-filter")
-                .small()
-                .rounded_full()
-                .icon(Icon::new(IconName::ListFilter).size_4())
+                .icon(Icon::new(IconName::ListFilter))
                 .accessibility_label("Filter this page")
                 .tooltip("Filter this page · Ctrl+F")
                 .on_click(cx.listener(|this, _, window, cx| this.open_filter(window, cx)))
@@ -52,19 +55,15 @@ impl MusicApp {
             .items_center()
             .gap_1()
             .child(
-                div().flex_1().min_w_0().child(
-                    inputs::search(&self.filter_input)
-                        .min_h(px(30.))
-                        .max_h(px(30.))
-                        .py(px(2.)),
-                ),
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(inputs::field(&self.filter_input).aria_label("Filter this page")),
             )
             .child(
                 Button::new("close-filter")
                     .ghost()
-                    .small()
-                    .rounded_full()
-                    .icon(Icon::new(IconName::X).size_3())
+                    .icon(Icon::new(IconName::X))
                     .accessibility_label("Clear filter")
                     .tooltip("Clear filter · Esc")
                     .on_click(cx.listener(|this, _, window, cx| this.close_filter(window, cx))),
@@ -116,13 +115,11 @@ impl MusicApp {
             IconName::ArrowUp
         };
         Button::new("sort")
-            .small()
-            .rounded_full()
             .label(kind.sort_label(view.sort))
-            .icon(Icon::new(icon).size_3())
+            .icon(Icon::new(icon))
             .accessibility_label(format!("Sorted by {}", kind.sort_label(view.sort)))
             .tooltip("Sort")
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, window, _| {
                 for key in kind.sorts() {
                     let app = app.clone();
                     let key = *key;
@@ -154,7 +151,7 @@ impl MusicApp {
                             }),
                     );
                 }
-                menu.scrollable(true).max_h(px(440.))
+                menu.scrollable(true).max_h(menu_height(window))
             })
     }
 
@@ -170,12 +167,10 @@ impl MusicApp {
             && !view.layout.is_grid()
             && !matches!(kind, ViewKind::Search);
         Button::new("layout")
-            .small()
-            .rounded_full()
-            .icon(Icon::new(layout_icon(view.layout)).size_4())
+            .icon(Icon::new(layout_icon(view.layout)))
             .accessibility_label(format!("Layout: {}", view.layout.label()))
             .tooltip("Layout")
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, window, _| {
                 for layout in Layout::ALL {
                     let app = app.clone();
                     menu = menu.item(
@@ -210,7 +205,7 @@ impl MusicApp {
                             ));
                     }
                 }
-                menu.scrollable(true).max_h(px(440.))
+                menu.scrollable(true).max_h(menu_height(window))
             })
     }
 
@@ -228,6 +223,15 @@ impl MusicApp {
                 .is_some_and(|kind| kind.sorts().contains(key))
         });
         let active = key.is_some() && key == Some(view.sort);
+        let mut arrow = active.then(|| {
+            Icon::new(if view.descending {
+                IconName::ArrowDown
+            } else {
+                IconName::ArrowUp
+            })
+            .size_3()
+            .flex_shrink_0()
+        });
         div()
             .id(SharedString::from(format!("heading-{label}")))
             .h_full()
@@ -235,23 +239,24 @@ impl MusicApp {
             .items_center()
             .gap_1()
             .min_w_0()
-            .when(right, |d| d.justify_end())
             .when(active, |d| d.text_color(cx.theme().foreground))
+            .when(right, |d| d.justify_end())
+            // The arrow goes to the side where it does not push the label off its column.
+            .children(arrow.take_if(|_| right))
             .child(div().truncate().child(label))
-            .when(active, |d| {
-                d.child(
-                    Icon::new(if view.descending {
-                        IconName::ArrowDown
-                    } else {
-                        IconName::ArrowUp
-                    })
-                    .size_3()
-                    .flex_shrink_0(),
-                )
-            })
+            .children(arrow)
             .when_some(key, |d, key| {
-                d.cursor_pointer()
+                d.focusable()
+                    .tab_index(0)
+                    .key_context("CollectionCard")
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label(format!("Sort by {label}"))
+                    .focus_visible(|d| d.text_color(cx.theme().foreground).underline())
+                    .cursor_pointer()
                     .hover(|d| d.text_color(cx.theme().foreground))
+                    .on_action(cx.listener(move |this, _: &ActivateCollection, _, cx| {
+                        this.change_view(cx, |view| view.sort_by(key));
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change_view(cx, |view| view.sort_by(key));
                     }))

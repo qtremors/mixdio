@@ -4,12 +4,12 @@ default-members = ["crates/desktop"]
 resolver = "3"
 
 [workspace.package]
-version = "0.2.9"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Tremors"]
 license = "GPL-3.0-only"
-repository = "https://github.com/qtremors/tremors-music"
+repository = "https://github.com/qtremors/mixdio"
 
 [workspace.dependencies]
 anyhow = "1.0"

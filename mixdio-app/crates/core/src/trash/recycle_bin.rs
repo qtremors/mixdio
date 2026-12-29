@@ -4,14 +4,58 @@
 //! The Recycle Bin of Windows.
 
 use anyhow::{Result, ensure};
-use std::{os::windows::ffi::OsStrExt, path::Path};
+use std::{
+    os::windows::ffi::OsStrExt,
+    path::{Component, Path, Prefix},
+};
 use windows_sys::Win32::UI::Shell::{
     FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING,
-    SHFILEOPSTRUCTW, SHFileOperationW,
+    SHFILEOPSTRUCTW, SHFileOperationW, SHQUERYRBINFO, SHQueryRecycleBinW,
 };
+
+const DRIVE_FIXED: u32 = 3;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetDriveTypeW(lp_root_path_name: *const u16) -> u32;
+}
+
+/// Confirm the volume is a fixed local drive with an available Recycle Bin so we never trigger a
+/// hidden unparented permanent-delete dialog on removable drives or network shares.
+fn ensure_recycle_bin(file: &Path) -> Result<()> {
+    let drive = match file.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => Some(letter),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(letter) = drive else {
+        anyhow::bail!("This drive has no Recycle Bin, so the file was kept");
+    };
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: `root` is a NUL-terminated UTF-16 drive root path.
+    let drive_type = unsafe { GetDriveTypeW(root.as_ptr()) };
+    ensure!(
+        drive_type == DRIVE_FIXED,
+        "This drive has no Recycle Bin, so the file was kept"
+    );
+    // SAFETY: `SHQUERYRBINFO` is plain old data with `cbSize` set to its byte size.
+    let mut info: SHQUERYRBINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SHQUERYRBINFO>() as u32;
+    // SAFETY: `root` is NUL-terminated UTF-16 and `info` is valid for the duration of the call.
+    let hr = unsafe { SHQueryRecycleBinW(root.as_ptr(), &raw mut info) };
+    ensure!(
+        hr >= 0,
+        "This drive has no Recycle Bin, so the file was kept"
+    );
+    Ok(())
+}
 
 pub(super) fn discard(file: &Path) -> Result<()> {
     let file = std::path::absolute(file)?;
+    let file = dunce::simplified(&file);
+    ensure_recycle_bin(file)?;
     // Longer paths are not moved but erased, and wildcards would mean other files as well.
     let mut name: Vec<u16> = file.as_os_str().encode_wide().collect();
     ensure!(
@@ -31,7 +75,8 @@ pub(super) fn discard(file: &Path) -> Result<()> {
     let mut operation: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
     operation.wFunc = FO_DELETE;
     operation.pFrom = name.as_ptr();
-    // Windows asks first where a drive has no Recycle Bin and the file would be erased.
+    // Keep FOF_WANTNUKEWARNING as a final safety net if the Recycle Bin is disabled on a fixed
+    // drive, so Windows never silently permanently deletes a file.
     operation.fFlags =
         (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT | FOF_WANTNUKEWARNING)
             as u16;

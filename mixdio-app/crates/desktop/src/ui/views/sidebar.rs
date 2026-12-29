@@ -7,7 +7,12 @@
 use super::*;
 use gpui_kit::component::tooltip::Tooltip;
 
-fn brand_mark() -> Arc<Image> {
+/// Height of the title of a group of links, and of the line in its place in the small sidebar.
+const TITLE_HEIGHT: f32 = 40.;
+/// Room before titles and other text, so that they start where the icons do. Links have a border.
+const TEXT_INSET: f32 = 13.;
+
+pub(super) fn brand_mark() -> Arc<Image> {
     static MARK: std::sync::OnceLock<Arc<Image>> = std::sync::OnceLock::new();
     MARK.get_or_init(|| {
         Arc::new(Image::from_bytes(
@@ -68,10 +73,9 @@ impl MusicApp {
             Some(cover) => covers::cover_image(cover, 18.)
                 .size(px(18.))
                 // As wide as an icon for the layout, so that all names line up.
-                .mx(px(-2.))
+                .mx(px(-1.))
                 .flex_shrink_0()
                 .rounded(px(3.))
-                .object_fit(ObjectFit::Cover)
                 .into_any_element(),
             None => Icon::new(icon)
                 .size_4()
@@ -121,11 +125,6 @@ impl MusicApp {
             .flex()
             .items_center()
             .gap_3()
-            .when(selected, |d| d.bg(active_bg))
-            .when(!selected, |d| {
-                d.hover(|h| h.bg(palette.card))
-                    .active(|h| h.bg(palette.pressed))
-            })
             .child(icon)
             .when(compact, |d| {
                 let name = name.clone();
@@ -152,33 +151,60 @@ impl MusicApp {
             .on_click(
                 cx.listener(move |this, _, window, cx| this.navigate(page.clone(), window, cx)),
             );
-        match menu {
-            Some(menu) => popup::with_menu(link, menu, true, cx).into_any_element(),
-            None => link.into_any_element(),
-        }
+        let link = match menu {
+            Some(menu) => popup::with_menu(link, menu, true, cx),
+            None => link,
+        };
+        let surface = if selected {
+            motion::Surface {
+                rest: active_bg,
+                over: active_bg,
+                held: active_bg,
+            }
+        } else {
+            motion::Surface::bare(palette.card, palette.card_high)
+        };
+        motion::lights(link, surface).into_any_element()
     }
 
-    /// The picture of a playlist: its own, or that of its first track.
+    /// The picture of a playlist, or the one chosen for a mix. Others are told apart by icons.
     fn playlist_cover(&self, page: &Page) -> Option<PathBuf> {
-        let Page::Playlist(id) = page else {
-            return None;
-        };
         if !self.preferences.show_artwork {
             return None;
         }
-        let own = self.snapshot.artwork.get(&format!("playlist:{id}"));
-        let covers = &self.snapshot.overview.playlist_covers;
-        own.or_else(|| covers.get(id)?.first()).cloned()
+        let key = actions::artwork_key(page)?;
+        match page {
+            Page::Playlist(_) => Some(self.snapshot.list_cover(&key)),
+            Page::SmartPlaylist(_) => self.snapshot.artwork.get(&key).cloned(),
+            _ => None,
+        }
     }
 
-    /// Stands for the title of a group of links in the small sidebar.
+    /// Stands for the title of a group of links in the small sidebar. It is as high as the title, so
+    /// that every icon stays where it is when the names come and go.
     fn section_line(&self) -> Div {
         div()
-            .h(px(1.))
-            .mx_2()
-            .my_2()
+            .h(px(TITLE_HEIGHT))
+            .px_2()
             .flex_shrink_0()
-            .bg(self.studio_palette().hairline)
+            .flex()
+            .items_center()
+            .child(div().h(px(1.)).w_full().bg(self.studio_palette().hairline))
+    }
+
+    /// Title of a group of links, closer to them than to what is above.
+    fn section_title(cx: &App) -> Div {
+        div()
+            .h(px(TITLE_HEIGHT))
+            .pt_3()
+            .pl(px(TEXT_INSET))
+            .pr_1()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .text_color(cx.theme().muted_foreground.opacity(0.75))
     }
 
     /// Title of a group of links. Clicking it folds the group.
@@ -190,25 +216,31 @@ impl MusicApp {
         create: Button,
         cx: &mut Context<Self>,
     ) -> Div {
-        div()
-            .mt_4()
-            .mb_1()
-            .pl_3()
-            .flex_shrink_0()
-            .pr_1()
-            .flex()
-            .items_center()
+        let turn = move |this: &mut Self, cx: &mut Context<Self>| {
+            let folded = fold(&mut this.preferences);
+            *folded = !*folded;
+            this.save_preferences_soon();
+            cx.notify();
+        };
+        Self::section_title(cx)
             .child(
                 div()
                     .id(title)
+                    .tab_index(0)
+                    .key_context("CollectionCard")
+                    // A click leaves the focus where it was, like that on a button.
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label(title)
+                    .on_action(
+                        cx.listener(move |this, _: &ActivateCollection, _, cx| turn(this, cx)),
+                    )
+                    .focus_visible(|d| d.text_color(cx.theme().primary))
                     .flex_1()
                     .flex()
                     .items_center()
                     .gap_1()
                     .cursor_pointer()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(cx.theme().muted_foreground.opacity(0.75))
                     .hover(|d| d.text_color(cx.theme().foreground))
                     .child(title.to_uppercase())
                     .child(
@@ -219,19 +251,13 @@ impl MusicApp {
                         })
                         .size_3(),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let folded = fold(&mut this.preferences);
-                        *folded = !*folded;
-                        this.save_preferences_soon();
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(move |this, _, _, cx| turn(this, cx))),
             )
             .child(
                 create
                     .ghost()
-                    .small()
-                    .rounded_full()
-                    .icon(Icon::new(IconName::Plus).size_3()),
+                    .height(crate::ui::button::ENTRY)
+                    .icon(Icon::new(IconName::Plus)),
             )
     }
 
@@ -257,15 +283,7 @@ impl MusicApp {
             .child(if compact {
                 self.section_line()
             } else {
-                div()
-                    .px_3()
-                    .mt_4()
-                    .mb_1()
-                    .flex_shrink_0()
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(cx.theme().muted_foreground.opacity(0.75))
-                    .child("LIBRARY")
+                Self::section_title(cx).child("LIBRARY")
             });
 
         for (label, page, icon) in [
@@ -325,22 +343,22 @@ impl MusicApp {
                 this.edit_smart_mix(None, String::new(), window, cx);
             }));
         let folded = self.preferences.fold_mixes;
-        navigation = navigation.child(if compact {
-            self.section_line()
-        } else {
-            self.section_heading(
-                "Smart mixes",
-                folded,
-                |preferences| &mut preferences.fold_mixes,
-                create,
-                cx,
-            )
-        });
         let mixes = if folded {
             Vec::new()
         } else {
             mixdio_core::smart::all_smart_playlists(&self.preferences.smart_playlists)
         };
+        if !compact {
+            navigation = navigation.child(self.section_heading(
+                "Smart mixes",
+                folded,
+                |preferences| &mut preferences.fold_mixes,
+                create,
+                cx,
+            ));
+        } else if !mixes.is_empty() {
+            navigation = navigation.child(self.section_line());
+        }
         for sp in mixes {
             let icon = match sp.id.as_str() {
                 "builtin:daily" => IconName::Sparkles,
@@ -377,7 +395,8 @@ impl MusicApp {
             .child(
                 div()
                     .h(px(60.))
-                    .pl_4()
+                    // Its middle lines up with the icons of the links.
+                    .pl(px(20.))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -407,6 +426,17 @@ impl MusicApp {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
+                    // Above the links, which stay in their place without it.
+                    .children((!compact).then(|| {
+                        div()
+                            .pl(px(TEXT_INSET))
+                            .pb_2()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .truncate()
+                            .child(footer_text)
+                    }))
                     .child(self.sidebar_link(
                         "Music folders",
                         Page::Folders,
@@ -420,16 +450,7 @@ impl MusicApp {
                         IconName::Settings,
                         compact,
                         cx,
-                    ))
-                    .children((!compact).then(|| {
-                        div()
-                            .px_3()
-                            .pt_2()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(footer_text)
-                    })),
+                    )),
             )
             .into_any_element()
     }

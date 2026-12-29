@@ -168,12 +168,22 @@ fn clock(text: &str) -> Option<f64> {
     (seconds.is_finite() && seconds >= 0.).then_some(seconds)
 }
 
+/// Add text without doubling spaces. Many programs put one on both sides of a word's time.
+fn push_spaced(output: &mut String, text: &str) {
+    for letter in text.chars() {
+        let gap = output.is_empty() || output.ends_with(char::is_whitespace);
+        if !(letter.is_whitespace() && gap) {
+            output.push(letter);
+        }
+    }
+}
+
 fn enhanced_text(text: &str, offset: f64) -> (String, Vec<LyricWord>) {
     let mut output = String::new();
     let mut words: Vec<LyricWord> = Vec::new();
     let mut rest = text;
     while let Some(open) = rest.find(['<', '[']) {
-        output.push_str(&rest[..open]);
+        push_spaced(&mut output, &rest[..open]);
         if let Some(previous) = words.last_mut() {
             previous.end = output.len();
         }
@@ -184,12 +194,12 @@ fn enhanced_text(text: &str, offset: f64) -> (String, Vec<LyricWord>) {
             ']'
         };
         let Some(close) = rest[open..].find(bracket).map(|i| i + open) else {
-            output.push_str(&rest[open..]);
+            push_spaced(&mut output, &rest[open..]);
             rest = "";
             break;
         };
         let Some(seconds) = clock(&rest[open + 1..close]) else {
-            output.push_str(&rest[open..=close]);
+            push_spaced(&mut output, &rest[open..=close]);
             rest = &rest[close + 1..];
             continue;
         };
@@ -200,11 +210,15 @@ fn enhanced_text(text: &str, offset: f64) -> (String, Vec<LyricWord>) {
         });
         rest = &rest[close + 1..];
     }
-    output.push_str(rest);
+    push_spaced(&mut output, rest);
+    output.truncate(output.trim_end().len());
     if let Some(previous) = words.last_mut() {
         previous.end = output.len();
     }
-    words.retain(|w| w.end > w.start);
+    for word in &mut words {
+        word.end = word.end.min(output.len());
+    }
+    words.retain(|word| word.end > word.start);
     (output, words)
 }
 
@@ -236,10 +250,25 @@ pub(crate) fn xml_depth_ok(text: &str, max_depth: usize) -> bool {
             i += 9 + end + 3;
             continue;
         }
-        let Some(rel_end) = text[i + 1..].find('>') else {
+        let mut j = i + 1;
+        let mut quote: Option<u8> = None;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+            } else if b == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= bytes.len() {
             return false;
-        };
-        let end = i + 1 + rel_end;
+        }
+        let end = j;
         let inside = text[i + 1..end].trim();
         if inside.starts_with('?') || inside.starts_with('!') {
             // Processing instruction or declaration.

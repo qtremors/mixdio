@@ -314,7 +314,7 @@ impl MusicApp {
             Some(song) if self.is_playing => {
                 format!("{} — {} · Mixdio", song.title, song.artist)
             }
-            _ => format!("Mixdio · v{}", env!("CARGO_PKG_VERSION")),
+            _ => "Mixdio".into(),
         };
         if title != self.window_title {
             window.set_window_title(&title);
@@ -346,7 +346,7 @@ impl MusicApp {
                     .map(|p| p.name)
                     .unwrap_or_else(|| "Smart mix".into())
             }
-            Page::Search => "Search your library".into(),
+            Page::Search => "Search".into(),
             Page::Settings => "Settings".into(),
             Page::Lyrics => "Lyrics".into(),
             Page::Favorites => "Favorites".into(),

@@ -11,6 +11,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
+        fs::{OpenOptionsExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::Path,
@@ -38,12 +39,34 @@ pub fn decode(bytes: &[u8]) -> Vec<OsString> {
         .collect()
 }
 
+/// Deliver a request only if an instance is already listening, without creating a lock or socket.
+pub fn send_existing(message: &[u8], data: &Path) -> io::Result<bool> {
+    let socket = data.join("mixdio.sock");
+    match UnixStream::connect(&socket) {
+        Ok(mut stream) => {
+            stream.write_all(message)?;
+            Ok(true)
+        }
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub fn claim(message: &[u8], data: &Path, requests: Sender<Request>) -> io::Result<Claim> {
+    let _ = std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700));
     // The lock goes away with its process, unlike the socket file.
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
+        .mode(0o600)
         .open(data.join("mixdio.lock"))?;
     let socket = data.join("mixdio.sock");
     let started = Instant::now();
@@ -52,6 +75,7 @@ pub fn claim(message: &[u8], data: &Path, requests: Sender<Request>) -> io::Resu
             Ok(()) => {
                 let _ = std::fs::remove_file(&socket);
                 let listener = UnixListener::bind(&socket)?;
+                let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
                 std::thread::Builder::new()
                     .name("requests".into())
                     .spawn(move || serve(&listener, &requests, &lock))?;

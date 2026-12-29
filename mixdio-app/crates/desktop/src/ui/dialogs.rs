@@ -3,6 +3,28 @@
 
 //! Modal focus ownership is independent of the content of each dialog.
 use super::*;
+
+/// Something to turn on or off in a dialog, with its switch at the end of the line.
+pub(in crate::ui) fn dialog_option(label: &'static str, switch: Switch) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(div().flex_1().min_w_0().text_sm().child(label))
+        .child(
+            div()
+                .flex_shrink_0()
+                // Pressing it leaves the focus where it was, like that of a button.
+                .capture_any_mouse_down(|event, window, _| {
+                    if event.button == MouseButton::Left {
+                        window.prevent_default();
+                    }
+                })
+                .child(switch.accessibility_label(label)),
+        )
+}
+
 impl MusicApp {
     pub(in crate::ui) fn open_overlay(
         &mut self,

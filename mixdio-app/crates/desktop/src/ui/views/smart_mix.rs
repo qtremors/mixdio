@@ -123,6 +123,7 @@ impl MusicApp {
                 id
             }
         };
+        self.clear_undo_smart_mix();
         self.persist_modes();
         self.close_overlay(window, cx);
         self.navigate(Page::SmartPlaylist(id), window, cx);
@@ -146,35 +147,17 @@ impl MusicApp {
         for (index, (label, rule)) in RULES.into_iter().enumerate() {
             let active = query.split_whitespace().any(|term| term == rule);
             chips = chips.child(
-                div()
-                    .id(("smart-chip", index))
-                    .role(gpui_kit::accesskit::Role::Button)
-                    .aria_label(label)
-                    .cursor_pointer()
-                    .px_3()
-                    .py(px(3.))
-                    .rounded_full()
-                    .border_1()
+                Button::new(("smart-chip", index))
+                    .height(crate::ui::button::ENTRY)
+                    .text_xs()
+                    .label(label)
+                    .toggled(active)
+                    .selected(active)
                     .border_color(if active {
                         cx.theme().primary
                     } else {
                         palette.hairline
                     })
-                    .bg(if active {
-                        cx.theme().primary.opacity(0.18)
-                    } else {
-                        palette.pill
-                    })
-                    .hover(|h| h.bg(palette.card_high))
-                    .active(|h| h.bg(palette.pressed))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if active {
-                        cx.theme().primary
-                    } else {
-                        cx.theme().foreground
-                    })
-                    .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let next = toggle_rule(&this.smart_query.read(cx).value(), rule);
                         this.smart_query
@@ -196,7 +179,7 @@ impl MusicApp {
                         .text_color(muted)
                         .child(label),
                 )
-                .child(inputs::field(input))
+                .child(inputs::field(input).aria_label(label))
         };
         let syntax = |example: &'static str, meaning: &'static str| {
             div()
@@ -207,6 +190,8 @@ impl MusicApp {
                         .w(px(208.))
                         .flex_shrink_0()
                         .font_family(cx.theme().mono_font_family.clone())
+                        // ">=" has to look the way it is typed.
+                        .font_features(gpui::FontFeatures::disable_ligatures())
                         .text_color(cx.theme().foreground)
                         .child(example),
                 )
@@ -236,7 +221,6 @@ impl MusicApp {
         let editing = id.is_some();
         let action = Button::new("confirm-smart-mix")
             .primary()
-            .rounded_full()
             .label(if editing {
                 "Save changes"
             } else {
@@ -251,22 +235,15 @@ impl MusicApp {
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::EXTRA_BOLD)
-                    .child(if editing {
-                        "Edit smart mix"
-                    } else {
-                        "New smart mix"
-                    }),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("A mix that updates itself with every track that fits its rules."),
-            )
+            .child(controls::dialog_title(if editing {
+                "Edit smart mix"
+            } else {
+                "New smart mix"
+            }))
+            .child(controls::dialog_text(
+                "A mix that updates itself with every track that fits its rules.",
+                cx,
+            ))
             .child(field("Name", &self.smart_name))
             .child(field("Rules", &self.smart_query))
             .child(chips)

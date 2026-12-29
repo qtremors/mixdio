@@ -50,10 +50,8 @@ impl MusicApp {
                         .when(kind == Ranking::Tracks, |d| {
                             d.child(
                                 Button::new("play-top-tracks")
-                                    .ghost()
-                                    .small()
-                                    .rounded_full()
-                                    .icon(crate::ui::assets::Solid::Play.icon().size_3())
+                                    .height(crate::ui::button::ENTRY)
+                                    .icon(crate::ui::assets::Solid::Play.icon())
                                     .label("Play all")
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.play_top_tracks(0);
@@ -97,7 +95,8 @@ impl MusicApp {
             .when(!first, |row| {
                 row.child(
                     div()
-                        .w(px(18.))
+                        // The names start where that of the favorite does.
+                        .w(px(20.))
                         .flex_shrink_0()
                         .text_right()
                         .font_family(cx.theme().mono_font_family.clone())
@@ -157,7 +156,7 @@ impl MusicApp {
         }
         let focus = self.collection_focus(
             &format!("{id}-{index}"),
-            scrolling::FocusTarget::Body(0),
+            scrolling::FocusTarget::Body(2),
             window,
             cx,
         );
@@ -186,8 +185,6 @@ impl MusicApp {
                 _ => format!("Open {}", item.title),
             })
             .cursor_pointer()
-            .hover(|d| d.bg(palette.card_high))
-            .active(|d| d.bg(palette.pressed))
             .focus_visible(|d| d.bg(palette.card_high))
             .on_action(
                 cx.listener(move |this, _: &ActivateCollection, window, cx| {
@@ -195,6 +192,7 @@ impl MusicApp {
                 }),
             )
             .on_click(cx.listener(move |this, _, window, cx| open(this, &target, window, cx)))
+            .map(|row| motion::lights(row, palette.lit()))
             .into_any_element()
     }
 
@@ -216,6 +214,8 @@ impl MusicApp {
             return;
         }
         self.queue.replace(songs, selected);
+        self.selection.clear_queued();
+        self.clear_undo_queue();
         self.load_current();
         self.queue_changed();
     }

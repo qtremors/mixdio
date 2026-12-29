@@ -24,6 +24,13 @@ impl MusicApp {
             .min(half - 128.)
             .clamp(200., 720.);
 
+        let column_width = if has_lyrics {
+            cover_size.max(360.).min((half - 32.).max(220.))
+        } else {
+            cover_size.max(360.)
+        };
+        let cover_size = cover_size.min(column_width);
+
         let artwork = div()
             .w(px(half))
             .h_full()
@@ -31,7 +38,7 @@ impl MusicApp {
             .flex()
             .items_center()
             .justify_center()
-            .child(self.render_fullscreen_player(cover_size, cx));
+            .child(self.render_fullscreen_player(cover_size, column_width, cx));
         let halves = div()
             .size_full()
             .flex()
@@ -42,7 +49,9 @@ impl MusicApp {
                         .w(px(half))
                         .h_full()
                         .min_w_0()
-                        .pr_8()
+                        // Lines never run below the buttons in the corner.
+                        .pr(px(84.))
+                        .when(self.lyric_tools, |d| d.pt(px(68.)))
                         .flex()
                         .child(self.render_lyric_lines(true, window, cx)),
                 )
@@ -69,6 +78,7 @@ impl MusicApp {
                     .absolute()
                     .top_4()
                     .right_5()
+                    .h(px(crate::ui::button::CONTROL))
                     .flex()
                     .items_center()
                     .gap_1()
@@ -89,7 +99,12 @@ impl MusicApp {
         motion::enter(root, "fullscreen-enter", self.preferences.reduce_motion)
     }
 
-    fn render_fullscreen_player(&mut self, cover_size: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn render_fullscreen_player(
+        &mut self,
+        cover_size: f32,
+        column_width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let light = self.preferences.light_theme;
         let current = self.queue.current().cloned();
         let artwork = self.playing_artwork("fullscreen-artwork", cover_size, cx);
@@ -99,13 +114,30 @@ impl MusicApp {
         let artist = current.as_ref().map(|song| song.artist.clone());
         let album = current.as_ref().map(|song| song.album.clone());
         let pill = self.signal_pill(cx);
-        let link = |id: &'static str, text: String, page: Page, cx: &mut Context<Self>| {
+        let link = |id: &'static str,
+                    kind: &'static str,
+                    text: String,
+                    page: Page,
+                    cx: &mut Context<Self>| {
+            let key_page = page.clone();
+            let aria = format!("Open {kind}: {text}");
             div()
                 .id(id)
+                .focusable()
+                .tab_index(0)
+                .key_context("CollectionCard")
+                .role(gpui_kit::accesskit::Role::Button)
+                .aria_label(aria)
+                .focus_visible(|d| d.text_color(cx.theme().foreground).underline())
                 .truncate()
                 .cursor_pointer()
                 .hover(|d| d.text_color(cx.theme().foreground))
                 .child(text)
+                .on_action(
+                    cx.listener(move |this, _: &ActivateCollection, window, cx| {
+                        this.navigate(key_page.clone(), window, cx);
+                    }),
+                )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.navigate(page.clone(), window, cx);
                 }))
@@ -119,16 +151,17 @@ impl MusicApp {
             .text_color(cx.theme().muted_foreground);
         if let (Some(artist), Some(song)) = (artist, &current) {
             let page = mixdio_core::browsing::artist_page(song);
-            credits = credits.child(link("fullscreen-artist", artist, page, cx));
+            credits = credits.child(link("fullscreen-artist", "artist", artist, page, cx));
             if let Some(album) = album.filter(|album| !album.is_empty()) {
                 let page = Page::Album(album.clone(), song.album_artist.clone());
-                credits = credits
-                    .child("·")
-                    .child(link("fullscreen-album", album, page, cx));
+                credits =
+                    credits
+                        .child("·")
+                        .child(link("fullscreen-album", "album", album, page, cx));
             }
         }
         div()
-            .w(px(cover_size.max(360.)))
+            .w(px(column_width))
             .flex()
             .flex_col()
             .items_center()
@@ -136,6 +169,7 @@ impl MusicApp {
                 div()
                     .size(px(cover_size))
                     .rounded_2xl()
+                    .bg(cx.theme().muted)
                     .shadow(theme::StudioPalette::artwork_shadow(light))
                     .child(artwork),
             )
@@ -162,7 +196,9 @@ impl MusicApp {
                     .children(
                         current
                             .as_ref()
-                            .map(|song| self.favorite_button("fullscreen-favorite", song, cx)),
+                            .map(|song| self.favorite_button("fullscreen-favorite", song, cx))
+                            // The icon ends where the artwork does.
+                            .map(|button| button.mr(px(-8.))),
                     ),
             )
             .child(div().w_full().mt_4().child(self.seek_controls(true, cx)))

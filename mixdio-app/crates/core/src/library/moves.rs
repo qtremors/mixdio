@@ -46,23 +46,32 @@ impl Stored {
     }
 }
 
+/// What became of the tracks whose files are no longer where they were.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Departures {
+    /// The old and the new path of each file that moved or was renamed.
+    pub moved: Vec<(PathBuf, PathBuf)>,
+    /// How many tracks are gone for good.
+    pub forgotten: usize,
+}
+
 impl Library {
     /// Forget tracks of the folders in `scanned` that are gone, and recognize those that only
     /// moved or were renamed, so that they keep their history and their places in playlists.
     ///
-    /// `known` holds the tracks from before the scan. Returns the old and new path of moved ones.
+    /// `known` holds the tracks from before the scan.
     pub fn finish_scan(
         &mut self,
         scanned: &[PathBuf],
         seen: &HashSet<PathBuf>,
         known: &HashSet<PathBuf>,
-    ) -> Result<Vec<(PathBuf, PathBuf)>> {
+    ) -> Result<Departures> {
         let is_gone = |path: &Path| {
             !seen.contains(path) && scanned.iter().any(|root| path_starts_with(path, root))
         };
         // Most scans find every file where it was.
         if !known.iter().any(|path| is_gone(path)) {
-            return Ok(Vec::new());
+            return Ok(Departures::default());
         }
         let tracks = stored(&self.connection)?;
         let gone: Vec<_> = tracks.iter().filter(|track| is_gone(&track.path)).collect();
@@ -80,10 +89,13 @@ impl Library {
             tx.execute("DELETE FROM songs WHERE id=?", [track.id])?;
         }
         tx.commit()?;
-        Ok(pairs
-            .into_iter()
-            .map(|(old, new)| (old.path.clone(), new.path.clone()))
-            .collect())
+        Ok(Departures {
+            forgotten: gone.len() - pairs.len(),
+            moved: pairs
+                .into_iter()
+                .map(|(old, new)| (old.path.clone(), new.path.clone()))
+                .collect(),
+        })
     }
 }
 

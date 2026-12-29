@@ -5,6 +5,21 @@
 
 use super::super::*;
 
+/// Whether an `OperationFinished` message reports the end of the active batch file task.
+fn finishes_file_work(task: Task, message: &str) -> bool {
+    match task {
+        Task::Loudness => {
+            message.starts_with("Loudness of ") || message.starts_with("Measuring cancelled.")
+        }
+        Task::Tags => {
+            message.starts_with("Saved tags to ") || message.starts_with("Saving tags cancelled ")
+        }
+        Task::Discarding => {
+            message.starts_with("Moved ") || message.starts_with("Cancelled. Moved ")
+        }
+    }
+}
+
 impl MusicApp {
     /// Take note of what the library did. Returns whether the window looks different now.
     pub(super) fn receive_library(
@@ -15,6 +30,7 @@ impl MusicApp {
     ) -> bool {
         match event {
             LibraryEvent::Relocated(moved) => {
+                self.undo = None;
                 let mut changed = false;
                 for (from, to) in &moved {
                     changed |= self.preferences.relocate(from, to);
@@ -28,6 +44,7 @@ impl MusicApp {
                 preferences,
                 warnings,
             } => {
+                self.undo = None;
                 self.status = "Backup restored.".into();
                 self.warnings.replace(warnings);
                 if let Some(preferences) = preferences {
@@ -36,7 +53,10 @@ impl MusicApp {
                     self.show_minimum_duration(window, cx);
                     self.queue.set_shuffle(self.preferences.shuffle);
                     self.queue.repeat = self.preferences.repeat;
+                    self.selection.clear_queued();
                     self.apply_theme(window, cx);
+                    self.sync_output_config();
+                    self.sync_loudness();
                     self.set_volume(self.preferences.volume, window, cx);
                 }
             }
@@ -60,6 +80,8 @@ impl MusicApp {
                         .update(cx, |slider, cx| slider.set_value(volume * 100., window, cx));
                     self.status = if snapshot.roots.is_empty() {
                         "Add a music folder to get started.".into()
+                    } else if matches!(self.arrival, Arrival::Library) {
+                        "Your library from Tremors Music is here.".into()
                     } else {
                         "Your library is ready.".into()
                     };
@@ -76,13 +98,24 @@ impl MusicApp {
                     // Settings and the queue have been saved, which changes nothing on screen.
                     return first;
                 }
+                let before_queue: Option<Vec<i64>> = self
+                    .selection
+                    .has_queued()
+                    .then(|| self.queue.ordered().iter().map(|song| song.id).collect());
                 let removed = self.queue.reconcile(&snapshot.songs);
+                if let Some(before) = before_queue {
+                    let after: Vec<i64> = self.queue.ordered().iter().map(|song| song.id).collect();
+                    if before != after {
+                        self.selection.clear_queued();
+                    }
+                }
                 if removed {
                     self.stop();
                 }
                 self.cache_lyrics();
                 self.snapshot = snapshot;
                 self.snapshot_revision = self.snapshot_revision.wrapping_add(1);
+                self.prune_undo();
                 if let Page::Playlist(id) = self.page
                     && !self.snapshot.playlists.iter().any(|pl| pl.id == id)
                 {
@@ -107,18 +140,11 @@ impl MusicApp {
             LibraryEvent::ScanStarted => {
                 self.scanning = true;
                 self.warnings.clear();
-                self.status = "Scanning music folders…".into();
+                self.scan_progress = Default::default();
+                self.status.clear();
                 self.folder_taken(window, cx);
             }
-            LibraryEvent::ScanProgress(p) => {
-                self.status = format!(
-                    "Scanning: {} of {} · {} new · {}",
-                    p.discovered,
-                    p.total.max(p.discovered),
-                    p.imported,
-                    p.current
-                )
-            }
+            LibraryEvent::ScanProgress(progress) => self.scan_progress = progress,
             LibraryEvent::ScanFinished { message, warnings } => {
                 self.scanning = false;
                 self.status = message;
@@ -126,18 +152,10 @@ impl MusicApp {
                 self.refresh_page_facts();
             }
             LibraryEvent::FileProgress(progress) => {
-                let FileProgress {
-                    task,
-                    done,
-                    total,
-                    current,
-                } = &progress;
-                let doing = match task {
-                    Task::Loudness => "Measuring loudness",
-                    Task::Tags => "Saving tags",
-                    Task::Discarding => "Moving files",
-                };
-                self.status = format!("{doing}: {done}/{total} · {current}");
+                // The panel says the same with more detail.
+                if self.status.ends_with('…') {
+                    self.status.clear();
+                }
                 self.file_work = Some(progress);
             }
             LibraryEvent::ScanFailed(message) => {
@@ -188,7 +206,13 @@ impl MusicApp {
                 self.append_picture(id, picture, window, cx)
             }
             LibraryEvent::OperationFinished { message, warnings } => {
-                self.file_work = None;
+                if self
+                    .file_work
+                    .as_ref()
+                    .is_some_and(|work| finishes_file_work(work.task, &message))
+                {
+                    self.file_work = None;
+                }
                 self.status = message;
                 self.warnings.replace(warnings);
             }

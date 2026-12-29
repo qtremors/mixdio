@@ -22,7 +22,10 @@ impl MusicApp {
                 song,
                 entry,
                 queue_index,
-            }) => self.render_song_card(index, song, entry, queue_index, cell, cx),
+            }) => {
+                let place = self.place_of(entry, queue_index);
+                self.render_song_card(index, song, place, cell, window, cx)
+            }
             Some(row) => self.render_collection_card(
                 row,
                 format!("card-{}-{index}", self.page_revision),
@@ -36,19 +39,17 @@ impl MusicApp {
     }
 
     /// A play button that appears over artwork while the pointer is on its card.
-    fn hover_play(id: SharedString, group: SharedString, label: String) -> (Div, Button) {
+    fn hover_play(id: SharedString, light: f32, label: String) -> (Div, Button) {
         let holder = apart(div())
             .absolute()
             .bottom_2()
             .right_2()
-            .invisible()
-            .group_hover(group, |d| d.visible());
+            .opacity(light)
+            .when(light == 0., |d| d.invisible());
         let button = Button::new(id)
             .primary()
-            .rounded_full()
-            .size(px(34.))
-            .p_0()
-            .icon(crate::ui::assets::Solid::Play.icon().size_4())
+            .icon(crate::ui::assets::Solid::Play.icon())
+            .icon_size(16.)
             .accessibility_label(label);
         (holder, button)
     }
@@ -78,17 +79,17 @@ impl MusicApp {
         &self,
         index: usize,
         song: Arc<Song>,
-        entry: Option<i64>,
-        queue_index: Option<usize>,
+        place: Place,
         cell: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let queue_index = place.queue_index;
         let palette = self.studio_palette();
         let playing = match queue_index {
             Some(position) => self.queue.current_index() == Some(position),
             None => self.queue.current().is_some_and(|s| s.id == song.id),
         };
-        let place = self.place_of(entry, queue_index);
         let selected = self
             .listed()
             .get(index)
@@ -99,30 +100,28 @@ impl MusicApp {
             &song.title,
             selected,
         );
-        let group = SharedString::from(format!("song-card-{index}"));
+        let id = ("song-card", index);
+        let marked = (false, selected);
+        let (card, light) = highlight(div().id(id), id, marked, palette, window, cx);
         let (holder, play) = Self::hover_play(
             format!("song-card-play-{index}").into(),
-            group.clone(),
+            light,
             format!("{} {}", if sounding { "Pause" } else { "Play" }, song.title),
         );
         let play = play.when(sounding, |button| {
             button.icon(crate::ui::assets::Solid::Pause.icon().size_4())
         });
         let menu = MenuOf::track(&song, place, selected);
-        div()
-            .id(("song-card", index))
-            .group(group)
-            .w(px(cell))
+        card.w(px(cell))
             .flex_shrink_0()
             .p_2()
             .rounded_xl()
-            .map(|card| highlight(card, false, selected, palette.card, cx))
             .child(
                 div()
                     .relative()
                     .child(collection_artwork(
-                        song.cover.clone(),
-                        cell - 14.,
+                        Some(song.shown_cover()),
+                        cell - 16.,
                         false,
                         cx,
                     ))
@@ -196,75 +195,35 @@ impl MusicApp {
         };
         let menu = MenuOf::collection(&page, selected);
         let drag = self.drag_of(Target::Collection(page.clone()), &title, selected);
+        let tile = cell - 16.;
         let artist = matches!(page, Page::Artist(_));
-        let tile = cell - 14.;
-        let artwork = if let Page::Playlist(id) = page {
-            if let Some([a, b, c, d]) = self
-                .snapshot
-                .overview
-                .playlist_covers
-                .get(&id)
-                .map(Vec::as_slice)
-                && !self
-                    .snapshot
-                    .artwork
-                    .contains_key(&format!("playlist:{id}"))
-            {
-                let covers = [a, b, c, d];
-                let mut collage = div()
-                    .w_full()
-                    .aspect_ratio(1.)
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .rounded_lg();
-                for row in 0..2 {
-                    collage = collage.child(div().flex().flex_1().min_h_0().children((0..2).map(
-                        |col| {
-                            let quadrant = row * 2 + col;
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .child(collage_tile(
-                                    covers[quadrant].clone(),
-                                    tile / 2.,
-                                    quadrant,
-                                    cx,
-                                ))
-                        },
-                    )));
-                }
-                collage.into_any_element()
-            } else {
-                collection_artwork(cover, tile, false, cx)
-            }
-        } else {
-            collection_artwork(cover, tile, artist, cx)
-        };
+        let artwork = collection_artwork(cover, tile, matches!(page, Page::Artist(_)), cx);
         let focus = self.collection_focus(&key, target, window, cx);
         let keyboard = focus.is_focused(window);
         let keyboard_page = page.clone();
         let play_page = page.clone();
         let label = format!("{title}, {subtitle}");
         let palette = self.studio_palette();
-        let group = SharedString::from(format!("group-{key}"));
-        let (holder, play) = Self::hover_play(
-            format!("play-{key}").into(),
-            group.clone(),
-            format!("Play {title}"),
+        let key = SharedString::from(key);
+        let marked = (false, selected);
+        let (card, light) = highlight(
+            div().id(key.clone()),
+            key.clone(),
+            marked,
+            palette,
+            window,
+            cx,
         );
-        div()
-            .id(SharedString::from(key))
-            .group(group)
-            .track_focus(&focus)
+        let (holder, play) =
+            Self::hover_play(format!("play-{key}").into(), light, format!("Play {title}"));
+        card.track_focus(&focus)
             .tab_index(0)
             .key_context("CollectionCard")
             .role(gpui_kit::accesskit::Role::Button)
             .aria_label(label)
             .border_1()
             .border_color(rgba(0x00000000))
-            .focus(|d| d.border_color(cx.theme().primary))
+            .focus_visible(|d| d.border_color(cx.theme().ring))
             .on_action(
                 cx.listener(move |this, _: &ActivateCollection, window, cx| {
                     this.navigate(keyboard_page.clone(), window, cx)
@@ -272,11 +231,10 @@ impl MusicApp {
             )
             .w(px(cell))
             .flex_shrink_0()
-            .p(px(6.))
+            // With its border as much room as around the card of a track.
+            .p(px(7.))
             .rounded_xl()
             .cursor_pointer()
-            .active(|d| d.bg(palette.pressed))
-            .map(|card| highlight(card, false, selected, palette.card, cx))
             .child(
                 div()
                     .relative()

@@ -167,6 +167,9 @@ pub fn scan_batched<S: Borrow<Song>>(
         .map(|song: &Song| (song.path.as_path(), song))
         .collect();
     let filter = preferences.filter();
+    let has_existing_included = existing
+        .keys()
+        .any(|path| crate::settings::path_starts_with(path, root) && !filter.excludes(path));
     let mut scan = Scan {
         covers,
         cancel,
@@ -174,7 +177,9 @@ pub fn scan_batched<S: Borrow<Song>>(
             songs: Vec::new(),
             seen: existing
                 .keys()
-                .filter(|path| filter.excludes(path))
+                .filter(|path| {
+                    crate::settings::path_starts_with(path, root) && filter.excludes(path)
+                })
                 .map(|path| path.to_path_buf())
                 .collect(),
             warnings: Vec::new(),
@@ -192,6 +197,10 @@ pub fn scan_batched<S: Borrow<Song>>(
         last_idle: Instant::now(),
     };
     let found = scan.walk(root, |path| filter.excludes(path));
+    let found_any_on_disk = !found.music.is_empty() || !found.sheets.is_empty();
+    if !found_any_on_disk && has_existing_included {
+        scan.result.can_prune = false;
+    }
     scan.status.total = found.music.len();
     // Sheets come first, because the audio they describe is not a track of its own.
     let described = scan.read_sheets(found.sheets);
@@ -206,6 +215,65 @@ pub fn scan_batched<S: Borrow<Song>>(
 struct Found {
     music: Vec<PathBuf>,
     sheets: Vec<PathBuf>,
+}
+
+struct Described {
+    raw: HashSet<PathBuf>,
+    canonical: HashSet<PathBuf>,
+    #[cfg(windows)]
+    names: HashSet<String>,
+    #[cfg(not(windows))]
+    names: HashSet<std::ffi::OsString>,
+}
+
+impl Described {
+    fn from_paths(raw: HashSet<PathBuf>) -> Self {
+        let mut canonical = HashSet::with_capacity(raw.len());
+        let mut names = HashSet::with_capacity(raw.len());
+        for audio in &raw {
+            if let Some(name) = audio.file_name() {
+                #[cfg(windows)]
+                names.insert(name.to_string_lossy().to_lowercase());
+                #[cfg(not(windows))]
+                names.insert(name.to_os_string());
+            }
+            let resolved = dunce::canonicalize(audio).unwrap_or_else(|_| audio.clone());
+            if let Some(name) = resolved.file_name() {
+                #[cfg(windows)]
+                names.insert(name.to_string_lossy().to_lowercase());
+                #[cfg(not(windows))]
+                names.insert(name.to_os_string());
+            }
+            canonical.insert(resolved);
+        }
+        Self {
+            raw,
+            canonical,
+            names,
+        }
+    }
+
+    fn contains(&self, path: &Path) -> bool {
+        if self.raw.is_empty() {
+            return false;
+        }
+        if self.raw.contains(path) {
+            return true;
+        }
+        let Some(name) = path.file_name() else {
+            return false;
+        };
+        #[cfg(windows)]
+        let name_matches = self.names.contains(&name.to_string_lossy().to_lowercase());
+        #[cfg(not(windows))]
+        let name_matches = self.names.contains(name);
+        if !name_matches {
+            return false;
+        }
+        dunce::canonicalize(path)
+            .ok()
+            .is_some_and(|resolved| self.canonical.contains(&resolved))
+    }
 }
 
 struct Scan<'a, L> {
@@ -254,7 +322,12 @@ impl<'a, L: Listener> Scan<'a, L> {
         let entries = WalkDir::new(root)
             .follow_links(false)
             .into_iter()
-            .filter_entry(|entry| !excluded(entry.path()));
+            .filter_entry(|entry| {
+                if entry.depth() > 0 && crate::trash::is_trash_dir_name(entry.file_name()) {
+                    return false;
+                }
+                !excluded(entry.path())
+            });
         for entry in entries {
             if self.is_cancelled() {
                 break;
@@ -290,7 +363,7 @@ impl<'a, L: Listener> Scan<'a, L> {
     }
 
     /// Read CUE sheets and return the audio they describe.
-    fn read_sheets(&mut self, sheets: Vec<PathBuf>) -> HashSet<PathBuf> {
+    fn read_sheets(&mut self, sheets: Vec<PathBuf>) -> Described {
         let nothing = Surroundings::default();
         let mut described = HashSet::new();
         for path in sheets {
@@ -307,6 +380,9 @@ impl<'a, L: Listener> Scan<'a, L> {
             );
             match read {
                 Ok(sheet) => {
+                    for warning in sheet.warnings {
+                        self.result.warn(|| warning);
+                    }
                     described.extend(sheet.audio);
                     self.status.total += sheet.songs.len();
                     self.status.discovered += sheet.songs.len();
@@ -322,11 +398,12 @@ impl<'a, L: Listener> Scan<'a, L> {
                 }
                 Err(error) => {
                     // The sheet may be readable again later, so keep what is known about it.
+                    let sheet_dir = path.parent().unwrap_or_else(|| Path::new("."));
                     for song in self.existing.values() {
                         if let Some(audio) = &song.details.cue_audio_path
                             && crate::cue::split_virtual_track_path(&song.path)
                                 .is_some_and(|(sheet, _)| sheet == path)
-                            && audio.is_file()
+                            && crate::cue::is_within_dir(audio, sheet_dir)
                         {
                             self.result.seen.insert(song.path.clone());
                             described.insert(audio.clone());
@@ -337,14 +414,11 @@ impl<'a, L: Listener> Scan<'a, L> {
                 }
             }
         }
-        described
-            .into_iter()
-            .map(|audio| dunce::canonicalize(&audio).unwrap_or(audio))
-            .collect()
+        Described::from_paths(described)
     }
 
     /// Set aside the files the library already has as they are.
-    fn changed(&mut self, music: Vec<PathBuf>, described: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    fn changed(&mut self, music: Vec<PathBuf>, described: &Described) -> Vec<PathBuf> {
         let mut changed = Vec::new();
         let mut stamp = (PathBuf::new(), 0);
         for path in music {
@@ -352,9 +426,7 @@ impl<'a, L: Listener> Scan<'a, L> {
                 break;
             }
             self.idle();
-            if !described.is_empty()
-                && described.contains(&dunce::canonicalize(&path).unwrap_or_else(|_| path.clone()))
-            {
+            if described.contains(&path) {
                 self.status.total -= 1;
                 continue;
             }

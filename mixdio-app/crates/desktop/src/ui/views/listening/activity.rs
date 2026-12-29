@@ -59,13 +59,21 @@ impl MusicApp {
             .flex_wrap()
             .gap_3()
             .child(
-                self.render_chart("activity", "Listening time", String::new(), days, cx)
+                // As wide as two of the lists below with the gap between them.
+                div()
                     .flex_grow(2.)
-                    .min_w(px(360.)),
+                    .flex_shrink(1.)
+                    .flex_basis(px(12.))
+                    .min_w(px(360.))
+                    .flex()
+                    .child(self.render_chart("activity", "Activity", String::new(), days, cx)),
             )
             .child(
-                self.render_chart("hours", "Time of day", favorite, hours, cx)
-                    .min_w(px(260.)),
+                div()
+                    .flex_1()
+                    .min_w(px(270.))
+                    .flex()
+                    .child(self.render_chart("hours", "Time of day", favorite, hours, cx)),
             )
             .into_any_element()
     }
@@ -107,8 +115,6 @@ impl MusicApp {
                     .items_end()
                     .justify_center()
                     .rounded_t(px(4.))
-                    .hover(|d| d.bg(palette.card_high))
-                    .active(|d| d.bg(palette.pressed))
                     .aria_label(tooltip.clone())
                     .child(
                         div()
@@ -118,7 +124,8 @@ impl MusicApp {
                             .rounded_t(px(4.))
                             .bg(accent),
                     )
-                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx)),
+                    .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                    .map(|day| motion::lights(day, palette.lit())),
             );
             axis = axis.child(
                 div()
@@ -131,6 +138,7 @@ impl MusicApp {
         }
         div()
             .flex_1()
+            .min_w_0()
             .p_5()
             .rounded_2xl()
             .bg(palette.card)

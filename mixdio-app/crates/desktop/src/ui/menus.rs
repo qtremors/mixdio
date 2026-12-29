@@ -125,9 +125,9 @@ fn collection_entries(page: &Page, custom_artwork: bool) -> Vec<Vec<Entry>> {
         vec![entry("Add to playlist…", Act::AddToPlaylist)],
     ];
     let artwork = |group: &mut Vec<Entry>| {
-        group.push(entry("Choose artwork…", Act::Artwork));
+        group.push(entry("Choose a cover…", Act::Artwork));
         if custom_artwork {
-            group.push(entry("Reset artwork", Act::ResetArtwork));
+            group.push(entry("Reset the cover", Act::ResetArtwork));
         }
     };
     match page {
@@ -165,6 +165,9 @@ fn collection_entries(page: &Page, custom_artwork: bool) -> Vec<Vec<Entry>> {
         }
         Page::SmartPlaylist(id) => {
             groups[1].push(entry("Save as playlist", Act::SaveAsPlaylist));
+            let mut group = Vec::new();
+            artwork(&mut group);
+            groups.push(group);
             if !id.starts_with("builtin:") {
                 groups.push(vec![
                     entry("Edit mix…", Act::EditMix),

@@ -44,15 +44,16 @@ impl MusicApp {
             .flex()
             .items_center()
             .gap_3()
-            .map(|row| self.join_selected(row, index, selected))
-            .map(|row| highlight(row, playing, selected, palette.card, cx));
+            .map(|row| self.join_selected(row, index, selected));
+        let marked = (playing, selected);
+        (row, _) = highlight(row, ("track", index), marked, palette, window, cx);
         row = row
             .when(self.selection.choosing, |row| {
                 row.child(self.selection_box(index, &song.title, selected, cx))
             })
             .child(self.play_cell(song, index, queue_index, playing, group.clone(), cx))
             .when(self.row_artwork(), |row| {
-                row.child(cover_element(song.cover.clone(), 38., cx))
+                row.child(cover_element(Some(song.shown_cover()), 38., cx))
             })
             .child(
                 div()
@@ -95,11 +96,14 @@ impl MusicApp {
                 div()
                     .w(px(columns::TIME))
                     .flex_shrink_0()
-                    .text_right()
+                    .flex()
+                    // Hours do not fit, and reach into the space before this column.
+                    .justify_end()
+                    .whitespace_nowrap()
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .child(duration_label(song.duration)),
+                    .child(div().flex_shrink_0().child(duration_label(song.duration))),
             );
         let drag = self.drag_of(
             Target::Track(Arc::clone(song), place),
@@ -189,34 +193,16 @@ impl MusicApp {
             table,
         } = track;
         let (id, playlist) = (song.id, place.playlist);
+        let foreground = cx.theme().foreground;
         let mut actions = apart(div())
             .w(px(table.actions))
             .flex_shrink_0()
             .flex()
             .items_center()
-            .justify_between()
-            .child(
-                slim_button(
-                    ("favorite", index),
-                    if song.favorite {
-                        format!("Remove {} from favorites", song.title)
-                    } else {
-                        format!("Add {} to favorites", song.title)
-                    },
-                    if song.favorite {
-                        "Remove favorite"
-                    } else {
-                        "Favorite"
-                    },
-                    cx,
-                )
-                .aria_toggled(song.favorite.into())
-                .child(player::favorite_icon(song.favorite, cx).size_3p5())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.send_library(LibraryCommand::Favorite(id));
-                    cx.notify();
-                })),
-            );
+            .justify_end()
+            // Quiet beside the titles until the pointer is on the row.
+            .text_color(cx.theme().muted_foreground)
+            .group_hover(group.clone(), |d| d.text_color(foreground));
         if place.queue_index.is_some() || playlist.is_some() {
             // The track menu has these too, so the keyboard skips them.
             let mut arrange = div()
@@ -262,13 +248,46 @@ impl MusicApp {
             );
             actions = actions.child(arrange);
         }
-        actions.child(dots_button(
-            ("track-menu", index),
-            format!("Track actions for {}", song.title),
-            menu,
-            Anchor::TopRight,
-            self,
-            cx,
-        ))
+        let outside = song.is_outside();
+        actions
+            .child(
+                slim_button(
+                    ("favorite", index),
+                    if outside {
+                        "Add this track to your library to favorite it".into()
+                    } else if song.favorite {
+                        format!("Remove {} from favorites", song.title)
+                    } else {
+                        format!("Add {} to favorites", song.title)
+                    },
+                    if outside {
+                        "Add to library to favorite"
+                    } else if song.favorite {
+                        "Remove favorite"
+                    } else {
+                        "Favorite"
+                    },
+                    cx,
+                )
+                .aria_toggled(song.favorite.into())
+                .child(player::favorite_icon(song.favorite, cx).size_3p5())
+                .when(outside, |button| {
+                    button.tab_stop(false).cursor_default().opacity(0.35)
+                })
+                .when(!outside, |button| {
+                    button.on_click(cx.listener(move |this, _, _, cx| {
+                        this.send_library(LibraryCommand::Favorite(id));
+                        cx.notify();
+                    }))
+                }),
+            )
+            .child(dots_button(
+                ("track-menu", index),
+                format!("Track actions for {}", song.title),
+                menu,
+                Anchor::TopRight,
+                self,
+                cx,
+            ))
     }
 }

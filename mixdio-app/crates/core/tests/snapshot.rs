@@ -2,13 +2,19 @@
 // Copyright (C) 2025-2026 Tremors and contributors
 
 use mixdio_core::{
+    collage::{Collage, Layout},
+    drawing::Drawing,
     library::Library,
     model::{Snapshot, Song},
     queue::QueueState,
     settings::Preferences,
     snapshot::{Change, load, refresh},
 };
-use std::{collections::HashSet, path::Path, sync::Arc};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 fn library(root: &Path) -> Library {
     let mut library = Library::open(&root.join("library.sqlite3")).unwrap();
@@ -119,7 +125,7 @@ fn a_saved_position_overrides_the_session_until_the_queue_is_saved_again() {
 }
 
 #[test]
-fn a_playlist_gets_a_collage_once_it_has_four_different_covers() {
+fn a_playlist_knows_its_different_covers() {
     let temp = tempfile::tempdir().unwrap();
     let mut library = library(temp.path());
     let songs: Vec<_> = (0..5)
@@ -149,7 +155,7 @@ fn a_playlist_gets_a_collage_once_it_has_four_different_covers() {
         let covers = &current.overview.playlist_covers[&playlist];
         let mut different: Vec<_> = covered[..=added].iter().map(|s| s.cover.clone()).collect();
         different.dedup();
-        assert_eq!(covers.len(), different.len().min(4));
+        assert_eq!(covers.len(), different.len());
     }
     let expected = [1, 2, 3, 4].map(|index| temp.path().join(format!("cover-{index}")));
     assert_eq!(current.overview.playlist_covers[&playlist], expected);
@@ -166,4 +172,35 @@ fn every_music_folder_knows_what_it_holds() {
     let snapshot = load(&library).unwrap();
     assert_eq!(snapshot.roots.len(), 2);
     assert_eq!(snapshot.overview.folders, [(3, 90.), (0, 0.)]);
+}
+
+#[test]
+fn a_playlist_shows_what_was_chosen_or_its_albums_or_a_drawing() {
+    let mut snapshot = Snapshot::default();
+    let covers: Vec<_> = (0..5).map(|n| PathBuf::from(format!("{n}.png"))).collect();
+    snapshot.overview.playlist_covers = [(1, covers.clone()), (2, covers[..3].to_vec())].into();
+    let collage = |layout, variation| Collage { layout, variation };
+    let four = collage(Layout::Four, 0).of(&covers).unwrap();
+    assert_eq!(snapshot.list_cover("playlist:1"), four);
+    // Fewer albums would make it look like one of them, unless that is what was chosen.
+    for key in ["playlist:2", "playlist:3", "mix:builtin:daily"] {
+        let drawn = Drawing::for_name(key).path();
+        assert_eq!(snapshot.list_cover(key), drawn, "{key}");
+        assert!(snapshot.covers_in(key).len() < 4);
+        let choice = collage(Layout::Nine, 0).path();
+        snapshot.artwork.insert(key.into(), choice);
+        let expected = collage(Layout::Thirds, 0).of(snapshot.covers_in(key));
+        assert_eq!(snapshot.list_cover(key), expected.unwrap_or(drawn), "{key}");
+    }
+    let shuffled = collage(Layout::Four, 9);
+    snapshot
+        .artwork
+        .insert("playlist:1".into(), shuffled.path());
+    assert_eq!(
+        snapshot.list_cover("playlist:1"),
+        shuffled.of(&covers).unwrap()
+    );
+    let chosen = PathBuf::from("mine.png");
+    snapshot.artwork.insert("playlist:1".into(), chosen.clone());
+    assert_eq!(snapshot.list_cover("playlist:1"), chosen);
 }

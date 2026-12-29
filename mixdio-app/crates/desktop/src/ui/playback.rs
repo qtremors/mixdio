@@ -250,6 +250,8 @@ impl MusicApp {
             }
             if !songs.is_empty() {
                 self.queue.replace(songs, 0);
+                self.selection.clear_queued();
+                self.clear_undo_queue();
                 self.load_current();
             }
         } else if self.ended || !self.loaded {
@@ -308,6 +310,7 @@ impl MusicApp {
 
     pub(in crate::ui) fn toggle_shuffle(&mut self, cx: &mut Context<Self>) {
         self.queue.set_shuffle(!self.queue.shuffle);
+        self.selection.clear_queued();
         self.persist_modes();
         self.queue_changed();
         cx.notify();
@@ -333,6 +336,7 @@ impl MusicApp {
         self.is_playing = false;
         self.loading = false;
         self.loaded = false;
+        self.seeking = false;
         self.position = 0.;
         self.duration = self.queue.current().map_or(0., |s| s.duration);
         self.ended = false;
@@ -349,8 +353,12 @@ impl MusicApp {
         } else {
             0.
         };
-        if !self.loaded || self.ended {
+        if self.ended || self.loading {
             self.load_current_at(target);
+        } else if !self.loaded {
+            // A track from the last time stays paused, and starts from here when it is played.
+            self.position = target;
+            self.persist_position();
         } else {
             self.position = target;
             self.send_audio(AudioCommand::Seek(

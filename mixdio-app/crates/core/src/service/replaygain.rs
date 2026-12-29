@@ -10,7 +10,9 @@ use super::{
 };
 use crate::{
     model::Song,
-    playback::replaygain::{ReplayGainResult, scan_group, write_replaygain_tags},
+    playback::replaygain::{
+        ReplayGainResult, scan_group, supports_replaygain_tags, write_replaygain_tags,
+    },
     scanner,
     snapshot::Change,
 };
@@ -50,13 +52,33 @@ impl Worker {
 
     fn measure(&mut self, song_ids: &[i64], by_album: bool) -> Result<Event> {
         let wanted: HashSet<i64> = song_ids.iter().copied().collect();
-        let mut songs = self.library.full_snapshot()?.songs;
-        songs.retain(|song| {
-            !song.is_cue_track() && (wanted.is_empty() || wanted.contains(&song.id))
-        });
+        let all_songs = self.library.full_snapshot()?.songs;
+        let mut songs = Vec::with_capacity(all_songs.len());
+        let mut skipped_warnings = Vec::new();
+        for song in all_songs {
+            if !wanted.is_empty() && !wanted.contains(&song.id) {
+                continue;
+            }
+            if song.is_cue_track() {
+                continue;
+            }
+            if !supports_replaygain_tags(&song.path) {
+                skipped_warnings.push(format!(
+                    "{}: ReplayGain tags are not supported for this file format",
+                    song.path.display()
+                ));
+                continue;
+            }
+            songs.push(song);
+        }
         let mut tally = Tally::new(Task::Loudness, songs.len());
+        for warning in skipped_warnings {
+            tally.warn(warning);
+        }
+        let mut stopped = false;
         for group in groups(&songs, by_album) {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.cancel.load(Ordering::Relaxed) || self.shutdown_pending() {
+                stopped = true;
                 break;
             }
             if let Some(report) = group.first().and_then(|file| tally.report(file)) {
@@ -66,6 +88,10 @@ impl Worker {
             match self.measure_group(group) {
                 Ok(results) => {
                     for result in results {
+                        if self.cancel.load(Ordering::Relaxed) || self.shutdown_pending() {
+                            stopped = true;
+                            break;
+                        }
                         tally.done += 1;
                         match self.tag(&result) {
                             Ok(()) => tally.updated += 1,
@@ -77,6 +103,9 @@ impl Worker {
                             self.tell(report)?;
                         }
                     }
+                    if stopped {
+                        break;
+                    }
                 }
                 Err(error) => {
                     tally.done += count;
@@ -85,7 +114,7 @@ impl Worker {
             }
         }
         self.watch.ignore_own_changes();
-        Ok(tally.finish(self.cancel.load(Ordering::Relaxed)))
+        Ok(tally.finish(stopped || self.cancel.load(Ordering::Relaxed)))
     }
 
     /// Listening through an album takes a while, so do it beside other work.

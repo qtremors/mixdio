@@ -20,12 +20,30 @@ impl MusicApp {
                 cx,
             );
         }
+        let length = self.lyrics_scroll.max_offset_for_scrollbar().y
+            + self.lyrics_scroll.viewport_bounds().size.height
+            - px(columns::DOCK_SPACE);
         div()
             .flex_1()
             .min_h_0()
+            .relative()
             .flex()
             .justify_center()
             .child(self.render_lyric_lines(false, window, cx))
+            .child(
+                // At the edge of the page and clear of the dock, like every other scrollbar.
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom(px(columns::DOCK_SPACE))
+                    .w(px(16.))
+                    .child(
+                        Scrollbar::vertical(&self.lyrics_scroll)
+                            .viewport_from_layout()
+                            .scroll_size(size(px(16.), length)),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -38,9 +56,7 @@ impl MusicApp {
         };
         Button::new("lyric-tools")
             .ghost()
-            .small()
-            .rounded_full()
-            .icon(Icon::new(IconName::Settings2).size_4())
+            .icon(Icon::new(IconName::Settings2))
             .selected(self.lyric_tools)
             .toggled(self.lyric_tools)
             .accessibility_label(label)
@@ -100,8 +116,10 @@ impl MusicApp {
         // Space before the first and after the last line lets both reach the middle.
         let half = if synced {
             f32::from(window.viewport_size().height) * if large { 0.45 } else { 0.3 }
+        } else if large {
+            72.
         } else {
-            40.
+            16.
         };
         let last = if synced {
             self.lyric_lines.len()
@@ -170,7 +188,7 @@ impl MusicApp {
                 let focus = seconds.map(|_| {
                     this.collection_focus(
                         &format!("lyric-{}-{index}", this.page_revision),
-                        super::super::scrolling::FocusTarget::Body(index),
+                        super::super::scrolling::FocusTarget::Lyric(index),
                         window,
                         cx,
                     )
@@ -248,9 +266,6 @@ impl MusicApp {
             .h_full()
             .max_w(px(760.))
             .child(lyrics)
-            .when(!large, |d| {
-                d.child(Scrollbar::vertical(&self.lyrics_scroll))
-            })
             .when(synced && !self.lyric_follow, |d| {
                 d.child(
                     div()
@@ -265,9 +280,6 @@ impl MusicApp {
                         .justify_center()
                         .child(
                             Button::new("follow-lyrics")
-                                .small()
-                                .rounded_full()
-                                .px_4()
                                 .label("Follow lyrics")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.lyric_follow = true;

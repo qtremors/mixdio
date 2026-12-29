@@ -66,7 +66,7 @@ pub fn builtin_description(id: &str) -> Option<&'static str> {
         "builtin:daily" => "50 tracks chosen at random",
         "builtin:forgotten" => "Liked or often played, but not for two months",
         "builtin:hires" => "More than CD quality",
-        "builtin:lossless" => "Nothing lost to compression",
+        "builtin:lossless" => "FLAC, ALAC, WAV, DSD, and others",
         "builtin:unplayed" => "Not played yet",
         "builtin:missing-rg" => "Not measured for even loudness yet",
         _ => return None,

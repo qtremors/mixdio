@@ -52,7 +52,12 @@ impl Opened {
             .and_then(|params| params.audio())
             .context("Missing audio codec parameters")?
             .clone();
-        let sample_rate = params.sample_rate.unwrap_or(44_100).max(1);
+        let sample_rate = params.sample_rate.unwrap_or(44_100);
+        let channels = params
+            .channels
+            .as_ref()
+            .map_or(2, |channels| channels.count() as u16);
+        validate_stream_params(sample_rate, channels)?;
         let time_base = track
             .time_base
             .or_else(|| TimeBase::try_from_recip(sample_rate))
@@ -83,10 +88,7 @@ impl Opened {
         let info = AudioStreamInfo {
             codec: codec_display_name(&ext, codec),
             sample_rate,
-            channels: params
-                .channels
-                .as_ref()
-                .map_or(2, |channels| channels.count() as u16),
+            channels,
             bit_depth: params
                 .bits_per_sample
                 .or(params.bits_per_coded_sample)
@@ -162,6 +164,7 @@ impl SymphoniaStream {
             if spec.channels().count() > 0 {
                 info.channels = spec.channels().count() as u16;
             }
+            validate_stream_params(info.sample_rate, info.channels)?;
         }
         Ok((stream, info))
     }

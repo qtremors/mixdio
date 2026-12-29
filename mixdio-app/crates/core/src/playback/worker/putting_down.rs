@@ -40,7 +40,7 @@ impl PutDown {
 
     fn pick_up(self) -> Result<Source> {
         let mut source = Source::open(self.track)?;
-        if !self.position.is_zero() {
+        if !self.ended && !self.position.is_zero() {
             source.decoder.seek(self.position)?;
         }
         source.duration = self.duration;
@@ -64,6 +64,15 @@ impl Player {
         if closed.send(held).is_ok() && held {
             let _ = returned.recv_timeout(PATIENCE);
         }
+        if !path.exists() {
+            // The file was removed (e.g. moved to trash) while put down; stop cleanly without
+            // emitting a spurious fatal playback error.
+            if current.is_some() {
+                self.forget_track();
+                self.silence();
+            }
+            return;
+        }
         match next.map(PutDown::pick_up).transpose() {
             Ok(None) => {}
             Ok(next) => self.prepared = next,
@@ -85,7 +94,7 @@ impl Player {
 mod tests {
     use super::{super::source::Target, *};
     use crate::{
-        playback::{AudioCommand, holding::Holder, resampler::ResamplerQuality},
+        playback::{AudioCommand, AudioEvent, holding::Holder, resampler::ResamplerQuality},
         signal::Signal,
     };
     use std::{path::PathBuf, sync::mpsc};
@@ -176,5 +185,43 @@ mod tests {
         player.put_down(Path::new("other.flac"), &closed, &returned);
         assert_eq!(held.recv(), Ok(false));
         assert!(player.source.is_some());
+    }
+
+    #[test]
+    fn ended_source_and_deleted_file_are_handled_gracefully_by_put_down() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("tone.flac");
+        let tone = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/tone.flac");
+        std::fs::copy(tone, &path).unwrap();
+
+        // 1. Ended source should pick up cleanly without attempting an EOF seek.
+        let mut ended = source(path.clone());
+        let (mut raw, mut out) = (Vec::new(), Vec::new());
+        while !ended.ended {
+            ended.read(2, &mut raw, &mut out);
+        }
+        let picked = PutDown::new(ended).pick_up().unwrap();
+        assert!(picked.ended);
+
+        // 2. Deleted file during put_down must stop cleanly without emitting a fatal error.
+        let (tx, rx) = Signal::default().channel();
+        let mut player = Player::new(tx);
+        player.source = Some(source(path.clone()));
+        let (closed, held) = mpsc::channel();
+        let (done, returned) = mpsc::channel();
+        let file_to_delete = path.clone();
+        let deleter = std::thread::spawn(move || {
+            assert_eq!(held.recv(), Ok(true));
+            std::fs::remove_file(&file_to_delete).unwrap();
+            drop(done);
+        });
+        player.put_down(&path, &closed, &returned);
+        deleter.join().unwrap();
+        assert!(player.source.is_none());
+        assert!(
+            rx.try_iter()
+                .all(|ev| !matches!(ev, AudioEvent::Error { .. })),
+            "deleting a playing file should not emit a fatal playback error"
+        );
     }
 }

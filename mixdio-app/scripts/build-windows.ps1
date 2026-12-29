@@ -23,7 +23,21 @@ try {
     }
     $buildArguments = @('build', '--locked', '-p', 'mixdio', '--target', 'x86_64-pc-windows-msvc')
     if ($Configuration -eq 'Release') { $buildArguments += '--release' }
+    # Leave the folders of this machine, and with them the name of its user, out of the program.
+    # These flags take the place of those in .cargo/config.toml, so they repeat them.
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME '.cargo' }
+    $flags = @(
+        '-C', 'target-feature=+crt-static',
+        "--remap-path-prefix=$repositoryRoot=mixdio",
+        "--remap-path-prefix=$cargoHome=cargo"
+    )
+    if ($env:CARGO_TARGET_DIR) {
+        $flags += "--remap-path-prefix=$([System.IO.Path]::GetFullPath([System.IO.Path]::Combine($appRoot, $env:CARGO_TARGET_DIR)))=target"
+    }
+    $previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
+    $env:CARGO_ENCODED_RUSTFLAGS = $flags -join [char]0x1f
     & cargo @buildArguments
+    $env:CARGO_ENCODED_RUSTFLAGS = $previousFlags
     if ($LASTEXITCODE -ne 0) { throw 'Windows build failed; no package was created.' }
 
     $metadataJson = & cargo metadata --locked --no-deps --format-version 1
@@ -38,68 +52,41 @@ try {
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     $executable = Join-Path $metadata.target_directory "x86_64-pc-windows-msvc\$profileName\mixdio.exe"
     Copy-Item -LiteralPath $executable -Destination $destination
-    foreach ($document in @('LICENSE.md', 'README.md', 'DEVELOPMENT.md', 'RELEASES.md', 'CHANGELOG.md', 'TASKS.md', 'PRIVACY.md')) {
+    foreach ($document in @('LICENSE.md', 'README.md', 'RELEASES.md', 'CHANGELOG.md', 'PRIVACY.md')) {
         Copy-Item -LiteralPath (Join-Path $repositoryRoot $document) -Destination $destination
     }
-    Copy-Item -LiteralPath (Join-Path $appRoot 'installer/licenses/NSIS.txt') -Destination (Join-Path $destination 'NSIS-LICENSES.txt')
-    # Include the exact local sources with binaries, including uncommitted changes.
-    $rawSourceList = (& git -C $repositoryRoot -c core.quotePath=false ls-files --cached --others --exclude-standard -z) -join ''
-    if ($LASTEXITCODE -ne 0) { throw 'Could not list corresponding source files.' }
-    $sourceFiles = @($rawSourceList -split "`0" | Where-Object { $_ -ne '' })
-    $sourceDirectory = Join-Path $staging 'source'
-    foreach ($relativePath in $sourceFiles) {
-        $sourceFile = Join-Path $repositoryRoot $relativePath
-        if (-not (Test-Path -LiteralPath $sourceFile -PathType Leaf)) { continue }
-        $copyPath = Join-Path $sourceDirectory $relativePath
-        New-Item -ItemType Directory -Path (Split-Path -Parent $copyPath) -Force | Out-Null
-        Copy-Item -LiteralPath $sourceFile -Destination $copyPath
-    }
-    Push-Location (Join-Path $sourceDirectory 'mixdio-app')
-    try {
-        $vendorConfig = @(& cargo vendor --locked --versioned-dirs vendor)
-        if ($LASTEXITCODE -ne 0) { throw 'Could not include dependency sources.' }
-        $cargoConfig = Join-Path $sourceDirectory 'mixdio-app/.cargo/config.toml'
-        Add-Content -LiteralPath $cargoConfig -Value ("`n" + ($vendorConfig -join "`n")) -Encoding UTF8
-    }
-    finally { Pop-Location }
-    # ZipFile preserves dot directories such as .cargo on every host.
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $sourceArchiveName = "Mixdio-$appVersion-windows-x64-source.zip"
-    $sourceArchive = Join-Path $distRoot $sourceArchiveName
-    if (Test-Path -LiteralPath $sourceArchive) { Remove-Item -LiteralPath $sourceArchive -Force }
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($sourceDirectory, $sourceArchive)
-    $sourceHash = (Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$sourceHash  $sourceArchiveName" | Set-Content -LiteralPath "$sourceArchive.sha256" -Encoding ASCII
+    & cargo run --quiet --locked -p mixdio-core --example notices -- x86_64-pc-windows-msvc (Join-Path $destination 'THIRD-PARTY.txt')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not collect the licenses of included work.' }
     @"
-Mixdio $appVersion ($Configuration)
+Mixdio $appVersion
 
-Run mixdio.exe, then choose Add music folder.
-No Python, Node.js, browser, backend service, or account is needed.
+Run mixdio.exe, and add the folder with your music. Nothing needs to be installed.
 
-Browsing and scanning never modify your music files. Explicit saves in the
-metadata editor update tags and embedded artwork in place; explicit saves in
-the local lyric editor write matching sidecar lyric files. App data is stored
-under LOCALAPPDATA using a separate local data directory. MIXDIO_DATA_DIR can
-override that location. The executable is portable; library data is kept in
-your Windows user profile.
+Your library and preferences are kept in your Windows profile, under
+%LOCALAPPDATA%\Tremors\Mixdio. Set MIXDIO_DATA_DIR to keep them somewhere else.
+Your music files only change when you save edits to them.
 
-See DEVELOPMENT.md for the manual test checklists and dependency notices.
-This build is unsigned.
-Licensed under GNU GPL v3; see LICENSE.md. Complete corresponding application
-source, build scripts and vendored dependency sources are available separately in
-$sourceArchiveName on the same GitHub release. See SOURCE.txt.
-Dependencies retain their own licenses; their notices are included with their sources.
+Windows may warn that it does not know this app, because it is not signed.
+Compare its checksum with the one on the release page, then choose
+"More info" and "Run anyway".
+
+Licensed under GNU GPL v3; see LICENSE.md. THIRD-PARTY.txt has the licenses of
+included work. The source code of this version is at
+https://github.com/qtremors/mixdio/tree/v$appVersion
 "@ | Set-Content -LiteralPath (Join-Path $destination 'README.txt') -Encoding UTF8
+    # NSIS-LICENSES.txt belongs to the installer, not the portable ZIP.
+    $nsisLicenses = Join-Path $destination 'NSIS-LICENSES.txt'
+    Copy-Item -LiteralPath (Join-Path $appRoot 'installer/licenses/NSIS.txt') -Destination $nsisLicenses
     $installer = Join-Path $distRoot "Mixdio-$appVersion-windows-x64-setup.exe"
     & (Join-Path $PSScriptRoot 'build-installer.ps1') -PayloadDirectory $destination `
-        -Version $appVersion -OutputPath $installer -SourceArchiveName $sourceArchiveName
+        -Version $appVersion -OutputPath $installer
+    Remove-Item -LiteralPath $nsisLicenses -Force
     $archive = Join-Path $distRoot "$packageName.zip"
-    $payloadFiles = Get-ChildItem -LiteralPath $destination -File
+    $payloadFiles = Get-ChildItem -LiteralPath $destination -File | Where-Object { $_.Name -ne 'NSIS-LICENSES.txt' }
     Compress-Archive -LiteralPath $payloadFiles.FullName -DestinationPath $archive -Force
     $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     "$hash  $packageName.zip" | Set-Content -LiteralPath "$archive.sha256" -Encoding ASCII
     Write-Host "Created $archive"
-    Write-Host "Created $sourceArchive"
 }
 finally {
     Pop-Location

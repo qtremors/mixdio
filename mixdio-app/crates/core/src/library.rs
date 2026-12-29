@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+pub mod earlier;
 mod listed;
 mod moves;
 mod music;
@@ -22,6 +23,8 @@ mod paths;
 mod playlists;
 pub mod safety;
 mod schema;
+
+pub use moves::Departures;
 
 pub(crate) use paths::{decode_path, encode_path};
 
@@ -124,6 +127,12 @@ impl Library {
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
         )?;
         let version: i32 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version > schema::VERSION {
+            bail!(
+                "This library was created by a newer version of Mixdio (database version {version}, supported up to {}). Update Mixdio to open it.",
+                schema::VERSION
+            );
+        }
         if version < schema::VERSION {
             schema::migrate(&mut connection)?;
         }
@@ -282,18 +291,22 @@ impl Library {
         Ok(())
     }
 
-    pub fn watch_config(&self) -> Result<(Vec<PathBuf>, bool, Vec<PathBuf>)> {
+    /// The music folders and the settings that say how to scan and watch them.
+    pub fn scan_config(&self) -> Result<(Vec<PathBuf>, Preferences)> {
         let roots = self
             .connection
             .prepare("SELECT path FROM roots ORDER BY path")?
             .query_map([], |r| Ok(decode_path(&r.get::<_, String>(0)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let preferences: Preferences = read_json_setting(&self.connection, "preferences")?;
-        Ok((
-            roots,
-            preferences.watch_folders,
-            preferences.excluded_folders,
-        ))
+        Ok((roots, self.preferences()?))
+    }
+
+    /// How many tracks there are, including those that are too short to be shown.
+    pub(crate) fn track_count(&self) -> Result<usize> {
+        let count: i64 = self
+            .connection
+            .query_row("SELECT COUNT(*) FROM songs", [], |row| row.get(0))?;
+        Ok(usize::try_from(count)?)
     }
 
     pub fn set_favorites(&mut self, ids: &[i64], value: bool) -> Result<()> {

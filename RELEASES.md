@@ -1,12 +1,65 @@
-# Tremors Music - Releases
+# Mixdio - Releases
 
-> **Project:** Tremors Music
-> **Version:** 0.1.0
-> **Last Updated:** 2026-10-20
+> **Project:** Mixdio
+> **Version:** 0.3.0
+> **Last Updated:** 2026-12-30
 
 | Version | Key Focus |
 | --- | --- |
-| [v0.1.0](#v010) | First release: native desktop playback, local library, playlists, and lyrics |
+| [v0.3.0](#v030) | New name and interface, word by word lyrics, smart mixes, batch editing, and an equalizer |
+| [v0.1.0](#v010) | First release, as Tremors Music: native desktop playback, local library, playlists, and lyrics |
+
+---
+
+# v0.3.0
+
+Tremors Music is now **Mixdio**. It is still free and still makes no network requests. Nearly everything else has been rebuilt since v0.1.0.
+
+## Coming from Tremors Music
+
+Your library comes along. Install Mixdio and open it once: folders, playlists, favorites, play counts, settings, and the queue are there. The Windows installer finds the earlier app and offers to replace it. The old library is copied rather than moved, so nothing is lost if you go back.
+
+## Highlights
+
+- **Views for every page.** Covers in three sizes, a list, or a compact list, sorted by up to 17 properties, with the columns you choose. Each page remembers its view.
+- **Word by word lyrics**, also in fullscreen beside the artwork. Click a line to jump to it, or time your own in the editor.
+- **Playlist covers** built from one to nine of the albums inside, generated in one of twelve styles, or your own picture. Albums without artwork get a generated one too.
+- **Search with rules**, such as `genre:soul year>=2020`. Save them as a smart mix that keeps updating.
+- **Listening history** with top tracks, artists, and albums for a week, a month, a year, or all time.
+- **Batch editing** of tags, covers, and loudness, while the music goes on.
+
+## Sound
+
+- Plays FLAC, ALAC, WAV, AIFF, CAF, DSD, WavPack, Monkey’s Audio, Opus, Ogg Vorbis, MP3, AAC, MKA, WebM, and CUE sheets.
+- Gapless albums, and crossfade between other tracks.
+- An equalizer with ten bands or parametric filters, with import of AutoEq presets, and crossfeed for headphones.
+- Exclusive output on Windows, at the sample rate of each file. The signal path shows what happens to the sound.
+- Even loudness with ReplayGain, read from your tags or measured by Mixdio.
+
+## On your desktop
+
+- A mini player, media keys, a sleep timer, and playback that goes on after the window closes, if you like.
+- Open files, folders, and playlists from your file manager, or drop them on the window.
+- Everything works by keyboard. Press **F1** for the list.
+- Quick with large collections. In our tests, a search through 10,000 tracks took 14 ms at most.
+
+## Downloads
+
+| File | For |
+| --- | --- |
+| `windows-x64-setup.exe` | Windows 10 version 1903 or newer, and Windows 11. Installs for your account, without an administrator |
+| `windows-x64-portable.zip` | The same without installing. Extract it and run `mixdio.exe` |
+| `linux-x64.deb` | Ubuntu 24.04, Debian 13, and newer |
+| `linux-x64.tar.gz` | Other systems with glibc 2.39 or newer. Run `./install.sh`, or `./mixdio` to try it |
+| Source code | [On GitHub](https://github.com/qtremors/mixdio/tree/v0.3.0), under the tag of the version |
+
+Each file has a `.sha256` checksum. The Windows files are not signed, so Windows may say that it does not know this app: choose **More info**, then **Run anyway**.
+
+## Good to know
+
+- This release was tested on Linux and, for Windows, in a compatibility layer. If something is wrong on your computer, [tell us](https://github.com/qtremors/mixdio/issues); **Settings → About** copies the details that help.
+- WMA files and protected music from stores cannot be played.
+- Everything that changed, version by version, is in the [changelog](CHANGELOG.md). How your data is kept is in the [privacy policy](PRIVACY.md).
 
 ---
 
@@ -53,6 +106,6 @@ Tremors Music v0.1.0 is the first release of the native Rust and GPUI applicatio
 
 ## Getting Started and Support
 
-See the [README](README.md#getting-started) to add your music and learn the controls. Download available packages from [GitHub Releases](https://github.com/qtremors/tremors-music/releases), and report problems through [GitHub Issues](https://github.com/qtremors/tremors-music/issues).
+See the [README](README.md#getting-started) to add your music and learn the controls. Download available packages from [GitHub Releases](https://github.com/qtremors/mixdio/releases), and report problems through [GitHub Issues](https://github.com/qtremors/mixdio/issues).
 
 Read the [privacy policy](PRIVACY.md) for local storage and reset behavior, the [developer guide](DEVELOPMENT.md) for builds and verification, and [TASKS.md](TASKS.md) for open findings and remaining platform checks. Version-specific development history is recorded in [CHANGELOG.md](CHANGELOG.md).

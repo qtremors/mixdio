@@ -8,11 +8,7 @@
 //! inside it along.
 
 use super::*;
-use std::{collections::HashMap, ops::Range, time::Instant};
-
-/// Longer than a page takes to fade in. Regions keep the opacity they were drawn with, so rows
-/// must not be reused before the fade is over.
-const ENTER: Duration = Duration::from_millis(260);
+use std::{collections::HashMap, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Region {
@@ -55,9 +51,18 @@ impl Render for Panel {
     }
 }
 
-/// One entry of the current list.
+/// Which part of a page a cell shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Spot {
+    /// An entry of the current list.
+    Entry(usize),
+    /// A card on a shelf of Home, by the number of the shelf and its own.
+    Shelf(usize, usize),
+}
+
+/// One entry of the current list, or one card on Home.
 struct Cell {
-    index: usize,
+    spot: Spot,
     /// Width of a cover, or nothing for a table row.
     width: Option<f32>,
     app: WeakEntity<MusicApp>,
@@ -67,11 +72,14 @@ struct Cell {
 impl Render for Cell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         covers::begin_frame(cx.entity_id(), cx);
-        let (index, width) = (self.index, self.width);
+        let (spot, width) = (self.spot, self.width);
         self.app
-            .update(cx, |app, cx| match width {
-                Some(width) => app.render_card(index, width, window, cx),
-                None => app.render_row(index, window, cx),
+            .update(cx, |app, cx| match (spot, width) {
+                (Spot::Entry(index), Some(width)) => app.render_card(index, width, window, cx),
+                (Spot::Entry(index), None) => app.render_row(index, window, cx),
+                (Spot::Shelf(shelf, item), width) => {
+                    app.render_shelf_card(shelf, item, width.unwrap_or_default(), window, cx)
+                }
             })
             .unwrap_or_else(|_| div().into_any_element())
     }
@@ -80,9 +88,8 @@ impl Render for Cell {
 /// Regions for the entries on screen, kept while they stay there.
 #[derive(Default)]
 pub(super) struct Cells {
-    cells: HashMap<usize, Entity<Cell>>,
+    cells: HashMap<Spot, Entity<Cell>>,
     page: usize,
-    since: Option<Instant>,
 }
 
 /// Show a region, reusing its last frame when nothing in it changed. Reused frames are missing
@@ -150,7 +157,7 @@ impl MusicApp {
         panels.hide(&all, cx);
         self.clear_cells(cx);
         covers::end_frames(cx.entity_id(), cx);
-        covers::release_idle(window, cx);
+        covers::release_idle(window, self.mini.as_ref().map(|mini| mini.window), cx);
         // The last frame still refers to that artwork, so it must not be shown again.
         cx.notify();
     }
@@ -181,33 +188,34 @@ impl MusicApp {
         self.signal.raise();
     }
 
-    /// Whether the current page is a list whose entries are regions of their own.
+    /// Whether what the current page lists is made of regions of their own.
     pub(in crate::ui) fn page_has_cells(&self) -> bool {
-        self.page != Page::Lyrics && self.view_kind().is_some() && !self.listed().is_empty()
+        let shelves = self.page == Page::Home && !self.snapshot.songs.is_empty();
+        shelves
+            || self.page != Page::Lyrics && self.view_kind().is_some() && !self.listed().is_empty()
     }
 
-    /// An entry of the current list as its own region.
+    /// A part of the page as its own region.
     pub(in crate::ui) fn cell(
         &mut self,
-        index: usize,
+        spot: Spot,
         width: Option<f32>,
         height: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.cells.page != self.page_revision || self.cells.since.is_none() {
+        if self.cells.page != self.page_revision {
             self.clear_cells(cx);
             self.cells.page = self.page_revision;
-            self.cells.since = Some(Instant::now());
         }
         let app = cx.entity();
         let cell = self
             .cells
             .cells
-            .entry(index)
+            .entry(spot)
             .or_insert_with(|| {
                 cx.new(|cx| Cell {
-                    index,
+                    spot,
                     width,
                     app: app.downgrade(),
                     _subscription: cx.observe(&app, |_, _, cx| cx.notify()),
@@ -225,16 +233,7 @@ impl MusicApp {
             Some(width) => style.w(px(width)),
             None => style.w_full(),
         };
-        let entering = !self.preferences.reduce_motion
-            && self
-                .cells
-                .since
-                .is_some_and(|since| since.elapsed() < ENTER);
-        if entering {
-            show_anew(&cell, style)
-        } else {
-            show(&cell, style, window)
-        }
+        show(&cell, style, window)
     }
 
     /// Forget entries that scrolled away. The first one stays, because lists measure it.
@@ -242,9 +241,16 @@ impl MusicApp {
         if shown.len() < 2 {
             return;
         }
+        self.keep_cells_if(
+            |spot| matches!(spot, Spot::Entry(index) if index == 0 || shown.contains(&index)),
+            cx,
+        );
+    }
+
+    pub(in crate::ui) fn keep_cells_if(&mut self, shown: impl Fn(Spot) -> bool, cx: &mut App) {
         let mut scrolled_away = false;
-        self.cells.cells.retain(|index, cell| {
-            let keep = *index == 0 || shown.contains(index);
+        self.cells.cells.retain(|spot, cell| {
+            let keep = shown(*spot);
             if !keep {
                 covers::end_frames(cell.entity_id(), cx);
                 scrolled_away = true;

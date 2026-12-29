@@ -29,8 +29,6 @@ impl MusicApp {
         );
         let recover = |id: &'static str, label: String, recovery: Recovery, cx: &mut Context<_>| {
             Button::new(id)
-                .rounded_full()
-                .px_5()
                 .label(label)
                 .on_click(cx.listener(move |this: &mut Self, _, _, cx| {
                     this.library_failed = None;

@@ -24,11 +24,16 @@ impl Worker {
     }
 
     fn discard_files(&mut self, songs: &[i64]) -> Result<Event> {
+        if self.shutdown_pending() {
+            return Ok(Tally::new(Task::Discarding, 0).finish(true));
+        }
         self.cancel.store(false, Ordering::Relaxed);
         let mut tally = Tally::new(Task::Discarding, songs.len());
         let mut gone = Vec::new();
+        let mut stopped = false;
         for id in songs {
-            if self.cancel.load(Ordering::Relaxed) {
+            if self.cancel.load(Ordering::Relaxed) || self.shutdown_pending() {
+                stopped = true;
                 break;
             }
             if let Some(song) = self.library.get_song(*id)? {
@@ -44,9 +49,10 @@ impl Worker {
                 }
             }
             tally.done += 1;
+            self.serve_meanwhile();
         }
         self.library.forget(&gone)?;
-        Ok(tally.finish(self.cancel.load(Ordering::Relaxed)))
+        Ok(tally.finish(stopped || self.cancel.load(Ordering::Relaxed)))
     }
 
     fn discard_file(&self, song: &Song) -> Result<()> {

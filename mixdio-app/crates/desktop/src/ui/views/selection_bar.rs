@@ -4,7 +4,7 @@
 //! What can be done with the selected entries, above the dock.
 
 use super::{
-    controls::{dots_button, round_button},
+    controls::{dots_control, round_button},
     *,
 };
 use mixdio_core::checkup::Issue;
@@ -29,7 +29,8 @@ impl MusicApp {
             .occlude()
             .h(px(44.))
             .pl_4()
-            .pr_2()
+            // As much room as above and below the last button.
+            .pr(px(3.))
             .rounded_full()
             .bg(palette.card_high)
             .border_1()
@@ -38,11 +39,15 @@ impl MusicApp {
             .items_center()
             .gap_1()
             .child(
+                // Wide enough for any number, so that the buttons stay where they are.
                 div()
-                    .mr_2()
+                    .w(px(116.))
                     .text_sm()
                     .font_weight(FontWeight::BOLD)
-                    .child(format!("{} selected", self.selection.len())),
+                    .child(format!(
+                        "{} selected",
+                        mixdio_core::model::grouped(self.selection.len())
+                    )),
             )
             .child(button(
                 "selected-play",
@@ -95,23 +100,24 @@ impl MusicApp {
                 Act::Discard,
             ));
         }
-        bar.child(
-            dots_button(
+        bar.child(if nothing {
+            div()
+                .size(px(crate::ui::button::CONTROL))
+                .into_any_element()
+        } else {
+            dots_control(
                 "selected-more",
-                "More actions",
                 MenuOf::Selection,
                 Anchor::BottomRight,
                 self,
                 cx,
             )
-            .when(nothing, |button| button.invisible()),
-        )
+            .into_any_element()
+        })
         .child(div().w(px(1.)).h(px(18.)).mx_1().bg(palette.hairline))
         .child(
             Button::new("select-all")
                 .ghost()
-                .small()
-                .rounded_full()
                 .label("All")
                 .accessibility_label("Select all")
                 .tooltip("Select all · Ctrl+A")

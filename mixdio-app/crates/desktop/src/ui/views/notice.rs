@@ -1,22 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 
-//! What the app has to say: progress, results, and errors, above the dock.
+//! What the app has to say: results and errors, above the dock.
 
 use super::*;
 
 impl MusicApp {
-    /// Progress, results, and errors float above the dock instead of moving the page.
+    /// Running work, results, and errors float above the dock instead of moving the page.
     pub(super) fn render_notice(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let busy = self.scanning || self.file_work.is_some();
         let worth_showing = !self.status.is_empty()
             && self.status != "Your library is ready."
             && self.status != "Add a music folder to get started.";
-        let notice = busy || self.warnings.unread() > 0 || worth_showing;
+        let notice = self.warnings.unread() > 0 || worth_showing;
         let warnings = self.warnings.unread();
         let choosing = self.selection_bar_shown();
         let reduced = self.preferences.reduce_motion;
@@ -24,10 +23,16 @@ impl MusicApp {
         if notice {
             self.notice_text.clone_from(&self.status);
         }
-        if !notice && shown == 0. && !choosing {
+        let work = self.render_work(cx);
+        if !notice && shown == 0. && !choosing && work.is_none() {
             return None;
         }
         let palette = self.studio_palette();
+        // In the middle of the dock, wherever that is while the side panel opens.
+        let open = self
+            .drawer_motion
+            .follow(self.right_drawer.is_some(), reduced, window);
+        let (right, width) = self.dock_between(open, window);
         let bar = choosing.then(|| {
             let bar = self.render_selection_bar(cx);
             motion::enter(div().child(bar), "selection-bar-enter", reduced)
@@ -41,9 +46,8 @@ impl MusicApp {
                 .max_w(px(620.))
                 .min_w_0()
                 .pl_4()
-                .pr_2()
+                .pr_1()
                 .py_1()
-                .min_h(px(40.))
                 .rounded_xl()
                 .bg(palette.card_high)
                 .border_1()
@@ -60,23 +64,15 @@ impl MusicApp {
                         .font_weight(FontWeight::MEDIUM)
                         .child(self.notice_text.clone()),
                 )
-                .when(busy, |d| {
-                    d.child(
-                        Button::new("status-cancel-scan")
-                            .ghost()
-                            .small()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, _| {
-                                this.library.cancel.store(true, Ordering::Relaxed)
-                            })),
-                    )
-                })
                 .when(warnings > 0, |d| {
                     d.child(
                         Button::new("show-warnings")
                             .ghost()
-                            .small()
-                            .label(count_label(warnings, "warning"))
+                            .label(if self.notice_text.contains("warning") {
+                                "Show".into()
+                            } else {
+                                count_label(warnings, "warning")
+                            })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.warnings.read();
                                 this.navigate(Page::Folders, window, cx)
@@ -87,35 +83,31 @@ impl MusicApp {
                     d.child(
                         Button::new("undo-notice")
                             .ghost()
-                            .small()
                             .label("Undo")
                             .tooltip("Undo · Ctrl+Z")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.undo_last();
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.undo_last(window, cx);
                                 cx.notify();
                             })),
                     )
                 })
-                .when(!busy, |d| {
-                    d.child(
-                        Button::new("dismiss-status")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(IconName::X).size_3())
-                            .accessibility_label("Dismiss notice")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.status.clear();
-                                this.warnings.read();
-                                cx.notify();
-                            })),
-                    )
-                })
+                .child(
+                    Button::new("dismiss-status")
+                        .ghost()
+                        .icon(Icon::new(IconName::X))
+                        .accessibility_label("Dismiss notice")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.status.clear();
+                            this.warnings.read();
+                            cx.notify();
+                        })),
+                )
         });
         Some(
             div()
                 .absolute()
-                .left_0()
-                .right_0()
+                .right(px(right))
+                .w(px(width))
                 .bottom(px(columns::DOCK_SPACE))
                 .px_4()
                 .flex()
@@ -124,6 +116,8 @@ impl MusicApp {
                 .gap_2()
                 .children(notice)
                 .children(bar)
+                // Last, so that nothing that comes and goes above can move it.
+                .children(work)
                 .into_any_element(),
         )
     }

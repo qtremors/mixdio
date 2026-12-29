@@ -5,6 +5,8 @@
 
 use super::{Event, Outcome};
 use crate::{
+    collage::Collage,
+    drawing::Drawing,
     file_io::explained,
     library::Library,
     lyrics::file as lyrics,
@@ -35,9 +37,13 @@ pub(super) fn save_lyrics(
 ) -> Result<Outcome> {
     let song = song(library, document.song_id)?;
     ensure!(
-        lyrics::EXTENSIONS
-            .iter()
-            .any(|extension| song.path.with_extension(extension) == document.path),
+        !song.is_cue_track() && crate::cue::split_virtual_track_path(&song.path).is_none(),
+        "Tracks of a CUE sheet share one file, so separate lyric files are not supported for them"
+    );
+    ensure!(
+        lyrics::EXTENSIONS.iter().any(|extension| {
+            crate::settings::paths_equal(&song.path.with_extension(extension), &document.path)
+        }),
         "Track changed location; reopen the lyric editor."
     );
     lyrics::save(document)?;
@@ -53,6 +59,10 @@ pub(super) fn save_lyrics(
 
 pub(super) fn read_tags(id: i64, library: &Library, paths: &AppPaths) -> Result<Outcome> {
     let song = song(library, id)?;
+    ensure!(
+        !song.is_cue_track() && crate::cue::split_virtual_track_path(&song.path).is_none(),
+        "Tracks of a CUE sheet are edited in the sheet"
+    );
     let document = explained(&song.path, metadata::read(id, &song.path, &paths.covers))?;
     Ok(Outcome::answer(Event::MetadataLoaded(Box::new(document))))
 }
@@ -64,10 +74,13 @@ pub(super) fn save_tags(
     holder: &Holder,
 ) -> Result<Outcome> {
     let path = &document.path;
+    let song = song(library, document.song_id)?;
     ensure!(
-        library
-            .get_song(document.song_id)?
-            .is_some_and(|song| song.path == *path),
+        !song.is_cue_track() && crate::cue::split_virtual_track_path(&song.path).is_none(),
+        "Tracks of a CUE sheet are edited in the sheet"
+    );
+    ensure!(
+        crate::settings::paths_equal(&song.path, path),
         "Track changed location or left the library. Reopen the editor."
     );
     explained(path, metadata::save(document, holder))?;
@@ -90,11 +103,17 @@ pub(super) fn set_artwork(
     paths: &AppPaths,
 ) -> Result<Outcome> {
     let cover = path
-        .map(|path| metadata::cache_artwork_file(path, &paths.covers))
+        .map(|path| {
+            if Drawing::from_path(path).is_some() || Collage::from_path(path).is_some() {
+                Ok(path.to_owned())
+            } else {
+                metadata::cache_artwork_file(path, &paths.covers)
+            }
+        })
         .transpose()?;
     library.set_artwork(key, cover.as_deref())?;
     Ok(Outcome::changed(Event::OperationFinished {
-        message: "Artwork updated.".into(),
+        message: "Cover updated.".into(),
         warnings: Vec::new(),
     }))
 }

@@ -95,7 +95,7 @@ impl BatchEdit {
             "The music file is read-only"
         );
         let stamp = fingerprint(path);
-        let file = lofty::read_from_path(path)?;
+        let file = open(path)?;
         let mut tag = editing_tag(&file);
         let tag_type = tag.tag_type();
         for (key, value) in &self.values {

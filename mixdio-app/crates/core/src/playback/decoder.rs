@@ -116,8 +116,26 @@ fn ext_lower(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+pub(super) const MIN_SAMPLE_RATE: u32 = 4_000;
+pub(super) const MAX_SAMPLE_RATE: u32 = 1_536_000;
+pub(super) const MAX_CHANNELS: u16 = 16;
+
+pub(super) fn validate_stream_params(sample_rate: u32, channels: u16) -> Result<()> {
+    if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&sample_rate) {
+        bail!("Unsupported sample rate {sample_rate} Hz");
+    }
+    if channels == 0 || channels > MAX_CHANNELS {
+        bail!("Unsupported channel count {channels}");
+    }
+    Ok(())
+}
+
 /// Probe technical audio properties of any supported file without decoding the entire file.
 pub fn probe_audio_info(path: &Path) -> Result<AudioStreamInfo> {
+    safely(|| probe_audio_info_of(path))
+}
+
+fn probe_audio_info_of(path: &Path) -> Result<AudioStreamInfo> {
     let ext = ext_lower(path);
     if matches!(ext.as_str(), "dsf" | "dff") {
         let info = probe_dsd(path)?;
@@ -143,11 +161,8 @@ pub fn probe_audio_info(path: &Path) -> Result<AudioStreamInfo> {
         let ape = ApeDecoder::new(BufReader::new(file))
             .map_err(|e| anyhow!("Cannot read APE {}: {e}", path.display()))?;
         let info = ape.info();
-        let duration = if info.sample_rate > 0 {
-            Some(info.total_samples as f64 / info.sample_rate as f64)
-        } else {
-            None
-        };
+        validate_stream_params(info.sample_rate, info.channels)?;
+        let duration = Some(info.total_samples as f64 / info.sample_rate as f64);
         let bitrate = duration
             .filter(|d| *d > 0.0)
             .map(|d| ((file_size as f64 * 8.0) / (d * 1000.0)) as u32);
@@ -284,7 +299,9 @@ impl UniversalDecoder {
         }
         self.info
             .duration_secs
-            .map(|d| Duration::from_secs_f64(d.max(0.0)).saturating_sub(self.segment_start))
+            .filter(|d| d.is_finite())
+            .and_then(|d| Duration::try_from_secs_f64(d.max(0.0)).ok())
+            .map(|d| d.saturating_sub(self.segment_start))
     }
 
     pub fn seek(&mut self, relative: Duration) -> Result<()> {
@@ -302,7 +319,8 @@ impl UniversalDecoder {
 
     pub fn position(&self) -> Duration {
         let frames = self.emitted_samples / u64::from(self.channels());
-        Duration::from_secs_f64(frames as f64 / f64::from(self.sample_rate()))
+        Duration::try_from_secs_f64(frames as f64 / f64::from(self.sample_rate()))
+            .unwrap_or(Duration::MAX)
     }
 
     /// Up to `limit` interleaved samples straight from the decoder, or none at the end.

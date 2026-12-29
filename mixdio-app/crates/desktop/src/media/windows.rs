@@ -20,7 +20,7 @@ pub struct Controls {
     controls: MediaControls,
     has_track: bool,
     /// The state and whole second last published.
-    published: Option<(bool, bool, u64)>,
+    published: Option<(bool, bool, bool, u64)>,
 }
 
 fn event(event: MediaControlEvent) -> Option<Event> {
@@ -92,7 +92,12 @@ impl Controls {
     /// Publish the state if it differs from what the desktop shows. Safe to call often.
     pub fn set_playback(&mut self, playback: Playback) {
         let position = playback.position.max(0.);
-        let state = Some((self.has_track, playback.playing, position as u64));
+        let state = Some((
+            self.has_track,
+            playback.stopped,
+            playback.playing,
+            position as u64,
+        ));
         if self.published == state {
             return;
         }
@@ -100,13 +105,16 @@ impl Controls {
         let progress = Duration::try_from_secs_f64(position)
             .ok()
             .map(MediaPosition);
-        if let Err(error) = self.controls.set_playback(if !self.has_track {
-            MediaPlayback::Stopped
-        } else if playback.playing {
-            MediaPlayback::Playing { progress }
-        } else {
-            MediaPlayback::Paused { progress }
-        }) {
+        if let Err(error) = self
+            .controls
+            .set_playback(if !self.has_track || playback.stopped {
+                MediaPlayback::Stopped
+            } else if playback.playing {
+                MediaPlayback::Playing { progress }
+            } else {
+                MediaPlayback::Paused { progress }
+            })
+        {
             log::warn!("Could not update desktop media playback state: {error:?}");
         }
     }

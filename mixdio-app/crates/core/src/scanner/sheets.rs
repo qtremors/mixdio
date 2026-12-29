@@ -22,6 +22,7 @@ pub(super) struct SheetTracks {
     pub audio: Vec<PathBuf>,
     /// How many of them the library has as they are.
     pub unchanged: usize,
+    pub warnings: Vec<String>,
 }
 
 /// The tracks of one CUE sheet, without comparing them to the library.
@@ -35,7 +36,7 @@ pub(super) fn read(
     existing: &HashMap<&Path, &Song>,
     surroundings: &Surroundings,
 ) -> Result<SheetTracks> {
-    let sheet = cue::parse_cue_file(path)?;
+    let (sheet, warnings) = cue::parse_cue_file_with_warnings(path)?;
     let (file_size, sheet_time, _) = super::fingerprint(path);
     let folder_art_stamp = surroundings.art_stamp(path);
 
@@ -88,6 +89,7 @@ pub(super) fn read(
         songs,
         audio,
         unchanged,
+        warnings,
     })
 }
 

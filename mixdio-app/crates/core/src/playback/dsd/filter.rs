@@ -20,14 +20,23 @@ pub(super) struct Filter {
 
 impl Filter {
     pub fn new(dsd_rate: u32, pcm_rate: u32, lsb_first: bool) -> Self {
-        let (dsd_rate, pcm_rate) = (f64::from(dsd_rate), f64::from(pcm_rate));
+        const MIN_BYTES: usize = 2;
+        const MAX_BYTES: usize = 1024;
+        let (dsd_rate, pcm_rate) = (f64::from(dsd_rate.max(1)), f64::from(pcm_rate.max(1)));
         // The window needs this many bits to fall from what is kept to what is removed.
-        let fall = (pcm_rate - 2. * AUDIBLE) / dsd_rate;
+        let fall = ((pcm_rate - 2. * AUDIBLE) / dsd_rate).max(1e-6);
         // An even number of bytes puts the middle between two of them.
-        let bytes = ((8. / fall / 8.).ceil() as usize).next_multiple_of(2);
+        let raw_bytes = (8. / fall / 8.).ceil();
+        let bytes = if raw_bytes.is_finite() {
+            (raw_bytes as usize)
+                .clamp(MIN_BYTES, MAX_BYTES)
+                .next_multiple_of(2)
+        } else {
+            MAX_BYTES
+        };
         let taps = bytes * 8;
         let middle = (taps as f64 - 1.) / 2.;
-        let cutoff = pcm_rate / 2. / dsd_rate;
+        let cutoff = (pcm_rate / 2. / dsd_rate).clamp(1e-6, 0.495);
         let mut weights: Vec<f64> = (0..taps)
             .map(|tap| {
                 // Never zero, because the middle lies between two taps.
@@ -39,7 +48,12 @@ impl Filter {
                 (TAU * cutoff * away).sin() / (PI * away) * window
             })
             .collect();
-        let scale = GAIN / weights.iter().sum::<f64>();
+        let weight_sum = weights.iter().sum::<f64>();
+        let scale = if weight_sum.is_finite() && weight_sum.abs() > 1e-12 {
+            GAIN / weight_sum
+        } else {
+            0.
+        };
         weights.iter_mut().for_each(|weight| *weight *= scale);
         let parts = weights
             .chunks(8)

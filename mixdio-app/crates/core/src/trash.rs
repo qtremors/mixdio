@@ -33,6 +33,26 @@ pub(crate) fn discard(file: &Path) -> Result<()> {
     system::discard(file)
 }
 
+/// Whether a directory name belongs to an operating system trash or recycle bin.
+pub(crate) fn is_trash_dir_name(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    name == ".Trash"
+        || name.starts_with(".Trash-")
+        || name == ".Trashes"
+        || name.eq_ignore_ascii_case("$RECYCLE.BIN")
+        || name.eq_ignore_ascii_case("System Volume Information")
+}
+
+/// Whether any path component is an operating system trash or recycle directory.
+pub(crate) fn is_inside_trash(path: &Path) -> bool {
+    path.components().any(|component| match component {
+        std::path::Component::Normal(name) => is_trash_dir_name(name),
+        _ => false,
+    })
+}
+
 /// Lyrics that belong to this music file alone.
 pub(crate) fn lyrics_of(music: &Path) -> Vec<PathBuf> {
     let (Some(folder), Some(name)) = (music.parent(), music.file_name()) else {

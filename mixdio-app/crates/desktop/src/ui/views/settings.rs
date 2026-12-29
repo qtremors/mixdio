@@ -3,6 +3,7 @@
 
 //! Settings, one tab for each subject.
 
+mod about;
 mod appearance;
 mod audio_output;
 mod backup;
@@ -21,7 +22,6 @@ pub(super) use shortcuts::shortcut_list;
 
 impl MusicApp {
     pub(in crate::ui) fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let palette = self.studio_palette();
         let tabs = SettingsTab::ALL;
         let strip = segments(
             "settings-tab",
@@ -32,7 +32,6 @@ impl MusicApp {
                 this.page_scroll.set_offset(point(px(0.), px(0.)));
                 this.refresh_page_facts();
             },
-            palette,
             cx,
         );
         let tabs = div()
@@ -50,6 +49,7 @@ impl MusicApp {
             SettingsTab::Library => self.render_settings_library(cx),
             SettingsTab::Appearance => self.render_settings_appearance(cx),
             SettingsTab::Backup => self.render_settings_backup(cx),
+            SettingsTab::About => self.render_settings_about(cx),
         };
 
         div()
@@ -66,22 +66,12 @@ impl MusicApp {
                         .flex()
                         .flex_col()
                         .gap_5()
-                        .child(motion::enter(
+                        .child(motion::unveil(
                             div().child(body),
                             ("settings-enter", self.settings_tab as usize),
+                            cx.theme().background,
                             self.preferences.reduce_motion,
-                        ))
-                        .child(
-                            div()
-                                .pt_2()
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .text_xs()
-                                .text_color(cx.theme().muted_foreground)
-                                .child(format!(
-                                    "Mixdio {} · Everything stays on this computer",
-                                    env!("CARGO_PKG_VERSION")
-                                )),
-                        ),
+                        )),
                 ),
                 &self.page_scroll,
             ))

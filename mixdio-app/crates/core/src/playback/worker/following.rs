@@ -4,9 +4,9 @@
 //! From one track to the next: without a gap, or with one fading into the other.
 
 use super::{
-    super::{AudioEvent, Track, output::OutputMode},
+    super::{AudioEvent, Track},
     Handover, Heard, LoadError, Player, safe_gain,
-    source::{BLOCK, Leaving, Source},
+    source::{BLOCK, Leaving, Source, scale_by_speed},
 };
 use std::time::Duration;
 
@@ -52,6 +52,8 @@ impl Player {
             track: next.track.clone(),
             duration: next.duration,
             seconds: 0.,
+            sample_rate: next.sample_rate,
+            channels: next.channels,
         });
         if let Some(out) = &self.output {
             out.ring.reset_clip_counter();
@@ -72,18 +74,19 @@ impl Player {
             }
             if !self.fade_to_next() && self.source.as_ref().is_some_and(|source| source.ended) {
                 self.leaving = None;
-                if !self.join_next() {
+                if !self.drain_tail_or_join(room) {
                     return;
                 }
+                continue;
             }
             let (Some(source), Some(out)) = (&mut self.source, &self.output) else {
                 return;
             };
             let channels = out.info.channels;
             source.read(channels, &mut self.raw, &mut self.block);
-            // Two tracks at once can be louder than either.
-            out.ring
-                .set_boosted(source.track.gain > 1. || self.leaving.is_some());
+            // Two tracks at once can be louder than either; tag these exact frames so the
+            // soft limiter activates and releases at the true audio boundary.
+            let boosted = source.track.gain > 1. || self.leaving.is_some();
             if let Some(leaving) = &mut self.leaving
                 && !leaving.mix(
                     &mut self.block,
@@ -94,7 +97,7 @@ impl Player {
             {
                 self.leaving = None;
             }
-            out.ring.push(&self.block);
+            out.ring.push_with_boost(&self.block, boosted);
         }
     }
 
@@ -111,11 +114,12 @@ impl Player {
             && !source.ended
             && self.handover.is_none()
             && self.leaving.is_none()
-            // An exclusive device plays one rate at a time.
-            && (self.mode != OutputMode::Exclusive
-                || next.decoder.sample_rate() == target.rate);
-        // A short track is not over before the one ahead of it.
-        let longest = next.duration.map_or(wanted, |all| wanted.min(all / 2));
+            // An exclusive device plays one format at a time.
+            && !self.needs_reopen_for(next.decoder.sample_rate(), next.decoder.channels());
+        // A short track is not over before the one ahead of it (scaled for playback speed).
+        let longest = next.duration.map_or(wanted, |all| {
+            wanted.min(scale_by_speed(all, self.speed) / 2)
+        });
         let Some(length) = source
             .left(self.speed)
             .filter(|left| suits && *left <= longest && !left.is_zero())
@@ -145,44 +149,65 @@ impl Player {
             frames,
             track: next.track.clone(),
             duration: next.duration,
+            sample_rate: next.decoder.sample_rate(),
+            channels: next.decoder.channels(),
         });
         self.source = Some(next);
     }
 
-    /// Let the following track join the buffer behind the end of this one.
-    fn join_next(&mut self) -> bool {
+    /// Drain any flushed resampler tail from the ended track without dropping samples, then let
+    /// the following track join the buffer behind it.
+    fn drain_tail_or_join(&mut self, room: usize) -> bool {
         let target = self.target();
+        let next_can_join = self.handover.is_none()
+            && self.prepared.as_ref().is_some_and(|next| {
+                // An exclusive device has to switch to the format of the next track first.
+                !self.needs_reopen_for(next.decoder.sample_rate(), next.decoder.channels())
+            });
+        let next_rate = next_can_join
+            .then(|| {
+                self.prepared
+                    .as_ref()
+                    .map(|next| next.decoder.sample_rate())
+            })
+            .flatten();
         let (Some(source), Some(out)) = (&mut self.source, &self.output) else {
             return false;
         };
-        let rate = |next: &Source| next.decoder.sample_rate();
-        let joins = self.handover.is_none()
-            && self.prepared.as_ref().is_some_and(|next| {
-                // An exclusive device has to switch to the rate of the next track first.
-                self.mode != OutputMode::Exclusive || rate(next) == target.rate
-            });
-        let next = if joins { self.prepared.take() } else { None };
-        let Some(mut next) = next else {
-            source.flush(&mut self.block);
-            out.ring.push(&self.block);
+        if let Some(rate) = next_rate
+            && let Some(resampler) = source
+                .resampler
+                .take_if(|resampler| resampler.accepts(rate))
+        {
+            // One filter runs through both tracks, so there is no seam between them.
+            let frames = out.ring.waiting_frames() + resampler.waiting_frames();
+            let Some(mut next) = self.prepared.take() else {
+                return false;
+            };
+            next.resampler = Some(resampler);
+            self.follow_with(next, frames);
+            return true;
+        }
+
+        // Flush once and drain the tail in ring-sized chunks so upsampling / slow speed never
+        // truncates the end of a track.
+        source.finish_resampler();
+        if source.take_tail(room, &mut self.block) {
+            let boosted = source.track.gain > 1.;
+            out.ring.push_with_boost(&self.block, boosted);
+            return true;
+        }
+
+        if !next_can_join {
+            return false;
+        }
+        let frames = out.ring.waiting_frames();
+        let Some(mut next) = self.prepared.take() else {
             return false;
         };
-        let continued = source
-            .resampler
-            .take_if(|resampler| resampler.accepts(rate(&next)));
-        let mut frames = out.ring.waiting_frames();
-        if let Some(resampler) = continued {
-            // One filter runs through both tracks, so there is no seam between them.
-            frames += resampler.waiting_frames();
-            next.resampler = Some(resampler);
-        } else {
-            source.flush(&mut self.block);
-            out.ring.push(&self.block);
-            frames = out.ring.waiting_frames();
-            if let Err(error) = next.convert_for(target) {
-                self.fail(format!("Next track could not be played: {error:#}"), false);
-                return false;
-            }
+        if let Err(error) = next.convert_for(target) {
+            self.fail(format!("Next track could not be played: {error:#}"), false);
+            return false;
         }
         self.follow_with(next, frames);
         true
@@ -190,7 +215,10 @@ impl Player {
 
     /// End the track once all of it was heard.
     pub(super) fn conclude(&mut self) {
-        let drained = self.source.as_ref().is_some_and(|source| source.ended)
+        let drained = self
+            .source
+            .as_ref()
+            .is_some_and(|source| source.ended && !source.has_tail())
             && self
                 .output
                 .as_ref()
@@ -206,7 +234,7 @@ impl Player {
             });
             return;
         };
-        // The device has to change its rate between these tracks.
+        // The device has to change its format between these tracks.
         let (track, duration) = (next.track.clone(), next.duration);
         self.prepared = Some(next);
         match self.load(track.clone(), Duration::ZERO) {

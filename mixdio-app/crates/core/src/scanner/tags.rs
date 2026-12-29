@@ -5,6 +5,7 @@
 
 use super::{covers::cache_cover, surroundings::Surroundings};
 use crate::{
+    metadata,
     model::{Song, TrackDetails},
     picture,
     playback::{decoder, dsd},
@@ -21,11 +22,6 @@ use std::{
     io::Cursor,
     path::{Path, PathBuf},
 };
-
-/// Formats whose tags the tag library cannot read. They can still be played.
-const UNTAGGED: &[&str] = &[
-    "mka", "webm", "caf", "mp1", "mp2", "mpa", "m4b", "aifc", "oga",
-];
 
 /// Tags shown and searched as they are.
 const KEPT_TAGS: &[(&str, ItemKey)] = &[
@@ -72,15 +68,16 @@ fn read_song_in(path: &Path, covers: &Path, surroundings: &Surroundings) -> Resu
         .unwrap_or_default();
     let is_dsd = matches!(extension.as_str(), "dsf" | "dff");
     let dsd = is_dsd.then(|| dsd::probe_dsd(path)).transpose()?;
+    let sound = decoder::probe_audio_info(path).ok();
     let tagged = match &dsd {
         Some(info) => dsd::read_dsd_id3_bytes(path, info).and_then(|bytes| id3_file(&bytes)),
-        None => match lofty::read_from_path(path) {
+        None => match metadata::open(path) {
             Ok(tagged) => Some(tagged),
-            Err(_) if UNTAGGED.contains(&extension.as_str()) => None,
-            Err(error) => return Err(error).context("Could not read audio metadata"),
+            // Not every format has tags that can be read, and damaged tags do not stop the music.
+            Err(_) if sound.is_some() => None,
+            Err(error) => return Err(error).context("Could not read this file"),
         },
     };
-    let sound = decoder::probe_audio_info(path).ok();
     // A tag for DSD says nothing about the sound.
     let properties = tagged
         .as_ref()
@@ -233,7 +230,7 @@ fn folder_cover(path: &Path, covers: &Path, surroundings: &Surroundings) -> Opti
 
 /// The cover of an audio file that a CUE sheet refers to.
 pub(super) fn cover_of(path: &Path, covers: &Path, surroundings: &Surroundings) -> Option<PathBuf> {
-    lofty::read_from_path(path)
+    metadata::open(path)
         .ok()
         .as_ref()
         .and_then(preferred_tag)

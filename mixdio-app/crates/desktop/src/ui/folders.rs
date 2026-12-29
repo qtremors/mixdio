@@ -123,6 +123,7 @@ impl MusicApp {
             return;
         }
         self.library.cancel.store(false, Ordering::Relaxed);
+        self.scan_progress = Default::default();
         self.scanning = true;
         self.send_library(command);
     }

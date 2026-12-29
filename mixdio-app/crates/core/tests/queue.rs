@@ -145,3 +145,31 @@ fn tracks_dropped_into_the_queue_land_together_without_moving_the_current_one() 
         assert_eq!(ids(&q).last(), Some(&10));
     }
 }
+
+#[test]
+fn batch_play_all_next_and_insert_at_preserve_order_and_cursor() {
+    for shuffle in [false, true] {
+        let mut q = Queue::default();
+        q.replace((1..=6).map(song).collect(), 2);
+        q.set_shuffle(shuffle);
+        let current_before = q.current().unwrap().id;
+        let cursor_before = q.current_index().unwrap();
+        let before = ids(&q);
+        q.play_all_next(shared(&[100, 101, 102, 103]));
+        assert_eq!(q.current().unwrap().id, current_before);
+        assert_eq!(q.current_index(), Some(cursor_before));
+        let after = ids(&q);
+        assert_eq!(after[..=cursor_before], before[..=cursor_before]);
+        assert_eq!(
+            after[cursor_before + 1..cursor_before + 5],
+            [100, 101, 102, 103]
+        );
+        assert_eq!(after[cursor_before + 5..], before[cursor_before + 1..]);
+
+        // Inserting before the cursor shifts the cursor index while keeping the current track.
+        q.insert_at(0, shared(&[200, 201]));
+        assert_eq!(q.current().unwrap().id, current_before);
+        assert_eq!(q.current_index(), Some(cursor_before + 2));
+        assert_eq!(ids(&q)[..2], [200, 201]);
+    }
+}

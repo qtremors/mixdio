@@ -248,23 +248,55 @@ impl Queue {
 
     /// Queue tracks after the current one, keeping their order.
     pub fn play_all_next(&mut self, songs: Vec<Arc<Song>>) {
-        if self.cursor.is_none() {
-            for song in songs {
-                self.append(song);
-            }
-        } else {
-            for song in songs.into_iter().rev() {
-                self.play_next(song);
+        if songs.is_empty() {
+            return;
+        }
+        let count = songs.len();
+        let Some(cursor) = self.cursor else {
+            let base = self.tracks.len();
+            self.order.extend(base..base + count);
+            self.tracks.extend(songs);
+            return;
+        };
+        let source = self.order[cursor] + 1;
+        self.tracks.splice(source..source, songs);
+        for item in &mut self.order {
+            if *item >= source {
+                *item += count;
             }
         }
+        let target = cursor + 1;
+        self.order.splice(target..target, source..source + count);
     }
 
     /// Add tracks so that the first of them ends up at a position in the play order.
     pub fn insert_at(&mut self, index: usize, songs: Vec<Arc<Song>>) {
-        for (offset, song) in songs.into_iter().enumerate() {
-            self.append(song);
-            let last = self.len() - 1;
-            self.move_to(last, (index + offset).min(last));
+        if songs.is_empty() {
+            return;
+        }
+        let target = index.min(self.order.len());
+        let count = songs.len();
+        if !self.shuffle && self.order.iter().enumerate().all(|(i, v)| i == *v) {
+            self.tracks.splice(target..target, songs);
+            self.order = (0..self.tracks.len()).collect();
+            if let Some(cursor) = self.cursor.as_mut()
+                && *cursor >= target
+            {
+                *cursor += count;
+            }
+            return;
+        }
+        let base = self.tracks.len();
+        self.tracks.extend(songs);
+        self.order.splice(target..target, base..base + count);
+        if let Some(cursor) = self.cursor.as_mut()
+            && *cursor >= target
+        {
+            *cursor += count;
+        }
+        if !self.shuffle {
+            self.tracks = self.ordered();
+            self.order = (0..self.tracks.len()).collect();
         }
     }
 

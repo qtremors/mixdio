@@ -10,43 +10,44 @@ impl MusicApp {
         let mut dialog = Dialog::new();
         dialog = dialog
             .child(dialog_title("Sleep timer"))
-            .child(hint("Let your music wind down gently.", cx))
-            .child(
+            .child(dialog_text("Pause playback after a set time.", cx))
+            .child(dialog_option(
+                "Finish the current track after the timer",
                 Switch::new("timer-finish-track")
-                    .label("Finish the current track after the timer")
                     .checked(self.timer_finish_track)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.timer_finish_track = *checked;
                         cx.notify();
                     })),
-            )
-            .child(
+            ))
+            .child(dialog_option(
+                "Fade out over the final 10 seconds",
                 Switch::new("timer-fade")
-                    .label("Fade out over the final 10 seconds")
                     .checked(self.timer_fade)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.timer_fade = *checked;
                         cx.notify();
                     })),
-            );
-        let mut durations = div().flex().flex_wrap().gap_2();
-        for minutes in [5, 15, 30, 45, 60, 90] {
+            ));
+        let duration = |minutes: u64, cx: &mut Context<Self>| {
+            Button::new(("timer-minutes", minutes as usize))
+                .flex_1()
+                .label(format!("{minutes} min"))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.start_timer(minutes, window, cx)),
+                )
+        };
+        let mut durations = div().pt_1().flex().flex_col().gap_2();
+        for row in [[5, 15, 30], [45, 60, 90]] {
             durations = durations.child(
-                Button::new(("timer-minutes", minutes as usize))
-                    .small()
-                    .rounded_full()
-                    .px_3()
-                    .label(format!("{minutes} min"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start_timer(minutes, window, cx)
-                    })),
+                div()
+                    .flex()
+                    .gap_2()
+                    .children(row.map(|minutes| duration(minutes, cx))),
             );
         }
         durations = durations.child(
             Button::new("timer-track")
-                .small()
-                .rounded_full()
-                .px_3()
                 .label("End of this track")
                 .disabled(!(self.is_playing || self.loading))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -63,16 +64,13 @@ impl MusicApp {
                     .text_color(cx.theme().primary)
                     .child(format!("Active: {}", self.timer_label)),
             );
-            dialog = dialog.action(
-                Button::new("cancel-timer")
-                    .rounded_full()
-                    .label("Cancel timer")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.cancel_timer();
-                        this.close_overlay(window, cx);
-                        cx.notify();
-                    })),
-            );
+            dialog = dialog.action(Button::new("cancel-timer").label("Cancel timer").on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.cancel_timer();
+                    this.close_overlay(window, cx);
+                    cx.notify();
+                }),
+            ));
         }
         dialog
     }

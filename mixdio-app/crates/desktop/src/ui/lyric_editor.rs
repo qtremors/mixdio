@@ -114,8 +114,6 @@ impl MusicApp {
             .child(
                 Button::new("edit-local-lyrics")
                     .ghost()
-                    .small()
-                    .rounded_full()
                     .label("Edit lyrics")
                     .disabled(song_id.is_none())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -138,8 +136,6 @@ impl MusicApp {
                         .child(
                             Button::new("lyrics-earlier")
                                 .ghost()
-                                .small()
-                                .rounded_full()
                                 .label("−")
                                 .accessibility_label("Show lyrics 100 milliseconds earlier")
                                 .tooltip("Show lyrics 100 ms earlier")
@@ -150,8 +146,10 @@ impl MusicApp {
                         .child(
                             Button::new("lyrics-offset-reset")
                                 .ghost()
-                                .small()
-                                .rounded_full()
+                                .accessibility_label(format!(
+                                    "Reset lyric delay ({:+.1} seconds)",
+                                    self.lyric_offset()
+                                ))
                                 .child(
                                     div()
                                         .font_family(cx.theme().mono_font_family.clone())
@@ -171,8 +169,6 @@ impl MusicApp {
                         .child(
                             Button::new("lyrics-later")
                                 .ghost()
-                                .small()
-                                .rounded_full()
                                 .label("+")
                                 .accessibility_label("Show lyrics 100 milliseconds later")
                                 .tooltip("Show lyrics 100 ms later")
@@ -232,8 +228,6 @@ impl MusicApp {
                                 d.child(
                                     Button::new("retry-lyrics-load")
                                         .primary()
-                                        .rounded_full()
-                                        .small()
                                         .label("Retry")
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.lyric_error = None;
@@ -242,15 +236,9 @@ impl MusicApp {
                                         })),
                                 )
                             })
-                            .child(
-                                Button::new("lyrics-error-back")
-                                    .rounded_full()
-                                    .small()
-                                    .label("Back")
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| this.go_back(window, cx)),
-                                    ),
-                            ),
+                            .child(Button::new("lyrics-error-back").label("Back").on_click(
+                                cx.listener(|this, _, window, cx| this.go_back(window, cx)),
+                            )),
                     )
                     .into_any_element();
             }
@@ -262,12 +250,10 @@ impl MusicApp {
                 .into_any_element();
         };
         let count = editor.timed_lines;
-        let height = (f32::from(window.viewport_size().height) - 440.).clamp(200., 360.);
+        let height = (f32::from(window.viewport_size().height) - 440.).clamp(200., 420.);
         let save = Button::new("save-local-lyrics")
             .primary()
-            .small()
-            .rounded_full()
-            .px_4()
+            .w(px(132.))
             .label(if editor.saving {
                 "Saving…"
             } else {
@@ -277,21 +263,23 @@ impl MusicApp {
             .tooltip("Ctrl+S")
             .on_click(cx.listener(|this, _, _, cx| this.save_lyrics(cx)));
         let reopen = Button::new("revert-local-lyrics")
-            .small()
-            .rounded_full()
+            .w(px(92.))
             .label(if editor.dirty { "Revert" } else { "Reload" })
             .tooltip("Read the file again")
             .disabled(editor.saving)
             .on_click(cx.listener(|this, _, _, cx| this.revert_draft(cx)));
-        let actions = div()
+        let toolbar = div()
+            .px_8()
+            .pb_4()
             .flex()
             .flex_wrap()
-            .gap_2()
             .items_center()
+            .gap_2()
             .child(save)
             .child(reopen)
             .child(
                 div()
+                    .ml_1()
                     .px_3()
                     .py(px(2.))
                     .rounded_full()
@@ -305,7 +293,7 @@ impl MusicApp {
                         "Plain lyrics".into()
                     }),
             );
-        scrolled(page_area("lyric-editor")
+        let body = scrolled(page_area("lyric-editor")
             .child(
                 div()
                     .w_full()
@@ -331,13 +319,19 @@ impl MusicApp {
                             .text_color(cx.theme().muted_foreground)
                             .child("Plain text, LRC with or without word timing, or TTML. Saving changes only the lyric file."),
                     )
-                    .child(actions)
                     .child(
                         inputs::paragraph(&editor.input, height)
                             .aria_label("Local lyric text")
                             .disabled(editor.saving),
                     ),
-            ), &self.page_scroll)
+            ), &self.page_scroll);
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .child(body)
             .into_any_element()
     }
 }

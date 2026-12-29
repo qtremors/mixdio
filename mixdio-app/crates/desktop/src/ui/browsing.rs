@@ -125,17 +125,34 @@ pub(super) struct RowSummary {
     pub cover: Option<PathBuf>,
     /// Genre, year, and format of the first track.
     pub first: Option<(String, Option<u32>, String)>,
+    /// Whether every track has the cover, or the format, of the first one. The page of an album
+    /// says these once then, and not on every row.
+    pub one_cover: bool,
+    pub one_format: bool,
 }
 
 impl RowSummary {
     fn new(rows: &[Row]) -> Self {
-        let mut summary = Self::default();
+        let mut summary = Self {
+            one_cover: true,
+            one_format: true,
+            ..Self::default()
+        };
+        let mut first_cover = None;
         for row in rows {
             let Row::Song { song, .. } = row else {
                 continue;
             };
-            if summary.first.is_none() {
-                summary.first = Some((song.genre.clone(), song.year, song.format_badge()));
+            let format = song.format_badge();
+            match &summary.first {
+                None => {
+                    first_cover = Some(&song.cover);
+                    summary.first = Some((song.genre.clone(), song.year, format));
+                }
+                Some(first) => {
+                    summary.one_format &= first.2 == format;
+                    summary.one_cover &= first_cover == Some(&song.cover);
+                }
             }
             if summary.cover.is_none() {
                 summary.cover.clone_from(&song.cover);

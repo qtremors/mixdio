@@ -14,7 +14,13 @@ struct FileLogger(Mutex<File>);
 
 impl Log for FileLogger {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        metadata.level() <= log::Level::Info
+        // Parts made by others tell more than anyone wants to read, such as every message on the bus.
+        let most = if metadata.target().starts_with("mixdio") {
+            log::Level::Info
+        } else {
+            log::Level::Warn
+        };
+        metadata.level() <= most
     }
 
     fn log(&self, record: &Record<'_>) {

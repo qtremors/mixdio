@@ -28,25 +28,30 @@ impl MusicApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let findings = self.checkup.clone().unwrap_or_default();
-        let mut list = div().w_full().max_w(px(860.)).flex().flex_col().gap_3();
+        let mut area = page_area("checkup-content").flex().flex_col().gap_3();
+        let mut offset = 0usize;
         if self.checkup.is_some() && findings.iter().all(|finding| finding.tracks == 0) {
-            list = list.child(
+            area = area.child(
                 div()
-                    .py_4()
+                    .w_full()
+                    .max_w(px(860.))
+                    .pb_1()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Everything is tagged, numbered, and illustrated. Nothing to do."),
+                    .child("No problems found."),
             );
+            offset = 1;
         }
-        for finding in findings {
-            list = list.child(self.render_finding(&finding, window, cx));
+        for (index, finding) in findings.iter().enumerate() {
+            area = area.child(self.render_finding(finding, index + offset, window, cx));
         }
-        scrolled(page_area("checkup-content").child(list), &self.page_scroll).into_any_element()
+        scrolled(area, &self.page_scroll).into_any_element()
     }
 
     fn render_finding(
         &self,
         finding: &Finding,
+        body_index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -66,6 +71,8 @@ impl MusicApp {
         let label = format!("{}: {count}", issue.title());
         let row = div()
             .id(SharedString::from(format!("issue-{issue:?}")))
+            .w_full()
+            .max_w(px(860.))
             .p_4()
             .rounded_2xl()
             .bg(palette.card)
@@ -115,11 +122,12 @@ impl MusicApp {
                     .child(count),
             );
         if clean {
-            return row.into_any_element();
+            // Room for the arrow of the others, so that the numbers stay in one column.
+            return row.child(div().size_4()).into_any_element();
         }
         let focus = self.collection_focus(
             &format!("issue-{issue:?}"),
-            scrolling::FocusTarget::Body(0),
+            scrolling::FocusTarget::Body(body_index),
             window,
             cx,
         );
@@ -129,10 +137,12 @@ impl MusicApp {
             .role(gpui_kit::accesskit::Role::Button)
             .aria_label(label)
             .cursor_pointer()
-            .hover(|d| d.bg(palette.card_high))
-            .active(|d| d.bg(palette.pressed))
             .focus_visible(|d| d.border_color(cx.theme().primary))
-            .child(Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground))
+            .child(
+                Icon::new(IconName::ChevronRight)
+                    .size_4()
+                    .text_color(cx.theme().muted_foreground),
+            )
             .on_action(
                 cx.listener(move |this, _: &ActivateCollection, window, cx| {
                     this.navigate(Page::Issue(issue), window, cx)
@@ -143,6 +153,7 @@ impl MusicApp {
                     this.navigate(Page::Issue(issue), window, cx)
                 }),
             )
+            .map(|row| motion::lights(row, palette.lit_from(palette.card)))
             .into_any_element()
     }
 }

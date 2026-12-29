@@ -8,6 +8,7 @@
 mod calendar;
 mod tracker;
 
+use crate::drawing::Drawing;
 use crate::library::Library;
 use anyhow::Result;
 use calendar::{civil_from_days, day_name, month_name, month_start};
@@ -150,7 +151,9 @@ impl Total {
         self.plays += usize::from(heard.counted);
         self.seconds += heard.seconds;
         if self.cover.is_none() {
-            self.cover.clone_from(&heard.cover);
+            // An album without a picture shows the one drawn for it.
+            let drawn = || Drawing::for_album(&heard.album_artist, &heard.album).path();
+            self.cover = heard.cover.clone().or_else(|| Some(drawn()));
         }
         self.song_id = self.song_id.or(heard.song_id);
     }
@@ -186,9 +189,26 @@ fn rank<K>(
     ranked
 }
 
+/// Reasonable Unix timestamp bounds (1970-01-01 through 2100-12-31 UTC) so corrupted dates
+/// never produce SQLite NULL julian days or runaway calendar loops.
+pub(crate) const MIN_VALID_TIMESTAMP: i64 = 0;
+pub(crate) const MAX_VALID_TIMESTAMP: i64 = 4_133_980_799;
+const MIN_VALID_DAY: i64 = 0;
+const MAX_VALID_DAY: i64 = 47_846;
+
+pub(crate) fn is_valid_timestamp(timestamp: i64) -> bool {
+    (MIN_VALID_TIMESTAMP..=MAX_VALID_TIMESTAMP).contains(&timestamp)
+}
+
 impl Library {
     /// Remember a listen. Tags are saved with it so the history outlives removed files.
     pub fn add_listen(&mut self, listen: &Listen) -> Result<()> {
+        if !is_valid_timestamp(listen.started_at)
+            || !listen.seconds.is_finite()
+            || listen.seconds < 0.
+        {
+            return Ok(());
+        }
         self.connection.execute(
             "INSERT INTO listens(song_id,title,artist,album,album_artist,started_at,seconds,counted)
              SELECT id,title,artist,album,album_artist,?2,?3,?4 FROM songs WHERE id=?1",
@@ -212,57 +232,119 @@ impl Library {
 
     /// Summarize listening during a period ending at `now`, using local calendar days.
     pub fn listening_report(&self, period: Period, now: i64) -> Result<Report> {
+        let now = now.clamp(MIN_VALID_TIMESTAMP, MAX_VALID_TIMESTAMP);
         let today: i64 = self.connection.query_row(
             "SELECT CAST(julianday(date(?,'unixepoch','localtime'))-2440587.5 AS INTEGER)",
             [now],
             |row| row.get(0),
         )?;
+        let first_day: Option<i64> = self
+            .connection
+            .query_row(
+                "SELECT CAST(julianday(date(MIN(started_at),'unixepoch','localtime'))-2440587.5 AS INTEGER)
+                 FROM listens
+                 WHERE started_at BETWEEN ?1 AND ?2",
+                params![MIN_VALID_TIMESTAMP, now],
+                |row| row.get::<_, Option<i64>>(0),
+            )?
+            .filter(|day| (MIN_VALID_DAY..=MAX_VALID_DAY).contains(day));
+
+        let mut days_stmt = self.connection.prepare(
+            "SELECT DISTINCT CAST(julianday(date(started_at,'unixepoch','localtime'))-2440587.5 AS INTEGER)
+             FROM listens
+             WHERE counted != 0
+               AND started_at BETWEEN ?1 AND ?2
+               AND julianday(date(started_at,'unixepoch','localtime')) IS NOT NULL",
+        )?;
+        let counted_days: HashSet<i64> = days_stmt
+            .query_map(params![MIN_VALID_TIMESTAMP, now], |row| {
+                row.get::<_, Option<i64>>(0)
+            })?
+            .filter_map(|row| row.ok().flatten())
+            .filter(|day| (MIN_VALID_DAY..=MAX_VALID_DAY).contains(day))
+            .collect();
+
+        // Filter bounded periods in SQL (with a 2-day timezone margin) so 7-day / 30-day / 12-month
+        // reports do not scan and join the entire lifetime listening table.
+        let min_ts = match period.first_day(today) {
+            Some(start) => {
+                let length = (today - start + 1).max(1);
+                let window_start_day = start.saturating_sub(length).saturating_sub(2);
+                window_start_day
+                    .saturating_mul(86_400)
+                    .max(MIN_VALID_TIMESTAMP)
+            }
+            None => MIN_VALID_TIMESTAMP,
+        };
+
         let mut statement = self.connection.prepare(
             "SELECT CAST(julianday(date(l.started_at,'unixepoch','localtime'))-2440587.5 AS INTEGER),
                     CAST(strftime('%H',l.started_at,'unixepoch','localtime') AS INTEGER),
                     l.seconds,l.counted,s.id,
                     COALESCE(s.title,l.title),COALESCE(s.artist,l.artist),
                     COALESCE(s.album,l.album),COALESCE(s.album_artist,l.album_artist),s.cover
-             FROM listens l LEFT JOIN songs s ON s.id=l.song_id WHERE l.started_at<=?",
+             FROM listens l LEFT JOIN songs s ON s.id=l.song_id
+             WHERE l.started_at BETWEEN ?1 AND ?2
+               AND julianday(date(l.started_at,'unixepoch','localtime')) IS NOT NULL",
         )?;
-        let all = statement
-            .query_map([now], |row| {
-                Ok(Heard {
-                    day: row.get(0)?,
-                    hour: row.get::<_, i64>(1)?.clamp(0, 23) as usize,
-                    seconds: row.get(2)?,
-                    counted: row.get(3)?,
-                    song_id: row.get(4)?,
-                    title: row.get(5)?,
-                    artist: row.get(6)?,
-                    album: row.get(7)?,
-                    album_artist: row.get(8)?,
-                    cover: row
-                        .get::<_, Option<String>>(9)?
-                        .map(|path| crate::library::decode_path(&path)),
-                })
+        let window = statement
+            .query_map(params![min_ts, now], |row| {
+                let day: Option<i64> = row.get(0)?;
+                let hour: Option<i64> = row.get(1)?;
+                let seconds: f64 = row.get(2)?;
+                Ok(day.zip(hour).and_then(|(day, hour)| {
+                    if !(MIN_VALID_DAY..=MAX_VALID_DAY).contains(&day)
+                        || !seconds.is_finite()
+                        || seconds < 0.
+                    {
+                        return None;
+                    }
+                    Some(Heard {
+                        day,
+                        hour: hour.clamp(0, 23) as usize,
+                        seconds,
+                        counted: row.get(3).ok()?,
+                        song_id: row.get(4).ok()?,
+                        title: row.get(5).ok()?,
+                        artist: row.get(6).ok()?,
+                        album: row.get(7).ok()?,
+                        album_artist: row.get(8).ok()?,
+                        cover: row
+                            .get::<_, Option<String>>(9)
+                            .ok()?
+                            .map(|path| crate::library::decode_path(&path)),
+                    })
+                }))
             })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(summarize(&all, period, today))
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        Ok(summarize(&window, &counted_days, first_day, period, today))
     }
 }
 
-fn summarize(all: &[Heard], period: Period, today: i64) -> Report {
+fn summarize(
+    window: &[Heard],
+    counted_days: &HashSet<i64>,
+    first_day: Option<i64>,
+    period: Period,
+    today: i64,
+) -> Report {
     let mut report = Report {
         period,
         hours: vec![0.; 24],
         ..Default::default()
     };
-    let days: HashSet<i64> = all.iter().filter(|h| h.counted).map(|h| h.day).collect();
-    (report.streak, report.longest_streak) = streaks(&days, today);
-    let Some(first) = all.iter().map(|heard| heard.day).min() else {
+    (report.streak, report.longest_streak) = streaks(counted_days, today);
+    let Some(first) = first_day.or_else(|| window.iter().map(|heard| heard.day).min()) else {
         return report;
     };
     report.since = Some(day_name(first));
     let start = period.first_day(today).unwrap_or(first);
     if period != Period::AllTime {
         let length = today - start + 1;
-        let previous: f64 = all
+        let previous: f64 = window
             .iter()
             .filter(|heard| (start - length..start).contains(&heard.day))
             .map(|heard| heard.seconds)
@@ -275,7 +357,7 @@ fn summarize(all: &[Heard], period: Period, today: i64) -> Report {
     let mut albums: HashMap<(&str, &str), Total> = HashMap::new();
     // Artists are credited individually and matched without regard to case.
     let mut artists: HashMap<String, (String, Total)> = HashMap::new();
-    for heard in all.iter().filter(|heard| heard.day >= start) {
+    for heard in window.iter().filter(|heard| heard.day >= start) {
         report.seconds += heard.seconds;
         report.plays += usize::from(heard.counted);
         report.skips += usize::from(!heard.counted);
@@ -355,6 +437,8 @@ enum Unit {
 
 impl Buckets {
     fn new(period: Period, start: i64, today: i64) -> Self {
+        let today = today.clamp(MIN_VALID_DAY, MAX_VALID_DAY);
+        let start = start.clamp(MIN_VALID_DAY, today);
         let unit = match period {
             Period::Week | Period::Month => Unit::Day,
             Period::Year => Unit::Month,
@@ -365,22 +449,58 @@ impl Buckets {
             },
         };
         let mut bars = BTreeMap::new();
-        for day in start..=today {
-            bars.entry(unit.key(day)).or_insert_with(|| {
-                let (year, month, date) = civil_from_days(day);
-                let month = month_name(month);
-                let (label, name) = match unit {
-                    Unit::Day => (date.to_string(), day_name(day)),
-                    Unit::Month => (month.to_owned(), format!("{month} {year}")),
-                    Unit::Year => (year.to_string(), year.to_string()),
-                };
-                Bucket {
-                    label,
-                    name,
-                    seconds: 0.,
-                    plays: 0,
+        match unit {
+            Unit::Day => {
+                // Clamp day-level span defensively so no malformed range can iterate unboundedly.
+                let first = start.max(today - 365);
+                for day in first..=today {
+                    let (_, _, date) = civil_from_days(day);
+                    bars.insert(
+                        day,
+                        Bucket {
+                            label: date.to_string(),
+                            name: day_name(day),
+                            seconds: 0.,
+                            plays: 0,
+                        },
+                    );
                 }
-            });
+            }
+            Unit::Month => {
+                let (start_year, start_month, _) = civil_from_days(start);
+                let (end_year, end_month, _) = civil_from_days(today);
+                let first_key = start_year * 12 + start_month;
+                let last_key = end_year * 12 + end_month;
+                for key in first_key..=last_key {
+                    let year = (key - 1).div_euclid(12);
+                    let month = (key - 1).rem_euclid(12) + 1;
+                    let month_label = month_name(month);
+                    bars.insert(
+                        key,
+                        Bucket {
+                            label: month_label.to_owned(),
+                            name: format!("{month_label} {year}"),
+                            seconds: 0.,
+                            plays: 0,
+                        },
+                    );
+                }
+            }
+            Unit::Year => {
+                let (start_year, _, _) = civil_from_days(start);
+                let (end_year, _, _) = civil_from_days(today);
+                for year in start_year..=end_year {
+                    bars.insert(
+                        year,
+                        Bucket {
+                            label: year.to_string(),
+                            name: year.to_string(),
+                            seconds: 0.,
+                            plays: 0,
+                        },
+                    );
+                }
+            }
         }
         Self { unit, bars }
     }

@@ -197,6 +197,11 @@ impl MusicApp {
     }
 
     pub(super) fn save_batch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.scanning || self.file_work.is_some() {
+            self.status = "Wait for the current work on your files to finish.".into();
+            cx.notify();
+            return;
+        }
         let Some(editor) = &mut self.batch_editor else {
             return;
         };
@@ -215,6 +220,13 @@ impl MusicApp {
         }
         let songs = std::mem::take(&mut editor.songs);
         self.batch_editor = None;
+        self.library.cancel.store(false, Ordering::Relaxed);
+        self.file_work = Some(FileProgress {
+            task: Task::Tags,
+            done: 0,
+            total: songs.len(),
+            current: String::new(),
+        });
         self.status = format!("Saving tags to {}…", count_label(songs.len(), "file"));
         self.send_library(LibraryCommand::ApplyBatchMetadata(songs, patch));
         self.go_back(window, cx);
@@ -254,8 +266,6 @@ impl MusicApp {
                             .gap_2()
                             .child(
                                 Button::new("batch-cover")
-                                    .small()
-                                    .rounded_full()
                                     .label("Choose cover…")
                                     .disabled(self.picking_file)
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -267,8 +277,6 @@ impl MusicApp {
                                 d.child(
                                     Button::new("batch-cover-reset")
                                         .ghost()
-                                        .small()
-                                        .rounded_full()
                                         .label("Undo")
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             if let Some(editor) = &mut this.batch_editor {
@@ -294,7 +302,7 @@ impl MusicApp {
             .gap_1()
             .child(
                 div()
-                    .h(px(22.))
+                    .h(px(button::ENTRY))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -318,8 +326,10 @@ impl MusicApp {
                     .when(field.changed, |d| {
                         d.child(
                             Button::new(("batch-reset", index))
-                                .link()
-                                .xsmall()
+                                .ghost()
+                                .height(button::ENTRY)
+                                // Its text ends where the field does.
+                                .mr(px(-13.))
                                 .label("Undo")
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.reset_batch_field(index, window, cx)
@@ -349,12 +359,6 @@ impl MusicApp {
             .flex()
             .flex_col()
             .gap_1()
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::BOLD)
-                    .child(format!("Tags of {files}")),
-            )
             .child(div().text_xs().text_color(muted).child(
                 "Only fields you change are written. Emptying one removes that tag from every file. Separate several artists or genres with a semicolon.",
             ))
@@ -364,34 +368,42 @@ impl MusicApp {
                     count_label(editor.skipped, "CUE track")
                 )))
             });
-        let buttons = div()
+        let toolbar = div()
+            .px_8()
+            .pb_4()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_3()
+            .gap_2()
             .child(
                 Button::new("apply-batch-metadata")
                     .primary()
-                    .small()
-                    .rounded_full()
-                    .px_4()
                     .label(format!("Save to {files}"))
-                    .disabled(!editor.dirty() || editor.songs.is_empty() || problem.is_some())
+                    .disabled(
+                        !editor.dirty()
+                            || editor.songs.is_empty()
+                            || problem.is_some()
+                            || self.scanning
+                            || self.file_work.is_some(),
+                    )
+                    .tooltip("Ctrl+S")
                     .on_click(cx.listener(|this, _, window, cx| this.save_batch(window, cx))),
             )
             .child(
                 Button::new("cancel-batch-metadata")
-                    .ghost()
-                    .small()
-                    .rounded_full()
                     .label("Cancel")
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.batch_editor = None;
                         this.go_back(window, cx);
                     })),
             )
-            .children(
-                problem.map(|problem| div().text_xs().text_color(cx.theme().danger).child(problem)),
-            );
+            .children(problem.map(|problem| {
+                div()
+                    .pl_1()
+                    .text_xs()
+                    .text_color(cx.theme().danger)
+                    .child(problem)
+            }));
         let card = div()
             .w_full()
             .max_w(px(860.))
@@ -402,16 +414,29 @@ impl MusicApp {
             .border_color(palette.hairline)
             .flex()
             .flex_col()
-            .gap_5()
+            .gap_4()
             .child(intro)
             .child(cover)
-            .child(div().flex().flex_wrap().mx_neg_2().children(fields))
-            .child(buttons);
-        scrolled(
-            page_area("batch-metadata-scroll").child(card),
-            &self.page_scroll,
-        )
-        .into_any_element()
+            .child(
+                // The last row needs no room below it.
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .mx_neg_2()
+                    .mb_neg_4()
+                    .children(fields),
+            );
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .child(scrolled(
+                page_area("batch-metadata-scroll").child(card),
+                &self.page_scroll,
+            ))
+            .into_any_element()
     }
 }
 

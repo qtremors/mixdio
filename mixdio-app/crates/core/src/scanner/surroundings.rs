@@ -3,12 +3,12 @@
 
 //! The files beside a track that belong to it: a picture for its folder and its lyrics.
 
-use crate::picture;
+use crate::{picture, text::StableHasher};
 use std::{
     cmp::Reverse,
     collections::HashSet,
     ffi::OsString,
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
 };
 
@@ -102,7 +102,7 @@ impl Surroundings {
             return 0;
         };
         let (size, modified) = size_and_time(&art);
-        let mut hash = DefaultHasher::new();
+        let mut hash = StableHasher::new();
         art.hash(&mut hash);
         (size, modified).hash(&mut hash);
         hash.finish()
@@ -138,7 +138,7 @@ fn size_and_time(path: &Path) -> (u64, u64) {
 }
 
 fn lyrics_stamp(path: &Path, may_exist: impl Fn(&Path) -> bool) -> u64 {
-    let mut hash = DefaultHasher::new();
+    let mut hash = StableHasher::new();
     for extension in crate::lyrics::file::EXTENSIONS {
         let lyrics = path.with_extension(extension);
         let modified = if may_exist(&lyrics) {

@@ -338,9 +338,9 @@ unsafe extern "system" fn procedure(
         }
         _ => {
             let returned = WORKER.with_borrow(|worker| {
-                worker
-                    .as_ref()
-                    .is_some_and(|worker| message == worker.taskbar_created)
+                worker.as_ref().is_some_and(|worker| {
+                    worker.taskbar_created != 0 && message == worker.taskbar_created
+                })
             });
             if returned {
                 with(&|worker| {

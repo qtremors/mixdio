@@ -4,7 +4,9 @@
 pub mod backup;
 pub mod browsing;
 pub mod checkup;
+pub mod collage;
 pub mod cue;
+pub mod drawing;
 pub mod library;
 pub mod listening;
 pub mod lyrics;

@@ -28,8 +28,8 @@ impl MusicApp {
         let nameless = self.playlist_name.read(cx).value().trim().is_empty();
         Dialog::new()
             .child(dialog_title(title))
-            .child(hint(text, cx))
-            .child(inputs::field(&self.playlist_name))
+            .child(dialog_text(text, cx))
+            .child(inputs::field(&self.playlist_name).aria_label("Playlist name"))
             .action(
                 confirm(
                     label,
@@ -50,7 +50,8 @@ impl MusicApp {
             .child(dialog_title("Add to playlist"))
             .child(
                 div()
-                    .text_xs()
+                    .truncate()
+                    .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(match &songs[..] {
                         [id] => self
@@ -63,7 +64,8 @@ impl MusicApp {
                         _ => count_label(songs.len(), "track"),
                     }),
             )
-            .child(inputs::field(&self.playlist_name));
+            .child(inputs::field(&self.playlist_name).aria_label("Search or create playlist"));
+        let mut list = Vec::new();
         let mut known = false;
         for playlist in &self.snapshot.playlists {
             let name = mixdio_core::text::fold(&playlist.name);
@@ -76,7 +78,7 @@ impl MusicApp {
                 playlist.entries.iter().map(|entry| entry.song_id).collect();
             let complete = songs.iter().all(|song| present.contains(song));
             let songs = songs.clone();
-            dialog = dialog.child(
+            list.push(
                 div()
                     .id(("pick-playlist", id as usize))
                     .tab_index(0)
@@ -90,8 +92,6 @@ impl MusicApp {
                     .border_1()
                     .border_color(palette.hairline)
                     .focus_visible(|d| d.border_color(cx.theme().primary))
-                    .hover(|d| d.bg(palette.card_high))
-                    .active(|d| d.bg(palette.pressed))
                     .cursor_pointer()
                     .flex()
                     .items_center()
@@ -106,6 +106,7 @@ impl MusicApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .text_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .child(playlist.name.clone()),
                     )
@@ -129,14 +130,17 @@ impl MusicApp {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.add_to_playlist(id, songs.clone());
                         this.close_overlay(window, cx);
-                    })),
+                    }))
+                    .map(|choice| motion::lights(choice, palette.lit())),
             );
+        }
+        if !list.is_empty() {
+            dialog = dialog.child(div().flex().flex_col().gap_2().children(list));
         }
         if !typed.is_empty() && !known {
             dialog = dialog.action(
                 Button::new("create-with-tracks")
                     .primary()
-                    .rounded_full()
                     .label("Create and add")
                     .on_click(cx.listener(|this, _, window, cx| this.save_playlist(window, cx))),
             );

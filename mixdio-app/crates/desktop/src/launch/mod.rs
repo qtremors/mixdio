@@ -156,6 +156,12 @@ pub enum Start {
 /// Become the running copy, or hand the request to it. `data` keeps separate libraries apart, and
 /// `signal` is raised when a request arrives.
 pub fn start(request: Request, data: &Path, signal: &Signal) -> Start {
+    if request.action.controls_playback() {
+        return match platform::send_existing(&request.encode(), data) {
+            Ok(true) => Start::Handed,
+            Ok(false) | Err(_) => Start::NotRunning,
+        };
+    }
     let (tx, rx) = signal.channel();
     let problem = match platform::claim(&request.encode(), data, tx.clone()) {
         Ok(platform::Claim::Sent) => return Start::Handed,
@@ -163,9 +169,6 @@ pub fn start(request: Request, data: &Path, signal: &Signal) -> Start {
         // Without a way to talk to other copies this one still works.
         Err(error) => Some(error),
     };
-    if request.action.controls_playback() {
-        return Start::NotRunning;
-    }
     if !request.paths.is_empty() {
         let _ = tx.send(request);
     }
@@ -266,6 +269,8 @@ mod tests {
             start(request(Action::Next, &[]), &elsewhere, &Signal::default()),
             Start::NotRunning
         ));
+        assert!(!elsewhere.join("mixdio.lock").exists());
+        assert!(!elsewhere.join("mixdio.sock").exists());
         let _ = std::fs::remove_dir_all(&temp);
     }
 }

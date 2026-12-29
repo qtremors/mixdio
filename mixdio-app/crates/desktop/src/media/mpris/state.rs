@@ -63,16 +63,18 @@ impl State {
 
     pub(super) fn set_playback(&mut self, playback: Playback, now: Instant) -> Changes {
         let old = self.playback;
-        let jumped = self.track.is_some() && (self.position(now) - playback.position).abs() > JUMP;
+        let speed_changed = old.speed != playback.speed;
+        let jumped = self.track.is_some()
+            && ((self.position(now) - playback.position).abs() > JUMP || speed_changed);
         self.playback = playback;
         self.since = now;
         Changes {
             track: false,
-            status: old.playing != playback.playing,
+            status: old.playing != playback.playing || old.stopped != playback.stopped,
             repeat: old.repeat != playback.repeat,
             shuffle: old.shuffle != playback.shuffle,
             volume: old.volume != playback.volume,
-            speed: old.speed != playback.speed,
+            speed: speed_changed,
             can_go_next: old.can_go_next != playback.can_go_next,
             jumped,
         }
@@ -138,6 +140,32 @@ mod tests {
             state.set_playback(paused, later),
             Changes {
                 status: true,
+                ..Changes::default()
+            }
+        );
+        let stopped = Playback {
+            stopped: true,
+            ..paused
+        };
+        assert_eq!(
+            state.set_playback(stopped, later),
+            Changes {
+                status: true,
+                ..Changes::default()
+            }
+        );
+        let faster = Playback {
+            playing: true,
+            stopped: false,
+            speed: 1.5,
+            ..stopped
+        };
+        assert_eq!(
+            state.set_playback(faster, later),
+            Changes {
+                status: true,
+                speed: true,
+                jumped: true,
                 ..Changes::default()
             }
         );

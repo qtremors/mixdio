@@ -226,36 +226,47 @@ impl Effects {
 
     /// Human-readable active DSP stage labels for the Signal Path inspector.
     pub fn active_stages(&self) -> Vec<String> {
+        if self.is_bit_perfect_bypass() {
+            return Vec::new();
+        }
         let mut stages = Vec::new();
         if self.enabled {
             match self.mode {
                 EqMode::Graphic => {
-                    let active = self.bands.iter().filter(|g| g.abs() >= 0.05).count();
+                    let active = self.bands.iter().filter(|g| g.abs() >= 0.001).count();
                     if active > 0 {
-                        stages.push(format!("10-Band Graphic EQ ({active} active, 64-bit)"));
+                        stages.push(format!("10-band equalizer ({active} in use)"));
                     }
                 }
                 EqMode::Parametric => {
-                    let active = self.parametric.iter().filter(|b| b.enabled).count();
+                    let active = self
+                        .parametric
+                        .iter()
+                        .filter(|b| {
+                            b.enabled
+                                && (b.gain_db.abs() >= 0.001
+                                    || matches!(
+                                        b.filter_type,
+                                        FilterType::LowPass | FilterType::HighPass
+                                    ))
+                        })
+                        .count();
                     if active > 0 {
                         let name = if self.parametric_profile.is_empty() {
-                            format!("Parametric EQ ({active} filters, 64-bit)")
+                            format!("Parametric equalizer ({active} filters)")
                         } else {
-                            format!(
-                                "PEQ: {} ({active} filters, 64-bit)",
-                                self.parametric_profile
-                            )
+                            format!("{} ({active} filters)", self.parametric_profile)
                         };
                         stages.push(name);
                     }
                 }
             }
         }
-        if self.preamp_db.abs() >= 0.05 {
+        if self.preamp_db.abs() >= 0.001 {
             stages.push(format!("Preamp {:+.1} dB", self.preamp_db));
         }
-        if self.balance.abs() >= 0.01 {
-            let pct = (self.balance.abs() * 100.).round() as i32;
+        if self.balance.abs() >= 0.001 {
+            let pct = (self.balance.abs() * 100.).round().max(1.) as i32;
             let side = if self.balance < 0. { "L" } else { "R" };
             stages.push(format!("Balance {pct}% {side}"));
         }
@@ -263,7 +274,7 @@ impl Effects {
             stages.push(format!("Crossfeed ({})", self.crossfeed.short_label()));
         }
         if !stages.is_empty() && self.soft_limiter {
-            stages.push("Soft-Knee Limiter".into());
+            stages.push("Soft limiter".into());
         }
         stages
     }
@@ -402,5 +413,142 @@ Filter 4: ON HSC Fc 10000 Hz Gain 2.1 dB Q 0.71
         assert!(response[0].abs() < 0.1 && (response[1] + 12.).abs() < 0.1);
         fx.crossfeed = CrossfeedMode::JanMeier;
         assert!(!fx.is_bit_perfect_bypass());
+    }
+
+    #[test]
+    fn bs2b_crossfeed_keeps_mono_flat_and_crossfeeds_low_stereo() {
+        const RATE: u32 = 48_000;
+        for (mode, expected_feed_db) in [
+            (CrossfeedMode::Subtle, 6.0),
+            (CrossfeedMode::ChuMoy, 4.5),
+            (CrossfeedMode::JanMeier, 9.5),
+        ] {
+            let fx = Effects {
+                crossfeed: mode,
+                ..Effects::default()
+            };
+            // 1. Mono DC and multi-frequency sine response must stay flat (~0 dB).
+            let mut p = Processor::new(2, RATE, fx.clone());
+            let mut dc = [0.5f32, 0.5].repeat(4000);
+            p.process(&mut dc);
+            let last_l = dc[dc.len() - 2];
+            let last_r = dc[dc.len() - 1];
+            assert!((last_l - 0.5).abs() < 1e-4, "{mode:?} DC left {last_l}");
+            assert!((last_r - 0.5).abs() < 1e-4, "{mode:?} DC right {last_r}");
+
+            for freq in [100.0f64, 1000.0, 10_000.0] {
+                p.reset();
+                let frames = 4800;
+                let mut mono: Vec<f32> = (0..frames)
+                    .flat_map(|i| {
+                        let s = (2.0 * std::f64::consts::PI * freq * i as f64 / RATE as f64).sin()
+                            as f32
+                            * 0.5;
+                        [s, s]
+                    })
+                    .collect();
+                let in_rms = (mono[frames..]
+                    .iter()
+                    .step_by(2)
+                    .map(|s| (*s as f64).powi(2))
+                    .sum::<f64>()
+                    / (frames as f64 / 2.0))
+                    .sqrt();
+                p.process(&mut mono);
+                let out_rms = (mono[frames..]
+                    .iter()
+                    .step_by(2)
+                    .map(|s| (*s as f64).powi(2))
+                    .sum::<f64>()
+                    / (frames as f64 / 2.0))
+                    .sqrt();
+                let db = 20.0 * (out_rms / in_rms).log10();
+                assert!(db.abs() < 0.2, "{mode:?} mono {freq} Hz gain {db:.3} dB");
+            }
+
+            // 2. Stereo (1, 0) at DC: left stays louder than right by expected_feed_db.
+            p.reset();
+            let mut stereo_dc = [1.0f32, 0.0].repeat(4000);
+            p.process(&mut stereo_dc);
+            let l = stereo_dc[stereo_dc.len() - 2] as f64;
+            let r = stereo_dc[stereo_dc.len() - 1] as f64;
+            assert!(l > r && r > 0.1, "{mode:?} stereo DC l={l}, r={r}");
+            assert!(((l + r) - 1.0).abs() < 1e-4, "{mode:?} sum {}", l + r);
+            let sep_db = 20.0 * (l / r).log10();
+            assert!(
+                (sep_db - expected_feed_db).abs() < 0.05,
+                "{mode:?} DC sep {sep_db:.3} dB vs {expected_feed_db}"
+            );
+
+            // 3. Stereo (sin(10kHz), 0): treble stays crisp in left with minimal bleed to right.
+            p.reset();
+            let frames = 4800;
+            let mut stereo_hf: Vec<f32> = (0..frames)
+                .flat_map(|i| {
+                    let s = (2.0 * std::f64::consts::PI * 10_000.0 * i as f64 / RATE as f64).sin()
+                        as f32
+                        * 0.5;
+                    [s, 0.0]
+                })
+                .collect();
+            let in_rms = (stereo_hf[frames..]
+                .iter()
+                .step_by(2)
+                .map(|s| (*s as f64).powi(2))
+                .sum::<f64>()
+                / (frames as f64 / 2.0))
+                .sqrt();
+            p.process(&mut stereo_hf);
+            let l_rms = (stereo_hf[frames..]
+                .iter()
+                .step_by(2)
+                .map(|s| (*s as f64).powi(2))
+                .sum::<f64>()
+                / (frames as f64 / 2.0))
+                .sqrt();
+            let r_rms = (stereo_hf[frames + 1..]
+                .iter()
+                .step_by(2)
+                .map(|s| (*s as f64).powi(2))
+                .sum::<f64>()
+                / (frames as f64 / 2.0))
+                .sqrt();
+            assert!(
+                l_rms / in_rms > 0.95,
+                "{mode:?} 10kHz L ratio {}",
+                l_rms / in_rms
+            );
+            assert!(
+                r_rms / in_rms < 0.06,
+                "{mode:?} 10kHz R bleed {}",
+                r_rms / in_rms
+            );
+        }
+    }
+
+    #[test]
+    fn active_stages_never_contradicts_bit_perfect_bypass() {
+        // Default parametric bands are all enabled at 0 dB (flat) -> bit-perfect bypass.
+        let flat_peq = Effects {
+            enabled: true,
+            mode: EqMode::Parametric,
+            ..Effects::default()
+        };
+        assert!(flat_peq.is_bit_perfect_bypass());
+        assert!(flat_peq.active_stages().is_empty());
+
+        // Enabling a non-zero band turns off bypass and reports stages.
+        let mut active_peq = flat_peq.clone();
+        active_peq.parametric[0].gain_db = 3.0;
+        assert!(!active_peq.is_bit_perfect_bypass());
+        assert!(!active_peq.active_stages().is_empty());
+
+        // Small non-zero preamp below 0.05 dB still matches bypass state.
+        let small_preamp = Effects {
+            preamp_db: 0.02,
+            ..Effects::default()
+        };
+        assert!(!small_preamp.is_bit_perfect_bypass());
+        assert!(!small_preamp.active_stages().is_empty());
     }
 }

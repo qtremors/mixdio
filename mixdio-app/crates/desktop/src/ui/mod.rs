@@ -9,6 +9,7 @@ mod audio_settings;
 mod backup;
 mod batch;
 mod browsing;
+mod button;
 mod columns;
 mod covers;
 #[cfg(any(windows, target_os = "linux"))]
@@ -38,6 +39,7 @@ mod queue_tools;
 mod runtime;
 mod scrolling;
 mod selection;
+mod slider;
 mod theme;
 mod timer;
 mod typing;
@@ -47,16 +49,16 @@ mod warnings;
 mod window_state;
 
 use actions::{Act, Place, Target};
+use button::Button;
 use dragging::Drag;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, FocusTrapElement, Icon, Selectable, Sizable, Theme, ThemeMode,
-    button::{Button, ButtonVariants},
+    ActiveTheme, Disableable, FocusTrapElement, Icon, Selectable, Theme, ThemeMode,
     checkbox::Checkbox,
     input::{Input, InputEvent, InputState},
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
     scroll::{ScrollableElement, Scrollbar},
-    slider::{Slider, SliderEvent, SliderState, SliderValue},
+    slider::{SliderEvent, SliderState, SliderValue},
     switch::Switch,
 };
 use gpui_kit::{prelude::*, *};
@@ -76,6 +78,8 @@ use mixdio_core::{
     signal::{self, Signal},
     views::{Column, Layout, PageView, SortKey, ViewKind},
 };
+use runtime::Arrival;
+use slider::Slider;
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::Ordering, mpsc},
@@ -91,28 +95,38 @@ enum SettingsTab {
     Library,
     Appearance,
     Backup,
+    About,
 }
 
 impl SettingsTab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::AudioOutput,
         Self::DspEq,
         Self::Playback,
         Self::Library,
         Self::Appearance,
         Self::Backup,
+        Self::About,
     ];
 
     fn label(self) -> &'static str {
         match self {
             Self::AudioOutput => "Audio Output",
-            Self::DspEq => "DSP & EQ",
+            Self::DspEq => "Equalizer",
             Self::Playback => "Playback",
             Self::Library => "Library",
             Self::Appearance => "Appearance",
             Self::Backup => "Backup",
+            Self::About => "About",
         }
     }
+}
+
+/// The covers to choose from: which kind, and which of their countless variations.
+#[derive(Clone, Copy)]
+struct CoverChoices {
+    albums: bool,
+    variation: u32,
 }
 
 #[derive(Clone)]
@@ -129,6 +143,8 @@ enum Overlay {
     DiscardEdits(Page, bool),
     CreatePlaylist,
     RenamePlaylist(i64),
+    /// Choose a cover for a collection.
+    Cover(Page, CoverChoices),
     AddToPlaylist(Vec<i64>),
     DeletePlaylist(i64),
     /// Move the files of these tracks to the trash.
@@ -187,6 +203,7 @@ struct MusicApp {
     settings_tab: SettingsTab,
     /// Work on many music files, while there is some.
     file_work: Option<FileProgress>,
+    scan_progress: mixdio_core::scanner::ScanProgress,
     tracker: mixdio_core::listening::Tracker,
     listening_period: mixdio_core::listening::Period,
     listening_report: Option<Arc<mixdio_core::listening::Report>>,
@@ -244,6 +261,7 @@ struct MusicApp {
     /// The library could not be opened, so nothing in it can be shown or saved.
     library_failed: Option<views::LibraryFailure>,
     warnings: warnings::Warnings,
+    arrival: Arrival,
     metadata_error: Option<String>,
     lyric_error: Option<String>,
     overlay: Option<Overlay>,
@@ -261,6 +279,7 @@ struct MusicApp {
     opening: opening::Opening,
     main_window: AnyWindowHandle,
     mini: Option<mini::Open>,
+    mini_opening: bool,
     mini_placement: Option<window_state::Placement>,
     /// Whether the window is out of sight, so its artwork is not kept in memory.
     resting: bool,
@@ -316,7 +335,6 @@ fn cover_element(cover: Option<PathBuf>, size: f32, cx: &App) -> AnyElement {
         covers::cover_image(path, size)
             .size(px(size))
             .flex_shrink_0()
-            .object_fit(ObjectFit::Cover)
             .when(large, |d| d.rounded_xl())
             .when(!large, |d| d.rounded_lg())
             .into_any_element()
@@ -351,7 +369,6 @@ fn collection_artwork(cover: Option<PathBuf>, size: f32, round: bool, cx: &App) 
             .child(
                 covers::cover_image(path, size)
                     .size_full()
-                    .object_fit(ObjectFit::Cover)
                     .when(round, |image| image.rounded_full())
                     .when(!round, |image| image.rounded_2xl()),
             )
@@ -367,33 +384,10 @@ fn collection_artwork(cover: Option<PathBuf>, size: f32, round: bool, cx: &App) 
                 } else {
                     IconName::Music
                 })
-                .size_12(),
+                .size(px((size * 0.45).clamp(16., 48.))),
             )
             .into_any_element(),
     }
-}
-
-fn collage_tile(path: PathBuf, size: f32, quadrant: usize, cx: &App) -> AnyElement {
-    let radius = px(16.);
-    div()
-        .w_full()
-        .aspect_ratio(1.)
-        .overflow_hidden()
-        .bg(cx.theme().muted)
-        .when(quadrant == 0, |d| d.rounded_tl(radius))
-        .when(quadrant == 1, |d| d.rounded_tr(radius))
-        .when(quadrant == 2, |d| d.rounded_bl(radius))
-        .when(quadrant == 3, |d| d.rounded_br(radius))
-        .child(
-            covers::cover_image(path, size)
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .when(quadrant == 0, |image| image.rounded_tl(radius))
-                .when(quadrant == 1, |image| image.rounded_tr(radius))
-                .when(quadrant == 2, |image| image.rounded_bl(radius))
-                .when(quadrant == 3, |image| image.rounded_br(radius)),
-        )
-        .into_any_element()
 }
 
 fn register_bundled_fonts(cx: &App) {
@@ -439,6 +433,7 @@ pub fn run(
     signal: Signal,
 ) -> anyhow::Result<()> {
     let paths = AppPaths::discover()?;
+    let arrival = Arrival::of(&paths);
     let startup_error = std::rc::Rc::new(std::cell::RefCell::new(None));
     let window_error = startup_error.clone();
     gpui_kit::application()
@@ -465,7 +460,9 @@ pub fn run(
                     ..window_state::identity()
                 },
                 cx,
-                move |window, cx| cx.new(|cx| MusicApp::new(paths, requests, signal, window, cx)),
+                move |window, cx| {
+                    cx.new(|cx| MusicApp::new(paths, arrival, requests, signal, window, cx))
+                },
             ) {
                 *window_error.borrow_mut() = Some(error.context("Could not open Mixdio"));
                 cx.quit();

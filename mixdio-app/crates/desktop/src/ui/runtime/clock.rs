@@ -82,7 +82,10 @@ impl MusicApp {
         if self.notice_expires() {
             within(left(self.status_seen.1, NOTICE));
         }
-        if let Some(settled) = self.opening.settles_in() {
+        if self.initialized
+            && !self.metadata_busy()
+            && let Some(settled) = self.opening.settles_in()
+        {
             within(settled);
         }
         patience.max(Duration::from_millis(10))
@@ -96,12 +99,10 @@ impl MusicApp {
                 || self.right_drawer == Some(RightDrawer::Lyrics))
     }
 
-    /// Errors, warnings, and running work stay until they are dismissed or replaced.
+    /// Errors and warnings stay until they are dismissed or replaced.
     fn notice_expires(&self) -> bool {
         !(self.status.is_empty()
             || self.status.ends_with('…')
-            || self.scanning
-            || self.file_work.is_some()
             || self.warnings.unread() > 0
             || self.status_error.as_ref() == Some(&self.status))
     }
@@ -142,9 +143,15 @@ impl MusicApp {
         changed |= self.expire_status();
         self.sync_preload();
         self.sync_tray();
-        self.publish_playback();
-        covers::trim(window, cx);
-        if self.initialized && self.is_playing && self.saved_at.elapsed() >= SAVE_POSITION {
+        if !self.seeking {
+            self.publish_playback();
+        }
+        covers::trim(window, self.mini.as_ref().map(|mini| mini.window), cx);
+        if self.initialized
+            && self.is_playing
+            && !self.seeking
+            && self.saved_at.elapsed() >= SAVE_POSITION
+        {
             self.persist_position();
         }
         if self
@@ -160,6 +167,15 @@ impl MusicApp {
     fn follow_position(&mut self, changed: bool, window: &mut Window, cx: &mut Context<Self>) {
         // Following the song redraws lyrics and the dock only, not the whole window.
         let mut lyrics_moved = self.follow_drawer_lyrics();
+        if self.right_drawer == Some(RightDrawer::Lyrics)
+            && self.position != self.painted_position
+            && self
+                .drawer_line
+                .and_then(|index| self.lyric_lines.get(index))
+                .is_some_and(|line| !line.words.is_empty())
+        {
+            lyrics_moved = true;
+        }
         if self.page == Page::Lyrics || self.immersive {
             let active = active_line(&self.lyric_lines, self.lyric_position());
             if active != self.lyric_index {

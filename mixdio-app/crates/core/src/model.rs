@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 
+use crate::{
+    collage::{Collage, Layout},
+    drawing::Drawing,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
@@ -107,6 +111,13 @@ pub fn split_multi_value(raw: &str) -> Vec<String> {
 }
 
 impl Song {
+    /// The picture to show for it: its own, or the one drawn for its album.
+    pub fn shown_cover(&self) -> PathBuf {
+        self.cover
+            .clone()
+            .unwrap_or_else(|| Drawing::for_album(&self.album_artist, &self.album).path())
+    }
+
     /// Actual local audio file on disk (resolves CUE virtual track paths to their backing file).
     pub fn audio_path(&self) -> &Path {
         self.details
@@ -278,6 +289,32 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// The picture of a playlist or mix, by the name its chosen artwork is stored under. A playlist
+    /// for which nothing was chosen shows four of its albums, or a drawing if it has fewer.
+    pub fn list_cover(&self, key: &str) -> PathBuf {
+        let covers = self.covers_in(key);
+        let collage = match self.artwork.get(key) {
+            Some(chosen) => match Collage::from_path(chosen) {
+                Some(collage) => Some(collage),
+                None => return chosen.clone(),
+            },
+            None => (covers.len() >= Layout::Four.covers()).then_some(Collage {
+                layout: Layout::Four,
+                variation: 0,
+            }),
+        };
+        collage
+            .and_then(|collage| collage.of(covers))
+            .unwrap_or_else(|| Drawing::for_name(key).path())
+    }
+
+    /// The different covers of the albums in a playlist, which a collage can use.
+    pub fn covers_in(&self, key: &str) -> &[PathBuf] {
+        key.strip_prefix("playlist:")
+            .and_then(|id| self.overview.playlist_covers.get(&id.parse().ok()?))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Whether browsing this snapshot shows the same music as another one. Songs are compared by
     /// identity because the library worker reuses the allocation of every unchanged track.
     pub fn same_library(&self, other: &Self) -> bool {

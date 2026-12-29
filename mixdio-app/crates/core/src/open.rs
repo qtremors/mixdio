@@ -6,10 +6,11 @@
 use crate::{
     model::{Snapshot, Song},
     playlist_file, scanner,
-    text::natural_key,
+    settings::{path_key, path_starts_with},
+    text::{StableHasher, natural_key},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
 };
@@ -31,7 +32,7 @@ impl Opened {
 /// which no library track has.
 fn outside_id(path: &Path) -> i64 {
     use std::hash::{Hash, Hasher};
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let mut hash = StableHasher::new();
     path.hash(&mut hash);
     -((hash.finish() >> 2) as i64) - 1
 }
@@ -65,7 +66,11 @@ impl Reader<'_> {
     fn file(&mut self, path: &Path) {
         // The library stores resolved paths.
         let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        if let Some(songs) = self.known.get(&path) {
+        if !path.is_file() {
+            self.opened.failed.push(path);
+            return;
+        }
+        if let Some(songs) = self.known.get(&path_key(&path)) {
             let mut songs: Vec<_> = songs.iter().map(|song| Arc::clone(song)).collect();
             songs.sort_by_key(|song| song.track);
             self.opened.songs.extend(songs);
@@ -95,7 +100,7 @@ impl Reader<'_> {
             .snapshot
             .songs
             .iter()
-            .filter(|song| song.path.starts_with(&folder))
+            .filter(|song| path_starts_with(&song.path, &folder))
             .cloned()
             .collect();
         // Reads in parallel and handles CUE sheets like the library does.
@@ -106,23 +111,35 @@ impl Reader<'_> {
             &existing,
             |_| {},
         );
-        let new = match found {
-            Ok(found) => found.songs,
+        let (new, seen): (Vec<Song>, HashSet<PathBuf>) = match found {
+            Ok(found) => (
+                found.songs,
+                found.seen.iter().map(|p| path_key(p)).collect(),
+            ),
             Err(error) => {
                 log::warn!("Could not open {}: {error:#}", folder.display());
-                Vec::new()
+                (Vec::new(), HashSet::new())
             }
         };
-        let by_path: HashMap<_, _> = existing.iter().map(|song| (&song.path, song.id)).collect();
+        // Only reuse cached library tracks that were actually seen on disk during this scan,
+        // so deleted files are not returned as stale playable entries.
+        let still_present: Vec<_> = existing
+            .into_iter()
+            .filter(|song| seen.contains(&path_key(&song.path)))
+            .collect();
+        let by_path: HashMap<_, _> = still_present
+            .iter()
+            .map(|song| (path_key(&song.path), song.id))
+            .collect();
         let mut songs: Vec<Arc<Song>> = new
             .into_iter()
             // Changed files keep their place in the library until its next scan.
-            .filter(|song| !by_path.contains_key(&song.path))
+            .filter(|song| !by_path.contains_key(&path_key(&song.path)))
             .map(|mut song| {
                 song.id = outside_id(&song.path);
                 Arc::new(song)
             })
-            .chain(existing.iter().cloned())
+            .chain(still_present)
             .collect();
         songs.sort_by_cached_key(|song| natural_key(&song.path.to_string_lossy()));
         if songs.is_empty() {
@@ -162,7 +179,7 @@ pub fn open(paths: &[PathBuf], snapshot: &Snapshot, covers: &Path) -> Opened {
     let mut known: HashMap<PathBuf, Vec<&Arc<Song>>> = HashMap::new();
     for song in &snapshot.songs {
         known
-            .entry(song.audio_path().to_path_buf())
+            .entry(path_key(song.audio_path()))
             .or_default()
             .push(song);
         if let Some((sheet, _)) = song
@@ -170,7 +187,7 @@ pub fn open(paths: &[PathBuf], snapshot: &Snapshot, covers: &Path) -> Opened {
             .then(|| crate::cue::split_virtual_track_path(&song.path))
             .flatten()
         {
-            known.entry(sheet).or_default().push(song);
+            known.entry(path_key(&sheet)).or_default().push(song);
         }
     }
     let mut reader = Reader {

@@ -1,17 +1,17 @@
 # Mixdio Task Backlog
 
-> **Version:** 0.2.9 (`ag-dev`) | **Last Updated:** 2026-12-29
+> **Version:** 0.3.0 (`ag-dev`) | **Last Updated:** 2026-12-30
 
 Tracked findings and four release checks. Existing task IDs are retained for reference; newly audited `ag-dev` and pre-existing findings are organized by subsystem and severity.
 
 Code paths are relative to `mixdio-app/`. See [DEVELOPMENT.md](DEVELOPMENT.md#verification) for test commands, manual checklists, and recorded results.
 
-## Release verification
+## Release Verification
 
 - [ ] Check Windows rendering, display scaling, physical audio, SMTC, and installer install/upgrade/uninstall behavior.
 - [ ] Check Linux physical audio, hardware rendering, Wayland, and native folder-picker portals.
 - [ ] Measure startup, scanning, search/sort, scrolling, CPU, and peak memory with a large real library. Synthetic 10,000 and 50,000 track results are recorded in [DEVELOPMENT.md](DEVELOPMENT.md#verification).
-- [ ] After verification, produce and publish matching binaries, corresponding source, and checksums.
+- [ ] After verification, produce and publish the packages, their checksums, and the tag they were built from.
 
 ## Audio playback and DSP
 
@@ -57,7 +57,7 @@ Code paths are relative to `mixdio-app/`. See [DEVELOPMENT.md](DEVELOPMENT.md#ve
   - **Implemented:** Stripped UTF-8 BOM, added LRC fallback when `<`-prefixed text fails TTML, linearized TTML walk with `xml_depth_ok(..., 64)` pre-check, normalized XML whitespace, summed nested span offsets, merged same-time `<p>`, hardened `clock()` and LRC parsing, rejected symlink sidecars, preferred non-empty case-insensitive sidecars, and validated TTML XML regardless of extension.
   - **Verified:** Added `bom_indented_ttml_nested_spans_and_lrc_edge_cases_parse_cleanly` in `tests/rich_lyrics.rs`.
 
-## Library and persistence
+## Library and Persistence
 
 - [x] **CORE-001 | High | Prevent song and playlist ID reuse.**
   - **Location:** `crates/core/src/library.rs` (`Library::open`, `apply_scan`, `delete_playlist`); `crates/core/src/queue.rs`.
@@ -94,7 +94,7 @@ Code paths are relative to `mixdio-app/`. See [DEVELOPMENT.md](DEVELOPMENT.md#ve
   - **Implemented:** Normalized/canonicalized `excluded_folders`, enforced `scanner::supported`/root/exclusion bounds with O(N+M) lookup in `ImportPlaylist`/`ExportPlaylist`, preserved metadata & remapped exclusions/offsets in `replace_root`, hardened M3U parsing/quoting, memoized `folder_art`, fixed `browsing` cover/sort/search bugs, optimized `Queue::reconcile`/`Song::matches`/playlist queries, and eliminated redundant snapshots after read-only commands.
   - **Verified:** Added `replace_root_preserves_metadata_and_remaps_exclusions_and_offsets` in `tests/library.rs` and updated `tests/service.rs`.
 
-## Desktop workflows
+## Desktop Workflows
 
 - [x] **UI-001 | High | Make primary workflows keyboard-accessible and fix shortcut/focus-trap regressions.**
   - **Location:** `crates/desktop/src/ui/mod.rs`; `crates/desktop/src/ui/dialogs.rs`; `crates/desktop/src/ui/scrolling.rs`; `crates/desktop/src/ui/views/`.
@@ -116,7 +116,7 @@ Code paths are relative to `mixdio-app/`. See [DEVELOPMENT.md](DEVELOPMENT.md#ve
   - **Implemented:** Gated word highlights on active line, hid/cleared selection on Artist Albums tab and Search, capped history & skipped deleted playlists in `go_back()`, refreshed `minimum_duration` on `BackupRestored`, replaced `Arc::as_ptr` cache key with `snapshot_revision`, protected unsaved modals from `BackupLoaded`, fixed dotted backup/M3U8 extensions & excluded-folder normalization, fixed `previous()`/`seek` on ended/unloaded tracks, darkened Light accents & `muted_foreground` for WCAG AA and added OLED surface tokens, skipped hidden chrome in fullscreen & clamped long text, made extended Comment/Lyrics multiline, fixed `shift_lyrics` overflow, rotated `startup.log`, and polished Details/row/player controls.
   - **Verified:** Workspace build and clippy clean; visual check tracked in Release verification.
 
-## Windows backend
+## Windows Backend
 
 - [x] **WIN-001 | High | Fix refresh-rate fallback division by zero.**
   - **Location:** `third-party/gpui-pre-windows/src/vsync.rs` (`retrieve_duration`).

@@ -73,6 +73,7 @@ pub fn copy(database: &Path) -> Result<()> {
     let unfinished = database.with_file_name("library-copy.tmp");
     remove(&unfinished)?;
     let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    connection.busy_timeout(Duration::from_secs(5))?;
     connection.execute(
         "VACUUM INTO ?",
         [unfinished.to_str().context("Unusual folder name")?],
@@ -100,34 +101,64 @@ fn remove(file: &Path) -> Result<()> {
     }
 }
 
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn unique_damaged_path(database: &Path) -> PathBuf {
+    let stamp = now();
+    let is_free = |candidate: &Path| {
+        !["", "-wal", "-shm"]
+            .iter()
+            .any(|suffix| with_suffix(candidate, suffix).exists())
+    };
+    let base = database.with_file_name(format!("library-damaged-{stamp}.sqlite3"));
+    if is_free(&base) {
+        return base;
+    }
+    for n in 1..10_000u32 {
+        let candidate = database.with_file_name(format!("library-damaged-{stamp}-{n}.sqlite3"));
+        if is_free(&candidate) {
+            return candidate;
+        }
+    }
+    base
+}
+
 /// Make a library that cannot be opened usable again.
 pub(crate) fn recover(database: &Path, recovery: Recovery) -> Result<()> {
     if recovery == Recovery::TryAgain {
         return Ok(());
     }
+    let _copying = COPYING.lock().unwrap_or_else(PoisonError::into_inner);
     let copy = copy_of(database);
     let unfinished = database.with_file_name("library-copy.tmp");
     if recovery == Recovery::UseCopy {
         ensure!(copy.is_file(), "There is no copy of the library");
+        remove(&unfinished)?;
         // The copy itself stays, in case this goes wrong as well.
         std::fs::copy(&copy, &unfinished).context("Cannot read the copy of the library")?;
     }
-    let aside = database.with_file_name(format!("library-damaged-{}.sqlite3", now()));
+    let aside = unique_damaged_path(database);
     // The database keeps its latest changes in files of its own.
     for suffix in ["", "-wal", "-shm"] {
-        let with = |path: &Path| {
-            let mut name = path.as_os_str().to_owned();
-            name.push(suffix);
-            PathBuf::from(name)
-        };
-        let from = with(database);
-        if from.exists() {
-            std::fs::rename(&from, with(&aside))
-                .with_context(|| format!("Cannot move {}", from.display()))?;
+        let from = with_suffix(database, suffix);
+        if from.exists()
+            && let Err(error) = std::fs::rename(&from, with_suffix(&aside, suffix))
+        {
+            if recovery == Recovery::UseCopy {
+                let _ = remove(&unfinished);
+            }
+            return Err(error).with_context(|| format!("Cannot move {}", from.display()));
         }
     }
-    if recovery == Recovery::UseCopy {
-        std::fs::rename(&unfinished, database).context("Cannot use the copy of the library")?;
+    if recovery == Recovery::UseCopy
+        && let Err(error) = std::fs::rename(&unfinished, database)
+    {
+        let _ = remove(&unfinished);
+        return Err(error).context("Cannot use the copy of the library");
     }
     Ok(())
 }

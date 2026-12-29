@@ -93,6 +93,10 @@ fn looks_like_ttml(text: &str) -> bool {
 }
 
 pub fn read(song: &crate::model::Song) -> Result<Document> {
+    ensure!(
+        !song.is_cue_track() && crate::cue::split_virtual_track_path(&song.path).is_none(),
+        "Tracks of a CUE sheet share one file, so separate lyric files are not supported for them"
+    );
     let path = find_sidecar(&song.path).unwrap_or_else(|| song.path.with_extension("lrc"));
     let original = existing(&path)?;
     let text = original

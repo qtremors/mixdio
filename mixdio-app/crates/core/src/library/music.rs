@@ -5,8 +5,9 @@
 
 use super::{Library, decode_path, encode_path};
 use crate::{
-    model::{Song, now},
-    settings::path_starts_with,
+    cue,
+    model::{Song, TrackDetails, now},
+    settings::{path_starts_with, paths_equal, strip_path_prefix},
 };
 use anyhow::{Result, bail};
 use rusqlite::{Connection, params};
@@ -34,7 +35,8 @@ impl Library {
             .prepare("SELECT path FROM roots")?
             .query_map([], |r| Ok(decode_path(&r.get::<_, String>(0)?)))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let remaining: Vec<_> = roots.iter().filter(|p| p.as_path() != root).collect();
+        let removed: Vec<_> = roots.iter().filter(|p| paths_equal(p, root)).collect();
+        let remaining: Vec<_> = roots.iter().filter(|p| !paths_equal(p, root)).collect();
         let existing: Vec<(i64, PathBuf)> = self
             .connection
             .prepare("SELECT id,path FROM songs")?
@@ -43,7 +45,13 @@ impl Library {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let tx = self.connection.transaction()?;
-        tx.execute("DELETE FROM roots WHERE path=?", [encode_path(root)])?;
+        if removed.is_empty() {
+            tx.execute("DELETE FROM roots WHERE path=?", [encode_path(root)])?;
+        } else {
+            for target in removed {
+                tx.execute("DELETE FROM roots WHERE path=?", [encode_path(target)])?;
+            }
+        }
         for (id, path) in existing {
             if path_starts_with(&path, root)
                 && !remaining.iter().any(|p| path_starts_with(&path, p))
@@ -108,44 +116,117 @@ impl Library {
         }
         let new = dunce::canonicalize(new)?;
         let snapshot = self.full_snapshot()?;
-        if !snapshot.roots.iter().any(|r| r == old) {
+        let Some(stored_old) = snapshot.roots.iter().find(|r| paths_equal(r, old)).cloned() else {
             bail!("Folder no longer exists in your library");
-        }
-        if old == new {
+        };
+        if paths_equal(&stored_old, &new) {
             return Ok(());
         }
-        let mut preferences = snapshot.preferences.clone();
-        let relocated = preferences.relocate(old, &new);
-        let tx = self.connection.transaction()?;
-        tx.execute(
-            "INSERT OR IGNORE INTO roots(path) VALUES(?)",
-            [encode_path(&new)],
-        )?;
-        tx.execute("DELETE FROM roots WHERE path=?", [encode_path(old)])?;
-        for song in snapshot.songs {
-            if let Ok(relative) = song.path.strip_prefix(old) {
+        enum Relocation {
+            Move {
+                id: i64,
+                replacement: PathBuf,
+                cue_audio: Option<PathBuf>,
+            },
+            Delete(i64),
+        }
+        // Check filesystem existence outside the SQLite write transaction so large libraries do
+        // not stall database locks during disk stat calls.
+        let mut actions = Vec::new();
+        let covered_by_other = |path: &Path| {
+            snapshot
+                .roots
+                .iter()
+                .any(|r| !paths_equal(r, &stored_old) && path_starts_with(path, r))
+        };
+        for song in &snapshot.songs {
+            if let Some((cue_path, track_number)) = cue::split_virtual_track_path(&song.path) {
+                if let Some(relative) = strip_path_prefix(&cue_path, &stored_old) {
+                    let new_cue = new.join(relative);
+                    let replacement = cue::virtual_track_path(&new_cue, track_number);
+                    if std::fs::symlink_metadata(&new_cue)
+                        .is_ok_and(|meta| meta.file_type().is_file())
+                    {
+                        let cue_audio = song.details.cue_audio_path.as_deref().and_then(|audio| {
+                            strip_path_prefix(audio, &stored_old).map(|rel| new.join(rel))
+                        });
+                        actions.push(Relocation::Move {
+                            id: song.id,
+                            replacement,
+                            cue_audio,
+                        });
+                    } else if !covered_by_other(&cue_path) {
+                        actions.push(Relocation::Delete(song.id));
+                    }
+                }
+            } else if let Some(relative) = strip_path_prefix(&song.path, &stored_old) {
                 let replacement = new.join(relative);
                 // Check symlink_metadata (matching WalkDir::follow_links(false)) so symlinks are
                 // not kept only to be pruned by the immediately following scan.
                 if std::fs::symlink_metadata(&replacement)
                     .is_ok_and(|meta| meta.file_type().is_file())
                 {
-                    if destination_conflict(&tx, &replacement, song.id)? {
+                    actions.push(Relocation::Move {
+                        id: song.id,
+                        replacement,
+                        cue_audio: None,
+                    });
+                } else if !covered_by_other(&song.path) {
+                    actions.push(Relocation::Delete(song.id));
+                }
+            }
+        }
+        let mut preferences = snapshot.preferences.clone();
+        let relocated = preferences.relocate(&stored_old, &new);
+        let tx = self.connection.transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO roots(path) VALUES(?)",
+            [encode_path(&new)],
+        )?;
+        tx.execute("DELETE FROM roots WHERE path=?", [encode_path(&stored_old)])?;
+        for action in actions {
+            match action {
+                Relocation::Move {
+                    id,
+                    replacement,
+                    cue_audio,
+                } => {
+                    if destination_conflict(&tx, &replacement, id)? {
                         bail!(
                             "The destination already contains tracks in your library. Add it as a folder and remove the old folder instead."
                         );
                     }
                     // Preserve cached metadata so ReplaceFolder without immediate scan keeps tags/lyrics.
-                    tx.execute(
-                        "UPDATE songs SET path=? WHERE id=?",
-                        params![encode_path(&replacement), song.id],
-                    )?;
-                } else if !snapshot
-                    .roots
-                    .iter()
-                    .any(|r| r != old && path_starts_with(&song.path, r))
-                {
-                    tx.execute("DELETE FROM songs WHERE id=?", [song.id])?;
+                    if let Some(new_audio) = cue_audio {
+                        let raw_meta: String =
+                            tx.query_row("SELECT metadata FROM songs WHERE id=?", [id], |r| {
+                                r.get(0)
+                            })?;
+                        if let Ok(mut details) = serde_json::from_str::<TrackDetails>(&raw_meta) {
+                            details.cue_audio_path = Some(new_audio);
+                            tx.execute(
+                                "UPDATE songs SET path=?,metadata=? WHERE id=?",
+                                params![
+                                    encode_path(&replacement),
+                                    serde_json::to_string(&details)?,
+                                    id
+                                ],
+                            )?;
+                        } else {
+                            tx.execute(
+                                "UPDATE songs SET path=? WHERE id=?",
+                                params![encode_path(&replacement), id],
+                            )?;
+                        }
+                    } else {
+                        tx.execute(
+                            "UPDATE songs SET path=? WHERE id=?",
+                            params![encode_path(&replacement), id],
+                        )?;
+                    }
+                }
+                Relocation::Delete(id) => {
+                    tx.execute("DELETE FROM songs WHERE id=?", [id])?;
                 }
             }
         }

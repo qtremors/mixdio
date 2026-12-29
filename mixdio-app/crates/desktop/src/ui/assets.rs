@@ -14,7 +14,6 @@ use std::borrow::Cow;
 icon_assets!(
     AppIcons,
     [
-        Activity,
         AudioLines,
         AudioWaveform,
         CalendarPlus,
@@ -52,8 +51,6 @@ icon_assets!(
         Repeat1,
         Rows4,
         Shuffle,
-        SkipBack,
-        SkipForward,
         Sparkles,
         Tag,
         Tags,

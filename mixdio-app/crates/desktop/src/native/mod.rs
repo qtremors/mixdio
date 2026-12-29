@@ -4,11 +4,13 @@
 //! What the interface toolkit has no words for: hiding windows, keeping one on top, and the icon
 //! in the notification area.
 
+mod system;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod window;
 
+pub use system::system;
 #[cfg(windows)]
 pub use tray::Tray;
 #[cfg(windows)]

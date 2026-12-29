@@ -5,16 +5,12 @@ param(
     [Parameter(Mandatory)][string]$PayloadDirectory,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [Parameter(Mandatory)][string]$OutputPath,
-    [Parameter(Mandatory)][string]$SourceArchiveName,
     [string]$Compiler = 'makensis'
 )
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $payload = (Resolve-Path -LiteralPath $PayloadDirectory).Path
-if ([System.IO.Path]::GetFileName($SourceArchiveName) -ne $SourceArchiveName) {
-    throw 'SourceArchiveName must be a filename alongside the installer.'
-}
-$required = @('mixdio.exe', 'LICENSE.md', 'NSIS-LICENSES.txt')
+$required = @('mixdio.exe', 'LICENSE.md', 'NSIS-LICENSES.txt', 'THIRD-PARTY.txt')
 foreach ($file in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $payload $file) -PathType Leaf)) {
         throw "Missing installer file: $file"
@@ -40,19 +36,19 @@ $output = [System.IO.Path]::GetFullPath($OutputPath)
 New-Item -ItemType Directory -Path (Split-Path -Parent $output) -Force | Out-Null
 @"
 Mixdio $Version is licensed GPL-3.0-only; see LICENSE.md.
-Complete corresponding source for this build is available separately in:
-$SourceArchiveName
-Download it from the same release:
-https://github.com/qtremors/tremors-music/releases/tag/v$Version
+Its complete source code is free to download:
+https://github.com/qtremors/mixdio/tree/v$Version
 
-That archive contains the application, dependency sources and notices, build
-scripts, lockfile and shaders. Publish this matching source archive alongside
-binary downloads at no extra charge when redistributing under GPL v3.
-Project: https://github.com/qtremors/tremors-music
+It has the application, build scripts, lockfile, and shaders. The lockfile names
+the exact version of every dependency, and Cargo downloads their sources from
+https://crates.io.
 "@ | Set-Content -LiteralPath (Join-Path $payload 'SOURCE.txt') -Encoding UTF8
-$size = [int][Math]::Ceiling(($required | ForEach-Object {
+$installedFiles = $required + @('SOURCE.txt')
+# Add an estimate for Uninstall.exe, which makensis generates during compilation.
+$uninstallerEstimateKb = 350
+$size = [int][Math]::Ceiling(($installedFiles | ForEach-Object {
     (Get-Item -LiteralPath (Join-Path $payload $_)).Length
-} | Measure-Object -Sum).Sum / 1024)
+} | Measure-Object -Sum).Sum / 1024) + $uninstallerEstimateKb
 $switch = if ($env:OS -eq 'Windows_NT') { '/D' } else { '-D' }
 & $command.Source "${switch}APP_VERSION=$Version" "${switch}PAYLOAD_DIR=$payload" `
     "${switch}REPOSITORY_ROOT=$repositoryRoot" "${switch}OUTPUT_FILE=$output" `

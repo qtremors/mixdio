@@ -177,6 +177,8 @@ impl MusicApp {
                 )
                 .into_any_element();
         }
+        // Words, unlike numbers, look like the names beside them.
+        let words = matches!(column, Column::LastPlayed | Column::Added);
         let age = |time| mixdio_core::listening::age_label(time, mixdio_core::model::now());
         let text = match column {
             Column::Year => song.year.map(|year| year.to_string()),
@@ -191,7 +193,9 @@ impl MusicApp {
         };
         cell.text_right()
             .truncate()
-            .font_family(cx.theme().mono_font_family.clone())
+            .when(!words, |d| {
+                d.font_family(cx.theme().mono_font_family.clone())
+            })
             .text_color(muted)
             .child(text.unwrap_or_default())
             .into_any_element()

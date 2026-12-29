@@ -345,3 +345,71 @@ fn the_library_worker_answers_reports_without_resending_the_library() {
         _ => panic!("expected the updated library"),
     }
 }
+
+#[test]
+fn bad_timestamps_in_backup_or_database_do_not_break_listening_reports() {
+    let temp = tempfile::tempdir().unwrap();
+    let (source, now) = library(temp.path());
+    let file = temp.path().join("bad-times.mixdio-backup");
+    backup::write(&source, &file).unwrap();
+
+    let mut archive = backup::read(&file).unwrap();
+    archive.listens.push(backup::SavedListen {
+        track: 0,
+        at: i64::MIN,
+        seconds: 120.,
+        counted: true,
+    });
+    archive.listens.push(backup::SavedListen {
+        track: 0,
+        at: -999_999_999_999,
+        seconds: 120.,
+        counted: true,
+    });
+    archive.listens.push(backup::SavedListen {
+        track: 0,
+        at: 9_999_999_999_999,
+        seconds: 120.,
+        counted: true,
+    });
+
+    let paths = AppPaths::at(temp.path().join("restored")).unwrap();
+    let mut target = Library::open(&paths.database).unwrap();
+    add(
+        &mut target,
+        temp.path(),
+        &[("One", "Ann", "First"), ("Two", "Ann; Bob", "First")],
+    );
+    let warnings = backup::restore(
+        &mut target,
+        &paths,
+        &Restore {
+            backup: archive,
+            mapping: Default::default(),
+            preferences: false,
+        },
+    )
+    .unwrap();
+    assert!(
+        warnings.iter().any(|w| w.contains("invalid timestamps")),
+        "{warnings:?}"
+    );
+    let report = target.listening_report(Period::AllTime, now).unwrap();
+    assert_eq!((report.plays, report.seconds), (3, 550.));
+
+    // Even if corrupt timestamps already exist directly in SQLite, reports still succeed cleanly.
+    drop(target);
+    let conn = rusqlite::Connection::open(&paths.database).unwrap();
+    conn.execute(
+        "INSERT INTO listens(song_id,title,artist,album,album_artist,started_at,seconds,counted)
+         VALUES(NULL,'Bad','A','B','A',-999999999999,60.0,1)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let reopened = Library::open(&paths.database).unwrap();
+    for period in Period::ALL {
+        let report = reopened.listening_report(period, now).unwrap();
+        assert!(report.buckets.len() <= 200);
+    }
+}

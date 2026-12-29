@@ -13,7 +13,7 @@ enum Key {
     Song(i64),
     /// Playlists and the queue can hold a track twice.
     Entry(i64),
-    Queued(usize),
+    Queued(usize, i64),
     Collection(Page),
 }
 
@@ -21,9 +21,10 @@ impl Key {
     fn of(row: &Row) -> Option<Self> {
         Some(match row {
             Row::Song {
+                song,
                 queue_index: Some(index),
                 ..
-            } => Self::Queued(*index),
+            } => Self::Queued(*index, song.id),
             Row::Song {
                 entry: Some(entry), ..
             } => Self::Entry(*entry),
@@ -48,6 +49,16 @@ pub(super) struct Selection {
 impl Selection {
     pub fn len(&self) -> usize {
         self.keys.len()
+    }
+
+    pub fn has_queued(&self) -> bool {
+        self.keys.iter().any(|key| matches!(key, Key::Queued(..)))
+    }
+
+    pub fn clear_queued(&mut self) {
+        if self.has_queued() {
+            self.clear();
+        }
     }
 
     /// The entry the keyboard is on.
@@ -395,5 +406,38 @@ mod tests {
         assert_eq!(chosen(&selection, &rows), [0, 1]);
         selection.extend_to(&[], 0);
         assert_eq!(selection.len(), 0);
+    }
+
+    #[test]
+    fn queue_selection_does_not_shift_to_another_track_after_mutation() {
+        let queued = |index, id| Row::Song {
+            song: Arc::new(Song {
+                id,
+                ..Default::default()
+            }),
+            entry: None,
+            queue_index: Some(index),
+        };
+        let before = vec![queued(0, 10), queued(1, 20), queued(2, 30)];
+        let mut selection = Selection::default();
+        selection.only(&before, 1);
+        assert!(selection.has_queued());
+        assert_eq!(chosen(&selection, &before), [1]);
+
+        // Removing index 0 shifts track 30 into index 1: selection must not jump to track 30.
+        let after = vec![queued(0, 20), queued(1, 30)];
+        selection.retain(&after);
+        assert_eq!(selection.len(), 0);
+        assert!(chosen(&selection, &after).is_empty());
+
+        // clear_queued clears queue selections but preserves library selections.
+        selection.only(&before, 0);
+        selection.clear_queued();
+        assert_eq!(selection.len(), 0);
+
+        let library = rows();
+        selection.only(&library, 1);
+        selection.clear_queued();
+        assert_eq!(selection.len(), 1);
     }
 }

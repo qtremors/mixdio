@@ -25,26 +25,37 @@ impl MusicApp {
         self.persist_modes();
     }
 
-    fn output_device_row(&self, row: DeviceRow, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn output_device_row(&self, row: DeviceRow, cx: &mut Context<Self>) -> motion::Lights {
         let palette = self.studio_palette();
         let selected = self.preferences.output_device == row.device;
         let primary = cx.theme().primary;
-        let background = if selected {
-            primary.opacity(0.10)
+        let surface = if selected {
+            motion::Surface {
+                rest: primary.opacity(0.10),
+                over: primary.opacity(0.14),
+                held: primary.opacity(0.18),
+            }
         } else {
-            cx.theme().background
+            palette.lit_from(cx.theme().background)
         };
-        div()
+        let aria = if selected {
+            format!("Output device: {} (selected)", row.name)
+        } else {
+            format!("Output device: {}", row.name)
+        };
+        let key_device = row.device.clone();
+        let choice = div()
             .id(("output-device", row.index))
+            .focusable()
+            .tab_index(0)
+            .key_context("CollectionCard")
+            .role(gpui_kit::accesskit::Role::Button)
+            .aria_label(aria)
+            .focus_visible(|d| d.border_color(cx.theme().ring))
             .cursor_pointer()
             .px_4()
             .py_3()
             .rounded_xl()
-            .bg(background)
-            .when(!selected, |d| {
-                d.hover(|d| d.bg(palette.card_high))
-                    .active(|d| d.bg(palette.pressed))
-            })
             .border_1()
             .border_color(if selected { primary } else { palette.hairline })
             .flex()
@@ -71,11 +82,17 @@ impl MusicApp {
             .when(selected, |d| {
                 d.child(Icon::new(IconName::Check).size_4().text_color(primary))
             })
+            .on_action(cx.listener(move |this, _: &ActivateCollection, _, cx| {
+                let device = key_device.clone();
+                this.choose_output(|preferences| preferences.output_device = device);
+                cx.notify();
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let device = row.device.clone();
                 this.choose_output(|preferences| preferences.output_device = device);
                 cx.notify();
-            }))
+            }));
+        motion::lights(choice, surface)
     }
 
     fn output_device_card(&self, cx: &mut Context<Self>) -> Div {
@@ -120,9 +137,6 @@ impl MusicApp {
         .child(
             div().flex().justify_end().child(
                 Button::new("refresh-audio-devices")
-                    .small()
-                    .ghost()
-                    .rounded_full()
                     .label(if self.devices.looking() {
                         "Looking for devices…"
                     } else {
@@ -149,7 +163,6 @@ impl MusicApp {
             |this, index, _, _| {
                 this.choose_output(|preferences| preferences.output_mode = MODES[index]);
             },
-            palette,
             cx,
         );
         let qualities = segments(
@@ -162,7 +175,6 @@ impl MusicApp {
                 let quality = ResamplerQuality::ALL[index];
                 this.choose_output(|preferences| preferences.resampler_quality = quality);
             },
-            palette,
             cx,
         );
         card(
@@ -231,10 +243,6 @@ impl MusicApp {
                     )
                     .child(
                         Button::new("open-signal-path-modal")
-                            .small()
-                            .primary()
-                            .rounded_full()
-                            .px_4()
                             .label("Show every step")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_overlay(Overlay::SignalPath, window, cx);

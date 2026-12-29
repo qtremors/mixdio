@@ -3,6 +3,8 @@
 use mixdio_core::{
     backup::{self, Mapping, Restore},
     browsing::{self, BrowsePage, BrowseRow},
+    collage::{Collage, Layout},
+    drawing::Drawing,
     library::Library,
     model::Song,
     queue::Queue,
@@ -201,6 +203,17 @@ fn backup_restores_custom_artwork_and_maps_path_preferences() {
     source
         .set_artwork(&format!("playlist:{playlist}"), Some(&image))
         .unwrap();
+    let drawing = Drawing::for_name("any").path();
+    source.set_artwork("mix:one", Some(&image)).unwrap();
+    source.set_artwork("mix:two", Some(&drawing)).unwrap();
+    source.set_artwork("artist:A", Some(&drawing)).unwrap();
+    let collage = Collage {
+        layout: Layout::Nine,
+        variation: 4,
+    };
+    let albums = source.create_playlist("Albums").unwrap();
+    let albums = format!("playlist:{albums}");
+    source.set_artwork(&albums, Some(&collage.path())).unwrap();
     let mut preferences = source.full_snapshot().unwrap().preferences;
     preferences.excluded_folders.push(old.join("Hidden"));
     preferences.lyric_offsets.insert(old.join("a.mp3"), 300);
@@ -230,11 +243,17 @@ fn backup_restores_custom_artwork_and_maps_path_preferences() {
         image::open(restored).unwrap().to_rgb8().get_pixel(0, 0),
         &image::Rgb([20, 40, 60])
     );
+    assert_eq!(&snapshot.artwork["mix:one"], restored);
+    assert_eq!(snapshot.artwork["mix:two"], drawing);
+    assert_eq!(snapshot.artwork["artist:A"], drawing);
+    let albums = snapshot.playlists.iter().find(|p| p.name == "Albums");
+    let albums = &snapshot.artwork[&format!("playlist:{}", albums.unwrap().id)];
+    assert_eq!(*albums, collage.path());
     assert_eq!(snapshot.preferences.excluded_folders, [new.join("Hidden")]);
     assert_eq!(snapshot.preferences.lyric_offsets[&new.join("a.mp3")], 300);
     request.backup.artwork[0].bytes = b"invalid image".to_vec();
     assert!(backup::restore(&mut target, &paths, &request).is_err());
-    assert_eq!(target.full_snapshot().unwrap().playlists.len(), 2);
+    assert_eq!(target.full_snapshot().unwrap().playlists.len(), 3);
 }
 
 #[test]
@@ -252,6 +271,7 @@ fn backup_handles_missing_cover_cross_os_paths_and_legacy_byte_arrays() {
             songs: vec![],
             playlists: vec![],
             artwork: vec![],
+            drawings: Vec::new(),
         },
         mapping: Mapping::new([(old_win, new_unix.clone())]),
         preferences: false,

@@ -52,7 +52,7 @@ actions!(
 );
 
 /// Keys that would type something in a field, or move through a menu.
-const LISTS: &str = "Player && !Input && !PopupMenu";
+const LISTS: &str = "Player && !Input && !PopupMenu && !Slider";
 /// Keys that also work while typing.
 const ANYWHERE: &str = "Player && !PopupMenu";
 /// A cover that has the focus.

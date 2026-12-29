@@ -31,6 +31,20 @@ pub(in crate::ui) struct StudioPalette {
 }
 
 impl StudioPalette {
+    /// How a part of a card or dialog lights up that is in `rest` otherwise.
+    pub fn lit_from(&self, rest: Hsla) -> motion::Surface {
+        motion::Surface {
+            rest,
+            over: self.card_high,
+            held: self.pressed,
+        }
+    }
+
+    /// The same for one without a surface of its own.
+    pub fn lit(&self) -> motion::Surface {
+        motion::Surface::bare(self.card_high, self.pressed)
+    }
+
     /// Lifts dialogs off the dimmed window behind them.
     pub fn dialog_shadow(light: bool) -> Vec<BoxShadow> {
         vec![BoxShadow {
@@ -143,7 +157,7 @@ impl MusicApp {
     }
 
     pub(in crate::ui) fn active_artwork_tint(&mut self, cx: &mut Context<Self>) -> Option<Hsla> {
-        let cover = self.queue.current().and_then(|s| s.cover.clone());
+        let cover = self.queue.current().map(|song| song.shown_cover());
         let tint = self.artwork_tint(cover.as_ref(), cx);
         let known = cover
             .as_ref()
@@ -172,36 +186,13 @@ impl MusicApp {
         );
         let light = self.preferences.light_theme;
         let accent = self.preferences.accent.as_str();
-        let color = if light {
-            match accent {
-                "Red" => 0xd92638,
-                "Blue" => 0x2563eb,
-                "Purple" => 0x7c3aed,
-                "Orange" => 0xd97706,
-                "Teal" => 0x0d9488,
-                "Green" => 0x16a34a,
-                _ => 0x18181d,
-            }
-        } else {
-            match accent {
-                "Red" => 0xfa2d48, // Vibrant crimson-rose accent
-                "Blue" => 0x4f8eff,
-                "Purple" => 0xb36bff,
-                "Orange" => 0xff9f2e,
-                "Teal" => 0x2dd4bf,
-                "Green" => 0x34d399,
-                _ => 0xf4f4f6,
-            }
-        };
-        let foreground = if !light && !matches!(accent, "Red" | "Blue" | "Purple") {
-            rgb(0x111115).into()
-        } else {
-            rgb(0xffffff).into()
-        };
+        let (color, fg_rgb) = accent_colors(accent, light);
+        let foreground: Hsla = rgb(fg_rgb).into();
         Theme::update(cx, |theme| {
             theme.font_family = "Manrope".into();
             theme.mono_font_family = "JetBrains Mono".into();
-            theme.font_size = px(14.);
+            // Distances count in quarters of this, so they are whole pixels.
+            theme.font_size = px(16.);
             theme.mono_font_size = px(12.);
             theme.radius = px(12.);
             theme.radius_lg = px(20.);
@@ -256,14 +247,84 @@ impl MusicApp {
             theme.colors.button_primary_active = active;
             theme.colors.ring = primary;
             let white: Hsla = rgb(0xffffff).into();
-            theme.colors.slider_bar = primary;
-            theme.colors.slider_thumb = white;
-            theme.tokens.slider_bar = primary.into();
-            theme.tokens.slider_thumb = white.into();
+            // The kit draws dark red on light red.
+            theme.colors.danger = rgb(if light { 0xd92638 } else { 0xe5484d }).into();
+            theme.colors.danger_foreground = white;
             // The page color would leave a black knob on a dark switch.
             theme.colors.switch_thumb = white;
             theme.tokens.switch_thumb = white.into();
         });
         cx.notify();
+    }
+}
+
+/// Primary accent surface and foreground RGB hex colors, each meeting >= 4.5:1 WCAG contrast.
+fn accent_colors(accent: &str, light: bool) -> (u32, u32) {
+    if light {
+        let color = match accent {
+            "Red" => 0xd92638,
+            "Blue" => 0x2563eb,
+            "Purple" => 0x7c3aed,
+            "Orange" => 0xb45309,
+            "Teal" => 0x0f766e,
+            "Green" => 0x15803d,
+            _ => 0x18181d,
+        };
+        (color, 0xffffff)
+    } else {
+        let color = match accent {
+            "Red" => 0xfa2d48, // Vibrant crimson-rose accent
+            "Blue" => 0x4f8eff,
+            "Purple" => 0xb36bff,
+            "Orange" => 0xff9f2e,
+            "Teal" => 0x2dd4bf,
+            "Green" => 0x34d399,
+            _ => 0xf4f4f6,
+        };
+        (color, 0x111115)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::accent_colors;
+    use core::prelude::v1::test;
+
+    fn relative_luminance(rgb: u32) -> f64 {
+        let linear = |channel: u32| {
+            let s = channel as f64 / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let r = linear((rgb >> 16) & 0xff);
+        let g = linear((rgb >> 8) & 0xff);
+        let b = linear(rgb & 0xff);
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    fn contrast_ratio(a: u32, b: u32) -> f64 {
+        let la = relative_luminance(a);
+        let lb = relative_luminance(b);
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn every_accent_meets_wcag_aa_contrast_on_primary_buttons() {
+        for accent in [
+            "Red", "Blue", "Purple", "Orange", "Teal", "Green", "Neutral",
+        ] {
+            for light in [true, false] {
+                let (bg, fg) = accent_colors(accent, light);
+                let ratio = contrast_ratio(bg, fg);
+                assert!(
+                    ratio >= 4.5,
+                    "accent {accent} (light={light}) contrast {ratio:.2} < 4.5"
+                );
+            }
+        }
     }
 }

@@ -4,6 +4,32 @@
 //! Page-specific empty states and virtualized collection galleries and tables.
 
 use super::{scroll_area::list_scrollbar, *};
+use crate::ui::panels::Spot;
+
+/// Height of what a page without content says, with its padding.
+const EMPTY: f32 = 210.;
+
+/// Puts what a page without content says in the middle of the window. It is placed from the bottom,
+/// where every page ends, so that it stays there from page to page however high their headings are.
+#[derive(IntoElement)]
+struct Empty(Div);
+
+impl RenderOnce for Empty {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let height = f32::from(window.viewport_size().height);
+        let above = ((height - columns::DOCK_SPACE - EMPTY) / 2.)
+            .max(0.)
+            .floor();
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .justify_end()
+            // A high heading takes its room from this.
+            .child(div().h(px(height - above)).min_h_0().child(self.0))
+    }
+}
 
 impl MusicApp {
     /// Whether the page only says that there is no music.
@@ -80,8 +106,8 @@ impl MusicApp {
                 );
             }
             return self.render_empty(
-                "Your music belongs here",
-                "Add the folder you keep your music in. MP3, FLAC, M4A, Opus, WAV, DSD, and most other formats work, and nothing leaves this computer.",
+                "No music yet",
+                "Add your music folder to scan it. MP3, FLAC, M4A, Opus, WAV, DSD, and most other formats are supported.",
                 IconName::Music,
                 Some(self.add_folder_button(cx).into_any_element()),
                 cx,
@@ -97,58 +123,58 @@ impl MusicApp {
             return self.render_search_start(window, cx);
         }
         if self.listed().is_empty() && !self.filter.trim().is_empty() {
-            return self.render_no_matches(cx).into_any_element();
+            return self.render_no_matches(cx);
         }
         if self.listed().is_empty() {
             let (title, description, icon) = match self.page {
                 Page::Favorites => (
-                    "A little love goes a long way",
-                    "Use the heart beside a song to keep it in your favorites.",
+                    "No favorites yet",
+                    "Click the heart on a song to add it.",
                     IconName::Heart,
                 ),
                 Page::Queue => (
-                    "Your queue is clear",
-                    "Play an album or add tracks to your queue. They will appear here.",
+                    "The queue is empty",
+                    "Play an album, or add tracks from their menu.",
                     IconName::ListMusic,
                 ),
                 Page::Playlists => (
-                    "Make something your own",
-                    "Create a playlist, then add songs using a track's menu.",
+                    "No playlists yet",
+                    "Create one with Ctrl+N, or import an M3U file.",
                     IconName::ListMusic,
                 ),
                 Page::Playlist(_) => (
-                    "Your next great mix starts here",
-                    "Browse Songs and use a track's menu to add it to this playlist.",
+                    "This playlist is empty",
+                    "Drag songs onto it in the sidebar, or add them from their menu.",
                     IconName::ListMusic,
                 ),
                 Page::SmartPlaylist(_) => (
                     "No tracks match this smart mix",
-                    "Add matching audio files or adjust your smart mix query criteria.",
+                    "Edit the mix to change its rules.",
                     IconName::AudioLines,
                 ),
                 Page::Issue(_) => (
-                    "All clear",
-                    "No track needs this kind of attention any more.",
+                    "Nothing left to fix",
+                    "No track has this problem any more.",
                     IconName::Check,
                 ),
                 Page::RecentlyPlayed => (
                     "Nothing played yet",
-                    "Play something from your library to find it here.",
+                    "Tracks appear here after half of them was played.",
                     IconName::Clock,
                 ),
                 Page::MostPlayed => (
-                    "Your favorites are taking shape",
-                    "Listen to your library and your most played songs will appear here.",
+                    "Nothing played yet",
+                    "Tracks are listed here by play count.",
                     IconName::TrendingUp,
                 ),
                 Page::Search => (
-                    "No matches in your library",
-                    "Try another song, album, artist, or query like format:flac, hires:true, rate>=96000.",
+                    "No results",
+                    "Check the spelling, or search by a rule such as genre:jazz.",
                     IconName::Search,
                 ),
                 _ => (
                     "Nothing here yet",
-                    "Add more music or explore another part of your collection.",
+                    "This page fills up as you add music.",
                     IconName::Music,
                 ),
             };
@@ -161,29 +187,17 @@ impl MusicApp {
         }
     }
 
-    fn render_no_matches(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .pb(px(columns::DOCK_SPACE))
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .child(format!("Nothing here matches “{}”", self.filter.trim())),
-            )
-            .child(
-                Button::new("clear-filter")
-                    .small()
-                    .rounded_full()
-                    .px_4()
-                    .label("Clear filter")
-                    .on_click(cx.listener(|this, _, window, cx| this.close_filter(window, cx))),
-            )
+    fn render_no_matches(&self, cx: &mut Context<Self>) -> AnyElement {
+        let clear = Button::new("clear-filter")
+            .label("Clear filter")
+            .on_click(cx.listener(|this, _, window, cx| this.close_filter(window, cx)));
+        self.render_empty(
+            &format!("Nothing here matches “{}”", self.filter.trim()),
+            "The filter only looks at what is on this page.",
+            IconName::ListFilter,
+            Some(clear.into_any_element()),
+            cx,
+        )
     }
 
     fn render_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -206,11 +220,15 @@ impl MusicApp {
                         strip
                             .px_6()
                             .flex()
-                            .gap(px(grid.gap))
                             .children(
                                 (first..(first + grid.columns).min(count))
                                     .map(|index| {
-                                        this.cell(index, Some(grid.cell), height, window, cx)
+                                        let spot = Spot::Entry(index);
+                                        let width = Some(grid.card());
+                                        div()
+                                            .w(px(grid.step(index - first)))
+                                            .flex_shrink_0()
+                                            .child(this.cell(spot, width, height, window, cx))
                                     })
                                     .collect::<Vec<_>>(),
                             )
@@ -221,9 +239,12 @@ impl MusicApp {
             .unwrap_or_default()
         })
         .track_scroll(&self.gallery_scroll)
+        .pt_2()
         .size_full();
         div()
             .relative()
+            // The shadows of the first covers would be cut off without this room above them.
+            .mt(px(-8.))
             .flex_1()
             .min_h_0()
             .child(gallery)
@@ -243,7 +264,7 @@ impl MusicApp {
                 range
                     .map(|index| {
                         if index < count {
-                            this.cell(index, None, height, window, cx)
+                            this.cell(Spot::Entry(index), None, height, window, cx)
                         } else {
                             div()
                                 .w_full()
@@ -287,6 +308,7 @@ impl MusicApp {
                 Some(ViewKind::Artists) => "artist",
                 Some(ViewKind::Genres) => "genre",
                 Some(ViewKind::Playlists) => "playlist",
+                Some(ViewKind::Folders | ViewKind::Folder) => "folder",
                 _ => "item",
             };
             count_label(self.listed().len(), noun)
@@ -302,7 +324,7 @@ impl MusicApp {
             .pt_3()
             .text_center()
             .text_xs()
-            .text_color(cx.theme().muted_foreground.opacity(0.7))
+            .text_color(cx.theme().muted_foreground)
             .child(text)
             .into_any_element()
     }
@@ -353,14 +375,17 @@ impl MusicApp {
                 }
             }
             // Play button and arrow.
-            return headings
-                .child(space(24.))
-                .child(space(14.))
-                .into_any_element();
+            return headings.child(space(2. * button::ENTRY)).into_any_element();
         }
         let table = self.table_columns(window);
+        // A folder with nothing but folders has none of what the other columns tell.
+        let tracks = self.row_summary.count > 0;
         headings = headings
-            .child(space(columns::NUMBER).text_center().child("#"))
+            .child(
+                space(columns::NUMBER)
+                    .text_center()
+                    .when(tracks, |d| d.child("#")),
+            )
             .when(self.row_artwork(), |d| d.child(space(columns::ARTWORK)))
             .child(
                 heading("Title", Some(SortKey::Title), false, 0.)
@@ -368,6 +393,9 @@ impl MusicApp {
                     .flex_1()
                     .flex_shrink(1.),
             );
+        if !tracks {
+            return headings.into_any_element();
+        }
         for (column, width) in table.columns {
             headings = headings.child(heading(
                 column.label(),
@@ -396,13 +424,10 @@ impl MusicApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = self.studio_palette();
-        div()
-            .flex_1()
-            .min_h_0()
+        let content = div()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
             .gap_4()
             .p_6()
             .child(
@@ -419,7 +444,11 @@ impl MusicApp {
             )
             .child(
                 div()
+                    .max_w(px(560.))
                     .text_xl()
+                    .text_center()
+                    .line_clamp(3)
+                    .text_ellipsis()
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .child(title.to_owned()),
             )
@@ -431,15 +460,13 @@ impl MusicApp {
                     .text_color(cx.theme().muted_foreground)
                     .child(description.to_owned()),
             )
-            .children(action)
-            .into_any_element()
+            .children(action);
+        Empty(content).into_any_element()
     }
 
     fn add_folder_button(&self, cx: &mut Context<Self>) -> Button {
         Button::new("empty-add-folder")
             .primary()
-            .rounded_full()
-            .px_5()
             .label("Add music folder")
             .icon(Icon::new(IconName::Plus))
             .disabled(self.picking_file || self.scanning)

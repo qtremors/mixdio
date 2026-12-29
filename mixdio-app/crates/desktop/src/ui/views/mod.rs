@@ -32,6 +32,7 @@ mod toolbar;
 mod unavailable;
 mod view_options;
 mod window;
+mod work;
 
 pub(super) use unavailable::LibraryFailure;
 
@@ -48,9 +49,10 @@ impl MusicApp {
     ) -> AnyElement {
         let header = self.render_header(window, cx);
         let content = self.render_content(window, cx);
-        let content = motion::enter(
+        let content = motion::unveil(
             div().flex_1().min_h_0().flex().flex_col().child(content),
             ("page-enter", self.page_revision),
+            cx.theme().background,
             self.preferences.reduce_motion,
         );
         div()
@@ -103,6 +105,7 @@ impl MusicApp {
         );
         let sidebar_shown =
             columns::RAIL_WIDTH + (columns::SIDEBAR_WIDTH - columns::RAIL_WIDTH) * named;
+        let ground = cx.theme().background;
         let panels = &self.panels;
         let workspace = div()
             .flex_1()
@@ -129,9 +132,40 @@ impl MusicApp {
                                 .top_0()
                                 .bottom_0()
                                 .right(px(-columns::DRAWER_WIDTH * (1. - shown)))
-                                .child(show(&panels.drawer, side(columns::DRAWER_WIDTH), window)),
+                                .child(show(&panels.drawer, side(columns::DRAWER_WIDTH), window))
+                                // The same in the side panel, for as far as the dock covers it.
+                                .when(dock_right < columns::DRAWER_WIDTH * shown, |d| {
+                                    let card = self.studio_palette().card;
+                                    d.child(
+                                        div()
+                                            .absolute()
+                                            .bottom_0()
+                                            .left(px(1.))
+                                            .right_0()
+                                            .h(px(columns::DOCK_SPACE))
+                                            .bg(linear_gradient(
+                                                180.,
+                                                linear_color_stop(card.opacity(0.), 0.),
+                                                linear_color_stop(card, 0.45),
+                                            )),
+                                    )
+                                }),
                         )
                     })
+                    // What scrolls below the dock fades out instead of showing beneath its edge.
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right(px(columns::DRAWER_WIDTH * shown))
+                            .h(px(columns::DOCK_SPACE))
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(ground.opacity(0.), 0.),
+                                linear_color_stop(ground, 0.45),
+                            )),
+                    )
                     .children(notice)
                     .child(
                         div()

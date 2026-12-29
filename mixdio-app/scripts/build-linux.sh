@@ -1,4 +1,9 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2025-2026 Tremors and contributors
+#
+# Tests, builds, and packs Mixdio for this machine's architecture: a tar archive, a .deb where
+# dpkg-deb is there, and checksums.
 set -euo pipefail
 app_root=$(cd "$(dirname "$0")/.." && pwd)
 repository_root=$(cd "$app_root/.." && pwd)
@@ -20,7 +25,12 @@ fi
 cargo test --locked -p mixdio-core
 arguments=(build --locked -p mixdio)
 if [[ "$profile" == release ]]; then arguments+=(--release); fi
-cargo "${arguments[@]}"
+# Leave the folders of this machine, and with them the name of its user, out of the program.
+separator=$'\x1f'
+flags="--remap-path-prefix=$repository_root=mixdio$separator--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo"
+flags+="$separator--remap-path-prefix=$target_directory=target"
+if [[ -n "${RUSTFLAGS:-}" ]]; then flags="${RUSTFLAGS// /$separator}$separator$flags"; fi
+CARGO_ENCODED_RUSTFLAGS=$flags cargo "${arguments[@]}"
 version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
 if [[ -z "$version" ]]; then
     printf 'Error: could not read workspace version from Cargo.toml\n' >&2
@@ -39,75 +49,103 @@ staging=$(mktemp -d "$PWD/dist/linux-package.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 mkdir "$staging/$name"
 install -m 755 "$target_directory/$profile/mixdio" "$staging/$name/mixdio"
-cp "$repository_root/"{LICENSE.md,README.md,DEVELOPMENT.md,RELEASES.md,CHANGELOG.md,TASKS.md,PRIVACY.md} "$staging/$name/"
-cp "$repository_root/assets/Mixdio.png" "$staging/$name/mixdio.png"
-# Ship the exact local source, including new files and uncommitted edits.
-git -C "$repository_root" ls-files --cached --others --exclude-standard -z > "$staging/source-candidates"
-while IFS= read -r -d '' file; do
-    if [[ -f "$repository_root/$file" ]]; then printf '%s\0' "$file"; fi
-done < "$staging/source-candidates" > "$staging/source-files"
-mkdir "$staging/source"
-tar -C "$repository_root" --null -T "$staging/source-files" -cf - | tar -C "$staging/source" -xf -
-(
-    cd "$staging/source/mixdio-app"
-    cargo vendor --locked --versioned-dirs vendor > "$staging/vendor-config"
-    printf '\n' >> .cargo/config.toml
-    cat "$staging/vendor-config" >> .cargo/config.toml
-)
-source_name="$name-source.tar.gz"
-tar -C "$staging/source" -czf "dist/$source_name" .
-(cd dist && sha256sum "$source_name" > "$source_name.sha256")
+cp "$repository_root/"{LICENSE.md,README.md,RELEASES.md,CHANGELOG.md,PRIVACY.md} "$staging/$name/"
+cp packaging/linux/{install.sh,mixdio.desktop} "$staging/$name/"
+metainfo=io.github.qtremors.mixdio.metainfo.xml
+sed -e "s/@VERSION@/$version/" -e "s/@DATE@/$(date -u +%F)/" "packaging/linux/$metainfo" \
+    > "$staging/$name/$metainfo"
+cp "$repository_root/assets/Mixdio-256.png" "$staging/$name/mixdio.png"
+rust_target=$(rustc -vV | sed -n 's/^host: //p')
+cargo run --quiet --locked -p mixdio-core --example notices -- "$rust_target" \
+    "$staging/$name/THIRD-PARTY.txt"
 cat > "$staging/$name/SOURCE.txt" <<INFO
 Mixdio $version is licensed GPL-3.0-only; see LICENSE.md.
-Complete corresponding source for this build is available separately in:
-$source_name
-Download it from the same release:
-https://github.com/qtremors/tremors-music/releases/tag/v$version
+Its complete source code is free to download:
+https://github.com/qtremors/mixdio/tree/v$version
 
-The archive includes application and dependency sources, notices, build scripts,
-lockfile and shaders. Publish this matching source archive alongside binary
-downloads at no extra charge when redistributing under GPL v3.
+It has the application, build scripts, lockfile, and shaders. The lockfile names the exact
+version of every dependency, and Cargo downloads their sources from https://crates.io.
 INFO
-cat > "$staging/$name/mixdio.desktop" <<'DESKTOP'
-[Desktop Entry]
-Type=Application
-Name=Mixdio
-Comment=Your music. Your space.
-Exec=mixdio %F
-Icon=mixdio
-Terminal=false
-Categories=AudioVideo;Audio;Player;
-StartupWMClass=mixdio
-MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/aiff;audio/x-aiff;audio/x-caf;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/opus;audio/mp4;audio/x-m4a;audio/x-m4b;audio/aac;audio/x-matroska;audio/x-wavpack;audio/x-ape;audio/x-dsf;audio/x-dff;application/x-cue;audio/x-mpegurl;audio/mpegurl;application/vnd.apple.mpegurl;inode/directory;
-Actions=Toggle;Next;Previous;
-
-[Desktop Action Toggle]
-Name=Play or pause
-Exec=mixdio --toggle
-
-[Desktop Action Next]
-Name=Next track
-Exec=mixdio --next
-
-[Desktop Action Previous]
-Name=Previous track
-Exec=mixdio --previous
-DESKTOP
 cat > "$staging/$name/START-HERE.txt" <<'INFO'
-Run ./mixdio from an extracted folder on a Linux desktop.
-ALSA, Fontconfig/Freetype, X11/Wayland/XKB and a Vulkan driver must be installed.
-A session D-Bus enables media controls. A desktop portal enables the folder picker;
-typed folder paths also work. See DEVELOPMENT.md for build/runtime requirements, checks, and dependency notices.
+Try it:     ./mixdio
+Install it: ./install.sh            for you alone, in ~/.local
+Remove it:  ./install.sh --remove   which keeps your music and your library
 
-This is a native tar package, not a self-contained AppImage. It was built locally;
-compatibility with other Linux distributions must be checked.
+Mixdio needs a Vulkan driver, ALSA, Fontconfig, and X11 or Wayland, which most desktops
+have. A session D-Bus brings media keys, and a desktop portal the folder picker; without
+one, folders can be typed. If it does not start, run it in a terminal to see why.
 
-Licensed under GNU GPL v3; see LICENSE.md. Complete corresponding application
-source, build scripts and vendored dependency sources are available as a separate
-source archive on the same GitHub release. See SOURCE.txt for its exact filename.
-Dependencies retain their own licenses; their notices are included with their sources.
+Licensed under GNU GPL v3; see LICENSE.md. THIRD-PARTY.txt has the licenses of included
+work. SOURCE.txt says where the source code is.
 INFO
 tar -C "$staging" -czf "dist/$name.tar.gz" "$name"
 (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 printf 'Created dist/%s.tar.gz\n' "$name"
-printf 'Created dist/%s\n' "$source_name"
+
+if [[ "$profile" == release ]] && command -v dpkg-deb >/dev/null; then
+    root="$staging/deb"
+    install -Dm755 "$staging/$name/mixdio" "$root/usr/bin/mixdio"
+    install -Dm644 "$staging/$name/mixdio.desktop" "$root/usr/share/applications/mixdio.desktop"
+    install -Dm644 "$staging/$name/$metainfo" "$root/usr/share/metainfo/$metainfo"
+    install -Dm644 "$staging/$name/mixdio.png" \
+        "$root/usr/share/icons/hicolor/256x256/apps/mixdio.png"
+    for notice in LICENSE.md THIRD-PARTY.txt SOURCE.txt; do
+        install -Dm644 "$staging/$name/$notice" "$root/usr/share/doc/mixdio/$notice"
+    done
+    cat > "$root/usr/share/doc/mixdio/copyright" <<'COPYRIGHT'
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Mixdio
+Source: https://github.com/qtremors/mixdio
+
+Files: *
+Copyright: 2025-2026 Tremors and contributors
+License: GPL-3.0-only
+ On Debian systems, the full text is in /usr/share/common-licenses/GPL-3.
+ The licenses of included work are in THIRD-PARTY.txt beside this file.
+COPYRIGHT
+    # Libraries that are only looked for while the app runs are not found by dpkg-shlibdeps.
+    needed="libvulkan1, libfontconfig1"
+    fallback="libc6, libasound2t64 | libasound2, libxcb1, libxkbcommon0, libxkbcommon-x11-0"
+    if command -v dpkg-shlibdeps >/dev/null; then
+        mkdir -p "$staging/shlibs/debian"
+        printf 'Source: mixdio\n\nPackage: mixdio\nArchitecture: any\n' > "$staging/shlibs/debian/control"
+        shlib_err="$staging/shlibs/stderr.log"
+        if shlib_out=$(cd "$staging/shlibs" && dpkg-shlibdeps -O "$root/usr/bin/mixdio" 2>"$shlib_err"); then
+            linked=$(printf '%s\n' "$shlib_out" | sed -n 's/^shlibs:Depends=//p')
+            if [[ -n "$linked" ]]; then
+                needed="$linked, $needed"
+            else
+                printf 'Warning: dpkg-shlibdeps returned no shared library dependencies; using fallback list.\n' >&2
+                needed="$fallback, $needed"
+            fi
+        else
+            printf 'Warning: dpkg-shlibdeps failed; using fallback dependency list.\n' >&2
+            if [[ -s "$shlib_err" ]]; then
+                cat "$shlib_err" >&2
+            fi
+            needed="$fallback, $needed"
+        fi
+    else
+        needed="$fallback, $needed"
+    fi
+    mkdir "$root/DEBIAN"
+    cat > "$root/DEBIAN/control" <<CONTROL
+Package: mixdio
+Version: $version
+Section: sound
+Priority: optional
+Architecture: $(dpkg --print-architecture)
+Installed-Size: $(du -sk "$root/usr" | cut -f1)
+Depends: $needed
+Recommends: mesa-vulkan-drivers, xdg-desktop-portal
+Maintainer: Tremors <187791921+qtremors@users.noreply.github.com>
+Homepage: https://qtremors.github.io/mixdio/
+Description: Play the music on this computer
+ A music player for the files you own, with albums, playlists, synchronized
+ lyrics, tag editing, and an equalizer. It has no accounts and no ads, and
+ never goes online by itself.
+CONTROL
+    dpkg-deb --root-owner-group -Zxz --build "$root" "dist/$name.deb" >/dev/null
+    (cd dist && sha256sum "$name.deb" > "$name.deb.sha256")
+    printf 'Created dist/%s.deb\n' "$name"
+fi

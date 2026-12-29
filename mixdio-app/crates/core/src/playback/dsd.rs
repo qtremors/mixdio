@@ -88,7 +88,11 @@ impl DsdDecoder {
     }
 
     pub fn total_duration(&self) -> Duration {
-        Duration::from_secs_f64(self.info.duration_secs.max(0.0))
+        if self.info.duration_secs.is_finite() {
+            Duration::try_from_secs_f64(self.info.duration_secs.max(0.0)).unwrap_or(Duration::MAX)
+        } else {
+            Duration::ZERO
+        }
     }
 
     pub fn seek(&mut self, to: Duration) -> Result<()> {
@@ -96,7 +100,7 @@ impl DsdDecoder {
             .min(self.total_pcm_frames);
         // Half of the window lies ahead of the sample, and the other half is what came before.
         let ahead = (self.filter.bytes() / 2) as u64;
-        let middle = target_pcm * self.bytes_per_pcm_step as u64;
+        let middle = target_pcm.saturating_mul(self.bytes_per_pcm_step as u64);
         let target_dsd_byte = middle.saturating_sub(ahead);
         let channels = self.info.channels as u64;
 
@@ -105,7 +109,10 @@ impl DsdDecoder {
                 let bsz = self.info.block_size_per_channel as u64;
                 let block_idx = target_dsd_byte / bsz;
                 let within_block = (target_dsd_byte % bsz) as usize;
-                let file_off = self.info.data_offset + block_idx * bsz * channels;
+                let file_off = self
+                    .info
+                    .data_offset
+                    .saturating_add(block_idx.saturating_mul(bsz).saturating_mul(channels));
                 self.reader.seek(SeekFrom::Start(file_off))?;
                 self.block_valid = 0;
                 self.block_pos = 0;
@@ -114,7 +121,10 @@ impl DsdDecoder {
                 }
             }
             DsdFormat::Dff => {
-                let file_off = self.info.data_offset + target_dsd_byte * channels;
+                let file_off = self
+                    .info
+                    .data_offset
+                    .saturating_add(target_dsd_byte.saturating_mul(channels));
                 self.reader.seek(SeekFrom::Start(file_off))?;
                 self.block_valid = 0;
                 self.block_pos = 0;

@@ -154,6 +154,7 @@ mod tests {
                 .collect(),
             playlists: Vec::new(),
             artwork: Vec::new(),
+            drawings: Vec::new(),
             listens: Vec::new(),
         }
     }

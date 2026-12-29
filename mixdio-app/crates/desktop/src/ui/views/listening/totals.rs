@@ -44,10 +44,10 @@ impl MusicApp {
         let tint = self
             .artwork_tint(cover.as_ref(), cx)
             .unwrap_or(cx.theme().primary);
+        // As wide as one of the lists below, and the figures as two with the gap between them.
         let hero = div()
-            .flex_grow(2.)
-            .flex_shrink(1.)
-            .flex_basis(px(320.))
+            .flex_1()
+            .min_w_0()
             .p_5()
             .rounded_2xl()
             .bg(linear_gradient(
@@ -74,23 +74,32 @@ impl MusicApp {
                     .font_weight(FontWeight::EXTRA_BOLD)
                     .child(time_label(report.seconds)),
             )
-            .child(
-                div().flex().child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .rounded_full()
-                        .bg(cx.theme().foreground.opacity(0.09))
-                        .text_xs()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(change_label(report)),
-                ),
+            .when_some(
+                {
+                    let change = change_label(report);
+                    (!change.is_empty()).then_some(change)
+                },
+                |d, change| {
+                    d.child(
+                        div().flex().child(
+                            div()
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .bg(cx.theme().foreground.opacity(0.09))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(change),
+                        ),
+                    )
+                },
             );
 
         let mut figures = div()
-            .flex_grow(3.)
+            .flex_grow(2.)
             .flex_shrink(1.)
-            .flex_basis(px(400.))
+            .flex_basis(px(12.))
+            .min_w(px(400.))
             .flex()
             .gap_3();
         for (icon, value, label, detail) in [
@@ -169,7 +178,8 @@ impl MusicApp {
             .flex()
             .flex_wrap()
             .gap_3()
-            .child(hero)
+            // Padding of its own would make it wider than the lists.
+            .child(div().flex_1().min_w(px(270.)).flex().child(hero))
             .child(figures)
             .into_any_element()
     }

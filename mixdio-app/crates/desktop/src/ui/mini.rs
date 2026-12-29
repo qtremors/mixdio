@@ -4,7 +4,7 @@
 //! A small window with the playing track and its controls, shown instead of the main window. Both
 //! draw the same [`MusicApp`].
 
-use super::{views::controls::round_button, *};
+use super::{button::TOOL, views::controls::round_button, *};
 use crate::native;
 use gpui_kit::{TitlebarOptions, WindowControlArea, WindowDecorations};
 
@@ -16,7 +16,7 @@ const MARGIN: f32 = 24.;
 
 /// The mini player while it is open.
 pub(super) struct Open {
-    window: AnyWindowHandle,
+    pub(super) window: AnyWindowHandle,
     view: Entity<MiniPlayer>,
 }
 
@@ -56,6 +56,10 @@ impl MiniPlayer {
                     };
                     this.seeking = !done;
                     let _ = this.app.update(cx, |app, cx| {
+                        if done && !app.seeking {
+                            return;
+                        }
+                        app.seeking = !done;
                         let position = app.duration * f64::from(percent) / 100.;
                         if done {
                             app.seek_to(position);
@@ -76,12 +80,16 @@ impl MiniPlayer {
 
     /// Move the seek bar along and draw again.
     pub fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.seeking
-            && let Some(app) = self.app.upgrade()
-        {
-            let percent = app.read(cx).played_percent();
-            self.seek
-                .update(cx, |slider, cx| slider.set_value(percent, window, cx));
+        if let Some(app) = self.app.upgrade() {
+            let app_state = app.read(cx);
+            if self.seeking && !app_state.seeking {
+                self.seeking = false;
+            }
+            if !self.seeking {
+                let percent = app_state.played_percent();
+                self.seek
+                    .update(cx, |slider, cx| slider.set_value(percent, window, cx));
+            }
         }
         cx.notify();
     }
@@ -121,7 +129,17 @@ impl MusicApp {
 
     /// Replace the main window, which is `window`, with the mini player.
     pub(in crate::ui) fn enter_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mini.is_some() {
+        if let Some(mini) = &self.mini {
+            let handle = mini.window;
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    native::show(window);
+                    cx.activate(true);
+                });
+            });
+            return;
+        }
+        if self.mini_opening {
             return;
         }
         // Unsaved edits and questions stay in sight.
@@ -133,6 +151,7 @@ impl MusicApp {
         if self.immersive {
             self.fullscreen(window, cx);
         }
+        self.mini_opening = true;
         let app = cx.entity();
         let bounds = window_state::mini_bounds(
             &self.paths.data,
@@ -142,6 +161,10 @@ impl MusicApp {
         );
         // The app is being updated, and the new window draws it right away.
         window.defer(cx, move |window, cx| {
+            if app.read(cx).mini.is_some() {
+                app.update(cx, |app, _| app.mini_opening = false);
+                return;
+            }
             let opened = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -164,6 +187,7 @@ impl MusicApp {
                     let _ = handle.update(cx, |_, window, _| native::keep_on_top(window, true));
                     native::hide(window);
                     app.update(cx, |app, cx| {
+                        app.mini_opening = false;
                         app.mini = Some(Open {
                             window: handle,
                             view,
@@ -174,6 +198,7 @@ impl MusicApp {
                 Err(error) => {
                     log::error!("Could not open the mini player: {error:#}");
                     app.update(cx, |app, cx| {
+                        app.mini_opening = false;
                         app.status = "Could not open the mini player.".into();
                         cx.notify();
                     });
@@ -184,6 +209,8 @@ impl MusicApp {
 
     /// Return to the main window. `window` is either of the two.
     pub(in crate::ui) fn leave_mini_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.mini_opening = false;
+        self.seeking = false;
         let Some(mini) = self.mini.take() else {
             return;
         };
@@ -242,9 +269,12 @@ impl MusicApp {
         });
         let mono = cx.theme().mono_font_family.clone();
         let muted = cx.theme().muted_foreground;
+        let width = self.time_width(false);
         let time = move |seconds: f64, right: bool| {
             div()
-                .w(px(36.))
+                .w(px(width))
+                .flex_shrink_0()
+                .whitespace_nowrap()
                 .when(right, |d| d.text_right())
                 .font_family(mono.clone())
                 .text_xs()
@@ -265,6 +295,7 @@ impl MusicApp {
                 div()
                     .truncate()
                     .text_sm()
+                    .line_height(px(20.))
                     .font_weight(FontWeight::BOLD)
                     .child(title),
             )
@@ -272,15 +303,18 @@ impl MusicApp {
                 div()
                     .truncate()
                     .text_xs()
+                    .line_height(px(16.))
                     .text_color(cx.theme().muted_foreground)
                     .child(artist),
             );
-        let expand = div().occlude().child(
+        // The icons at the sides line up with the text and the times.
+        let expand = div().occlude().mt(px(-7.)).mr(px(-7.)).child(
             round_button(
                 "mini-expand",
                 Icon::new(IconName::Maximize),
                 "Back to the full window",
             )
+            .height(TOOL)
             .tooltip("Back to the full window · Ctrl+Shift+M")
             .on_click(cx.listener(|this, _, window, cx| this.leave_mini_player(window, cx))),
         );
@@ -288,9 +322,9 @@ impl MusicApp {
             .flex()
             .items_center()
             .justify_between()
-            .child(div().occlude().children(favorite))
+            .child(div().w(px(TOOL)).ml(px(-8.)).occlude().children(favorite))
             .child(div().occlude().child(self.transport_controls(false, cx)))
-            .child(div().occlude().child(self.mute_button(cx)));
+            .child(div().mr(px(-7.)).occlude().child(self.mute_button(cx)));
         let position = div()
             .flex()
             .items_center()
@@ -299,7 +333,8 @@ impl MusicApp {
             .child(
                 div().flex_1().occlude().child(
                     Slider::new(seek)
-                        .horizontal()
+                        .quiet()
+                        .accessibility_label("Playback position")
                         .disabled(disabled || self.duration <= 0.),
                 ),
             )
@@ -310,13 +345,13 @@ impl MusicApp {
             .p_3()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .child(
                 div()
                     .flex()
                     .gap_3()
                     .child(cover_element(
-                        current.as_ref().and_then(|song| song.cover.clone()),
+                        current.as_ref().map(|song| song.shown_cover()),
                         COVER,
                         cx,
                     ))
@@ -340,6 +375,7 @@ impl MusicApp {
             )
             .child(position);
 
+        let mini_focus = focus.clone();
         Self::playback_actions(div(), cx)
             .id("mini-player")
             .key_context("Player")
@@ -358,7 +394,18 @@ impl MusicApp {
             .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, window, cx| {
                 this.wheel_volume(event, window, cx)
             }))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_action(cx.listener(|this, _: &MoveLeft, _, cx| {
+                this.seek_to((this.position - 5.).max(0.));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &MoveRight, _, cx| {
+                this.seek_to((this.position + 5.).min(this.duration));
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if window.focused(cx).as_ref() != Some(&mini_focus) {
+                    return;
+                }
                 if event.keystroke.key == "space" && !event.keystroke.modifiers.modified() {
                     this.toggle();
                     this.queue_changed();

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 
-//! Take back the most recent removal from a playlist, the queue, or smart mixes.
+//! Take back the most recent removal from a playlist, the queue, or smart mixes, or a reset of the sound.
 
 use super::*;
-use mixdio_core::smart::SmartPlaylist;
+use mixdio_core::{playback::effects::Effects, smart::SmartPlaylist};
 
 enum Action {
     Playlist {
@@ -20,6 +20,8 @@ enum Action {
     /// The queue and the position within its current track.
     Queue(Box<Queue>, f64),
     SmartMix(usize, SmartPlaylist),
+    /// The effects and the playback speed.
+    Sound(Box<Effects>, f32),
 }
 
 /// The last change that can be taken back.
@@ -105,6 +107,23 @@ impl MusicApp {
         self.remember(Action::SmartMix(index, mix), message);
     }
 
+    /// Everything on the sound pages as it is out of the box.
+    pub(in crate::ui) fn reset_sound(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let action = Action::Sound(
+            Box::new(self.preferences.audio_effects.clone()),
+            self.preferences.playback_speed,
+        );
+        self.set_sound(
+            |preferences| {
+                preferences.audio_effects = Effects::default();
+                preferences.playback_speed = 1.;
+            },
+            window,
+            cx,
+        );
+        self.remember(action, "Sound settings reset.".into());
+    }
+
     /// Keep the queue as it is now, before a change described by `message`.
     pub(in crate::ui) fn remember_queue(&mut self, message: String) {
         if self.queue.is_empty() {
@@ -117,19 +136,90 @@ impl MusicApp {
         }
     }
 
-    pub(in crate::ui) fn undo_last(&mut self) {
+    pub(in crate::ui) fn clear_undo_queue(&mut self) {
+        if matches!(
+            self.undo.as_ref().map(|undo| &undo.action),
+            Some(Action::Queue(..))
+        ) {
+            self.undo = None;
+        }
+    }
+
+    pub(in crate::ui) fn clear_undo_sound(&mut self) {
+        if matches!(
+            self.undo.as_ref().map(|undo| &undo.action),
+            Some(Action::Sound(..))
+        ) {
+            self.undo = None;
+        }
+    }
+
+    pub(in crate::ui) fn clear_undo_smart_mix(&mut self) {
+        if matches!(
+            self.undo.as_ref().map(|undo| &undo.action),
+            Some(Action::SmartMix(..))
+        ) {
+            self.undo = None;
+        }
+    }
+
+    pub(in crate::ui) fn clear_undo_playlist(&mut self, playlist_id: Option<i64>) {
+        let stale = match self.undo.as_ref().map(|undo| &undo.action) {
+            Some(Action::Entries { playlist, .. }) => playlist_id.is_none_or(|id| id == *playlist),
+            Some(Action::Playlist { .. }) => playlist_id.is_none(),
+            _ => false,
+        };
+        if stale {
+            self.undo = None;
+        }
+    }
+
+    /// Forget the remembered undo action if the library no longer holds what it refers to.
+    pub(in crate::ui) fn prune_undo(&mut self) {
+        let Some(undo) = &self.undo else {
+            return;
+        };
+        if !undo_still_valid(&undo.action, &self.snapshot) {
+            self.undo = None;
+        }
+    }
+
+    pub(in crate::ui) fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(undo) = self.undo.take() else {
             self.status = "Nothing to undo.".into();
             return;
         };
+        let present: std::collections::HashSet<i64> =
+            self.snapshot.songs.iter().map(|song| song.id).collect();
         match undo.action {
             Action::Playlist { name, songs, cover } => {
+                let had_songs = !songs.is_empty();
+                let songs: Vec<i64> = songs
+                    .into_iter()
+                    .filter(|id| present.contains(id))
+                    .collect();
+                if had_songs && songs.is_empty() {
+                    self.status = "Those tracks are no longer in your library.".into();
+                    return;
+                }
                 self.status = format!("Restored playlist {name}.");
                 self.send_library(LibraryCommand::CreatePlaylistWith { name, songs, cover });
             }
             Action::Entries { playlist, songs } => {
-                self.status = format!("Put {} back.", count_label(songs.len(), "track"));
-                for (song, index) in songs {
+                if !self.snapshot.playlists.iter().any(|p| p.id == playlist) {
+                    self.status = "That playlist no longer exists.".into();
+                    return;
+                }
+                let valid: Vec<_> = songs
+                    .into_iter()
+                    .filter(|(song, _)| present.contains(song))
+                    .collect();
+                if valid.is_empty() {
+                    self.status = "Those tracks are no longer in your library.".into();
+                    return;
+                }
+                self.status = format!("Put {} back.", count_label(valid.len(), "track"));
+                for (song, index) in valid {
                     self.send_library(LibraryCommand::InsertEntry {
                         playlist,
                         song,
@@ -138,8 +228,26 @@ impl MusicApp {
                 }
             }
             Action::Queue(queue, position) => {
-                self.restore_queue(*queue, position);
+                let had_tracks = !queue.is_empty();
+                let mut saved = *queue;
+                let same_track = !saved.reconcile(&self.snapshot.songs);
+                if had_tracks && saved.is_empty() {
+                    self.status = "Those tracks are no longer in your library.".into();
+                    return;
+                }
+                self.restore_queue(saved, position, same_track);
                 self.status = "Restored the queue.".into();
+            }
+            Action::Sound(effects, speed) => {
+                self.set_sound(
+                    |preferences| {
+                        preferences.audio_effects = *effects;
+                        preferences.playback_speed = speed;
+                    },
+                    window,
+                    cx,
+                );
+                self.status = "Restored the sound settings.".into();
             }
             Action::SmartMix(index, mix) => {
                 self.status = format!("Restored smart mix {}.", mix.name);
@@ -151,10 +259,8 @@ impl MusicApp {
     }
 
     /// Bring back a queue without interrupting the track that plays now.
-    fn restore_queue(&mut self, mut saved: Queue, position: f64) {
+    fn restore_queue(&mut self, mut saved: Queue, position: f64, same_track: bool) {
         saved.repeat = self.queue.repeat;
-        // Tracks may have left the library or changed since.
-        let same_track = !saved.reconcile(&self.snapshot.songs);
         let playing = self
             .queue
             .current()
@@ -185,7 +291,84 @@ impl MusicApp {
                 }
             }
         }
+        self.selection.clear_queued();
         self.persist_modes();
         self.queue_changed();
+    }
+}
+
+fn undo_still_valid(action: &Action, snapshot: &Snapshot) -> bool {
+    let has_song = |id: i64| snapshot.songs.iter().any(|song| song.id == id);
+    match action {
+        Action::Playlist { songs, .. } => songs.is_empty() || songs.iter().any(|id| has_song(*id)),
+        Action::Entries { playlist, songs } => {
+            snapshot.playlists.iter().any(|p| p.id == *playlist)
+                && songs.iter().any(|(id, _)| has_song(*id))
+        }
+        Action::Queue(queue, _) => {
+            queue.is_empty()
+                || queue
+                    .ordered()
+                    .iter()
+                    .any(|song| song.is_outside() || has_song(song.id))
+        }
+        Action::SmartMix(..) | Action::Sound(..) => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // The interface toolkit exports a `test` attribute of its own.
+    use core::prelude::v1::test;
+    use mixdio_core::model::Playlist;
+
+    fn snapshot_with(song_ids: &[i64], playlist_ids: &[i64]) -> Snapshot {
+        Snapshot {
+            songs: song_ids
+                .iter()
+                .map(|&id| {
+                    Arc::new(Song {
+                        id,
+                        ..Default::default()
+                    })
+                })
+                .collect(),
+            playlists: playlist_ids
+                .iter()
+                .map(|&id| Playlist {
+                    id,
+                    name: format!("List {id}"),
+                    entries: Vec::new(),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn undo_validation_rejects_missing_playlists_and_tracks() {
+        let entries = Action::Entries {
+            playlist: 5,
+            songs: vec![(1, 0), (2, 1)],
+        };
+        assert!(undo_still_valid(&entries, &snapshot_with(&[1], &[5])));
+        assert!(!undo_still_valid(&entries, &snapshot_with(&[1], &[9])));
+        assert!(!undo_still_valid(&entries, &snapshot_with(&[3], &[5])));
+
+        let playlist = Action::Playlist {
+            name: "Mix".into(),
+            songs: vec![10, 20],
+            cover: None,
+        };
+        assert!(undo_still_valid(&playlist, &snapshot_with(&[20], &[])));
+        assert!(!undo_still_valid(&playlist, &snapshot_with(&[99], &[])));
+
+        let empty_playlist = Action::Playlist {
+            name: "Empty".into(),
+            songs: Vec::new(),
+            cover: None,
+        };
+        assert!(undo_still_valid(&empty_playlist, &snapshot_with(&[], &[])));
     }
 }

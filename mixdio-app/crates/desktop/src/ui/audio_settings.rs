@@ -60,6 +60,7 @@ impl Controls {
                             12 => this.preferences.playback_speed = *value,
                             _ => unreachable!(),
                         }
+                        this.clear_undo_sound();
                         this.send_audio(AudioCommand::Effects(
                             this.preferences.audio_effects.clone(),
                         ));
@@ -116,6 +117,7 @@ impl MusicApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.clear_undo_sound();
         change(&mut self.preferences);
         self.initialize_sound(window, cx);
         self.persist_modes();
@@ -128,6 +130,7 @@ impl MusicApp {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut Effects),
     ) {
+        self.clear_undo_sound();
         change(&mut self.preferences.audio_effects);
         self.send_audio(AudioCommand::Effects(
             self.preferences.audio_effects.clone(),

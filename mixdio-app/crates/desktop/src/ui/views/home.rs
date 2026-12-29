@@ -7,6 +7,7 @@ use super::{
     scroll_area::{page_area, scrolled},
     *,
 };
+use crate::ui::panels::Spot;
 
 /// Shelves this close to the visible part of the page are ready before they scroll into it.
 const READY: Pixels = px(480.);
@@ -24,7 +25,39 @@ fn near(scroll: &ScrollHandle, step: f32, columns: usize) -> std::ops::Range<usi
     first.saturating_sub(2)..first + shown + 3
 }
 
+/// Rules that show what the search understands.
+const EXAMPLES: [&str; 8] = [
+    "genre:jazz",
+    "year>=2020",
+    "format:flac",
+    "hires:true",
+    "added<30d",
+    "plays>=10",
+    "duration>10m",
+    "lyrics:yes",
+];
+
 impl MusicApp {
+    /// A rule that searches for itself when it is clicked.
+    fn search_example(&self, rule: &'static str, cx: &mut Context<Self>) -> Button {
+        Button::new(rule)
+            .accessibility_label(format!("Search for {rule}"))
+            .child(
+                div()
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .font_features(gpui::FontFeatures::disable_ligatures())
+                    .text_xs()
+                    .child(rule),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.search.update(cx, |input, cx| {
+                    input.set_value(rule, window, cx);
+                    input.focus(window, cx);
+                });
+                this.search_for(rule.to_owned(), cx);
+            }))
+    }
+
     /// The height of a part of the page that is too far from view to be worth building.
     fn far_away(&self, item: usize) -> Option<Pixels> {
         let view = self.page_scroll.bounds();
@@ -41,7 +74,7 @@ impl MusicApp {
     ) -> AnyElement {
         let palette = self.studio_palette();
         let grid = self.grid(window, Layout::Grid);
-        let card_width = grid.cell;
+        let card_width = grid.card();
         let mut body = page_area("home-content")
             .restrict_scroll_to_axis()
             .px_6()
@@ -50,7 +83,7 @@ impl MusicApp {
             .gap_7();
         let hires_count = self.snapshot.overview.hires;
         let hires_sub = if hires_count > 0 {
-            format!("{hires_count} hi-res masters")
+            count_label(hires_count, "track")
         } else {
             "24-bit, >48 kHz & DSD".into()
         };
@@ -58,7 +91,7 @@ impl MusicApp {
         let fav_sub = if fav_count > 0 {
             count_label(fav_count, "favorite")
         } else {
-            "Your starred tracks".into()
+            "No favorites yet".into()
         };
         let mut quick_cards: Vec<AnyElement> = Vec::new();
         for (label, subtitle, page, icon, badge_bg, badge_fg) in [
@@ -80,7 +113,7 @@ impl MusicApp {
             ),
             (
                 "Recently played",
-                "What you heard lately".into(),
+                "Listening history".into(),
                 Page::RecentlyPlayed,
                 IconName::Clock,
                 palette.emerald_bg,
@@ -88,7 +121,7 @@ impl MusicApp {
             ),
             (
                 "Most played",
-                "Your heavy rotation".into(),
+                "By play count".into(),
                 Page::MostPlayed,
                 IconName::TrendingUp,
                 palette.pill,
@@ -110,7 +143,7 @@ impl MusicApp {
                     .key_context("CollectionCard")
                     .role(gpui_kit::accesskit::Role::Button)
                     .aria_label(label)
-                    .focus(|d| d.bg(palette.card_high))
+                    .focus_visible(|d| d.border_color(cx.theme().ring))
                     .on_action(
                         cx.listener(move |this, _: &ActivateCollection, window, cx| {
                             this.navigate(keyboard_page.clone(), window, cx)
@@ -120,15 +153,12 @@ impl MusicApp {
                     .min_w_0()
                     .p_4()
                     .rounded_2xl()
-                    .bg(palette.card)
                     .border_1()
                     .border_color(palette.hairline)
                     .flex()
                     .items_center()
                     .gap_3()
                     .cursor_pointer()
-                    .hover(|d| d.bg(palette.card_high))
-                    .active(|d| d.bg(palette.pressed))
                     .child(
                         div()
                             .size(px(42.))
@@ -164,10 +194,11 @@ impl MusicApp {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.navigate(page.clone(), window, cx)
                     }))
+                    .map(|tile| motion::lights(tile, palette.lit_from(palette.card)))
                     .into_any_element(),
             );
         }
-        let shortcuts = if self.right_drawer.is_some() {
+        let shortcuts = if self.page_width(window) < 900. {
             let mut iter = quick_cards.into_iter();
             let row1 = div().flex().gap_3().children(iter.by_ref().take(2));
             let row2 = div().flex().gap_3().children(iter);
@@ -182,15 +213,18 @@ impl MusicApp {
             div().px_2().flex().gap_3().children(quick_cards)
         };
         body = body.child(shortcuts);
-        for (section_index, section) in self.snapshot.overview.home.iter().enumerate() {
-            let page = section.page.clone();
-            let scroll = self.home_scroll.entry(section.title).or_default().clone();
+        let mut shown = Vec::new();
+        let sections = self.snapshot.overview.home.len();
+        for section_index in 0..sections {
+            let section = &self.snapshot.overview.home[section_index];
+            let (title, count, page) = (section.title, section.rows.len(), section.page.clone());
+            let scroll = self.home_scroll.entry(title).or_default().clone();
             // The shortcuts come first among the page's children.
             if let Some(height) = self.far_away(section_index + 1) {
                 body = body.child(div().flex_shrink_0().h(height));
                 continue;
             }
-            let fits = section.rows.len() <= grid.columns;
+            let fits = count <= grid.columns;
             // One card stays in view to show where the shelf continues.
             let leap = grid.columns.saturating_sub(1).max(1) as f32;
             let mut shelf = div().flex_shrink_0().flex().flex_col().gap_3().child(
@@ -204,7 +238,7 @@ impl MusicApp {
                             .flex_1()
                             .text_xl()
                             .font_weight(FontWeight::EXTRA_BOLD)
-                            .child(section.title),
+                            .child(title),
                     )
                     .when(!fits, |d| {
                         d.children(
@@ -224,8 +258,6 @@ impl MusicApp {
                                     section_index,
                                 ))
                                 .ghost()
-                                .small()
-                                .rounded_full()
                                 .icon(Icon::new(icon))
                                 .tooltip(label)
                                 .accessibility_label(label)
@@ -239,7 +271,7 @@ impl MusicApp {
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| {
                                         let mut offset = glide::destination(&handle, cx);
-                                        offset.x -= px(direction * (card_width + grid.gap) * leap);
+                                        offset.x -= px(direction * grid.pitch() * leap);
                                         let view = this.panels.page.entity_id();
                                         glide::to(&handle, offset, view, window, cx);
                                     },
@@ -250,8 +282,8 @@ impl MusicApp {
                     .child(
                         Button::new(("shelf-all", section_index))
                             .ghost()
-                            .small()
-                            .rounded_full()
+                            // Its text ends where the cards do.
+                            .mr(px(-17.))
                             .label("See all")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.navigate(page.clone(), window, cx)
@@ -263,38 +295,65 @@ impl MusicApp {
                 .w_full()
                 .flex()
                 .items_start()
-                .gap(px(grid.gap))
-                .pb_3()
+                // Scrolling counts what is on the left also as room behind the last card.
+                .pl_4()
+                .py_3()
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
                 .track_scroll(&scroll);
-            let near = near(&scroll, card_width + grid.gap, grid.columns);
-            for (index, row) in section.rows.iter().enumerate() {
-                if !near.contains(&index) {
-                    strip = strip.child(div().w(px(card_width)).flex_shrink_0());
+            let near = near(&scroll, grid.pitch(), grid.columns);
+            for item in 0..count {
+                let last = item + 1 == count;
+                let width = if last { card_width } else { grid.step(item) };
+                let place = div().w(px(width)).flex_shrink_0();
+                if !near.contains(&item) {
+                    strip = strip.child(place);
                     continue;
                 }
-                strip = strip.child(div().w(px(card_width)).flex_shrink_0().child(
-                    self.render_collection_card(
-                        row.clone(),
-                        format!("home-shelf-{}-{index}", section.title),
-                        scrolling::FocusTarget::Shelf {
-                            scroll: scroll.clone(),
-                            item: index,
-                            section: section_index,
-                        },
-                        card_width,
-                        window,
-                        cx,
-                    ),
-                ));
+                let spot = Spot::Shelf(section_index, item);
+                let height = card_width + columns::CARD_TEXT;
+                shown.push(spot);
+                let card = self.cell(spot, Some(card_width), height, window, cx);
+                strip = strip.child(place.child(card));
             }
             shelf = shelf
-                .child(strip.horizontal_scrollbar(&scroll))
+                // Wider and higher than the cards, so that their shadows are not cut off.
+                .child(
+                    div()
+                        .mx(px(-16.))
+                        .mt(px(-12.))
+                        .child(strip.horizontal_scrollbar(&scroll)),
+                )
                 .child(glide::wheel(&scroll));
             body = body.child(shelf);
         }
+        self.keep_cells_if(|spot| shown.contains(&spot), cx);
         scrolled(body, &self.page_scroll).into_any_element()
+    }
+
+    /// One card on a shelf.
+    pub(in crate::ui) fn render_shelf_card(
+        &self,
+        shelf: usize,
+        item: usize,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // The library may have changed since the shelf was drawn.
+        let section = self.snapshot.overview.home.get(shelf);
+        let Some((title, row)) = section.and_then(|s| Some((s.title, s.rows.get(item)?.clone())))
+        else {
+            return div().into_any_element();
+        };
+        let scroll = self.home_scroll.get(title).cloned().unwrap_or_default();
+        let target = scrolling::FocusTarget::Shelf {
+            scroll,
+            item,
+            section: shelf,
+        };
+        let key = format!("home-shelf-{title}-{item}");
+        self.render_collection_card(row, key, target, width, window, cx)
     }
 
     pub(in crate::ui) fn render_search_start(
@@ -303,148 +362,139 @@ impl MusicApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = self.studio_palette();
-        let body = page_area("search-start")
+        let mut body = page_area("search-start")
             .restrict_scroll_to_axis()
-            .child({
-                let mut inner = div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
                     .w_full()
                     .max_w(px(860.))
+                    .p_5()
+                    .rounded_2xl()
+                    .bg(palette.card)
+                    .border_1()
+                    .border_color(palette.hairline)
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap_2()
                     .child(
                         div()
-                            .p_5()
-                            .rounded_2xl()
-                            .bg(palette.card)
-                            .border_1()
-                            .border_color(palette.hairline)
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(cx.theme().primary)
-                                    .child("SEARCH QUERY FILTERS"),
-                            )
-                            .child(
-                                div()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_xs()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child("hires:true · lossless:true · dsd:true · cue:true · format:flac · rate>=96000 · bits>=24 · rg:missing · year>=2020"),
-                            ),
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Search by more than names"),
                     )
                     .child(
                         div()
-                            .pt_1()
-                            .text_lg()
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .child("Explore your library"),
-                    );
-                for (label, description, page, icon) in [
-                    (
-                        "Albums",
-                        "From the first track to the last",
-                        Page::Albums,
-                        IconName::Disc3,
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .children(EXAMPLES.map(|rule| self.search_example(rule, cx))),
                     ),
-                    (
-                        "Artists",
-                        "The people behind your music",
-                        Page::Artists,
-                        IconName::Users,
-                    ),
-                    (
-                        "Genres",
-                        "Find the sound you are in the mood for",
-                        Page::Genres,
-                        IconName::Music,
-                    ),
-                    (
-                        "Playlists",
-                        "Your collection, your way",
-                        Page::Playlists,
-                        IconName::ListMusic,
-                    ),
-                ] {
-                    let focus = self.collection_focus(
-                        &format!("search-start-{label}"),
-                        scrolling::FocusTarget::Body(match label {
-                            "Albums" => 1,
-                            "Artists" => 2,
-                            "Genres" => 3,
-                            _ => 4,
+            )
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(860.))
+                    .pt_1()
+                    .text_lg()
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .child("Browse"),
+            );
+        for (offset, (label, description, page, icon)) in [
+            (
+                "Albums",
+                "All albums, with their covers",
+                Page::Albums,
+                IconName::DiscAlbum,
+            ),
+            (
+                "Artists",
+                "Albums and songs of each artist",
+                Page::Artists,
+                IconName::Users,
+            ),
+            (
+                "Genres",
+                "Albums and songs of each genre",
+                Page::Genres,
+                IconName::Tags,
+            ),
+            (
+                "Playlists",
+                "Playlists you made or imported",
+                Page::Playlists,
+                IconName::LayoutGrid,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let focus = self.collection_focus(
+                &format!("search-start-{label}"),
+                scrolling::FocusTarget::Body(offset + 2),
+                window,
+                cx,
+            );
+            let keyboard_page = page.clone();
+            body = body.child(
+                div()
+                    .id(SharedString::from(format!("search-start-{label}")))
+                    .w_full()
+                    .max_w(px(860.))
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .key_context("CollectionCard")
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label(label)
+                    .focus_visible(|d| d.border_color(cx.theme().ring))
+                    .on_action(
+                        cx.listener(move |this, _: &ActivateCollection, window, cx| {
+                            this.navigate(keyboard_page.clone(), window, cx)
                         }),
-                        window,
-                        cx,
-                    );
-                    let keyboard_page = page.clone();
-                    inner = inner.child(
+                    )
+                    .px_5()
+                    .py_4()
+                    .rounded_2xl()
+                    .bg(palette.card)
+                    .border_1()
+                    .border_color(palette.hairline)
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .cursor_pointer()
+                    .child(
                         div()
-                            .id(SharedString::from(format!("search-start-{label}")))
-                            .track_focus(&focus)
-                            .tab_index(0)
-                            .key_context("CollectionCard")
-                            .role(gpui_kit::accesskit::Role::Button)
-                            .aria_label(label)
-                            .focus(|d| d.bg(palette.card_high))
-                            .on_action(
-                                cx.listener(move |this, _: &ActivateCollection, window, cx| {
-                                    this.navigate(keyboard_page.clone(), window, cx)
-                                }),
-                            )
-                            .p_4()
-                            .rounded_2xl()
-                            .bg(palette.card)
-                            .border_1()
-                            .border_color(palette.hairline)
+                            .size(px(40.))
+                            .rounded_full()
+                            .bg(cx.theme().primary.opacity(0.14))
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
-                            .gap_4()
-                            .cursor_pointer()
-                            .hover(|d| d.bg(palette.card_high)).active(|d| d.bg(palette.pressed))
+                            .justify_center()
+                            .child(Icon::new(icon).size_5().text_color(cx.theme().primary)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(div().text_base().font_weight(FontWeight::BOLD).child(label))
                             .child(
                                 div()
-                                    .size(px(40.))
-                                    .rounded_full()
-                                    .bg(cx.theme().primary.opacity(0.14))
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(Icon::new(icon).size_5().text_color(cx.theme().primary)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .child(
-                                        div()
-                                            .text_base()
-                                            .font_weight(FontWeight::BOLD)
-                                            .child(label),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(description),
-                                    ),
-                            )
-                            .child(
-                                Icon::new(IconName::ChevronRight)
-                                    .text_color(cx.theme().muted_foreground),
-                            )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.navigate(page.clone(), window, cx)
-                            })),
-                    );
-                }
-                inner
-            });
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(description),
+                            ),
+                    )
+                    .child(
+                        Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.navigate(page.clone(), window, cx)
+                    }))
+                    .map(|tile| motion::lights(tile, palette.lit_from(palette.card))),
+            );
+        }
         scrolled(body, &self.page_scroll).into_any_element()
     }
 }

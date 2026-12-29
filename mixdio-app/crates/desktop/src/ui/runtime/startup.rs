@@ -4,10 +4,45 @@
 //! Builds the app: its controls, its threads, and what they start with.
 
 use super::super::*;
+use mixdio_core::library::earlier;
+
+/// Whether a library came along from the app's earlier name.
+pub(in crate::ui) enum Arrival {
+    Nothing,
+    Library,
+    Problem(String),
+}
+
+impl Arrival {
+    pub fn of(paths: &AppPaths) -> Self {
+        match earlier::take_over(paths) {
+            Ok(false) => Self::Nothing,
+            Ok(true) => {
+                log::info!("Took over the library of Tremors Music");
+                Self::Library
+            }
+            Err(error) => {
+                log::error!("Could not take over the library of Tremors Music: {error:#}");
+                Self::Problem(format!(
+                    "Your library from Tremors Music could not be brought over: {error:#}"
+                ))
+            }
+        }
+    }
+
+    fn warnings(&self) -> warnings::Warnings {
+        let mut warnings = warnings::Warnings::default();
+        if let Self::Problem(problem) = self {
+            warnings.push(problem.clone());
+        }
+        warnings
+    }
+}
 
 impl MusicApp {
     pub(in crate::ui) fn new(
         paths: AppPaths,
+        arrival: Arrival,
         requests: Option<mpsc::Receiver<crate::launch::Request>>,
         signal: Signal,
         window: &mut Window,
@@ -23,7 +58,7 @@ impl MusicApp {
                 } else if this.closes_to_tray() {
                     crate::native::hide(window);
                     false
-                } else if this.draft_dirty() {
+                } else if this.draft_dirty() || this.file_work.is_some() {
                     this.open_overlay(Overlay::CloseUnsaved, window, cx);
                     false
                 } else {
@@ -36,10 +71,7 @@ impl MusicApp {
         let preferences = mixdio_core::library::saved_preferences(&paths.database);
         let audio = audio::spawn(&signal);
         let library = service::spawn(paths.clone(), &signal, audio.holder());
-        let search = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Search library, or try format:flac rate>=96000…")
-        });
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search your library"));
         let folders = folders::Folders::new(window, cx);
         let playlist_name = cx.new(|cx| InputState::new(window, cx).placeholder("Playlist name"));
         let smart_name = cx.new(|cx| InputState::new(window, cx).placeholder("Smart mix name"));
@@ -127,8 +159,14 @@ impl MusicApp {
                     SliderEvent::Change(SliderValue::Single(v)) => {
                         this.seeking = true;
                         this.position = this.duration * (*v as f64 / 100.);
+                        // Only what shows the position keeps up with the pointer.
+                        this.position_moved(true, cx);
+                        return;
                     }
                     SliderEvent::Release(SliderValue::Single(v)) => {
+                        if !this.seeking {
+                            return;
+                        }
                         let position = this.duration * (*v as f64 / 100.);
                         this.seek_to(position);
                         this.seeking = false;
@@ -166,6 +204,7 @@ impl MusicApp {
             opening: opening::Opening::new(requests),
             main_window: window.window_handle(),
             mini: None,
+            mini_opening: false,
             mini_placement: None,
             resting: false,
             #[cfg(windows)]
@@ -195,6 +234,7 @@ impl MusicApp {
             devices,
             settings_tab: SettingsTab::AudioOutput,
             file_work: None,
+            scan_progress: Default::default(),
             snapshot: Arc::new(Snapshot::default()),
             snapshot_revision: 0,
             initialized: false,
@@ -243,7 +283,8 @@ impl MusicApp {
             status_seen: (String::new(), Instant::now()),
             status_error: None,
             library_failed: None,
-            warnings: Default::default(),
+            warnings: arrival.warnings(),
+            arrival,
             metadata_error: None,
             lyric_error: None,
             overlay: None,

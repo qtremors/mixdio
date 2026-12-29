@@ -29,11 +29,7 @@ impl MusicApp {
                     .enumerate()
                     .map(|(index, root)| self.render_music_folder(index, root, cx)),
             )
-            .child(self.render_filters(cx))
-            .child(
-                hint(format!("Library data: {}", self.paths.data.display()), cx)
-                    .font_family(cx.theme().mono_font_family.clone()),
-            );
+            .child(self.render_filters(cx));
         scrolled(
             page_area("folders-content").child(content),
             &self.page_scroll,
@@ -58,9 +54,7 @@ impl MusicApp {
             .child(
                 Button::new("folder-add")
                     .primary()
-                    .small()
-                    .rounded_full()
-                    .px_4()
+                    .w(px(170.))
                     .label(if self.folders.picking {
                         "Choosing folder…"
                     } else {
@@ -75,8 +69,7 @@ impl MusicApp {
             )
             .child(
                 Button::new("scan")
-                    .small()
-                    .rounded_full()
+                    .w(px(118.))
                     .label(if self.scanning {
                         "Scanning…"
                     } else {
@@ -91,26 +84,12 @@ impl MusicApp {
             .child(
                 Button::new("folder-checkup")
                     .ghost()
-                    .small()
-                    .rounded_full()
                     .icon(Icon::new(IconName::ListChecks))
                     .label("Library check-up")
                     .on_click(
                         cx.listener(|this, _, window, cx| this.navigate(Page::CheckUp, window, cx)),
                     ),
-            )
-            .when(self.scanning, |row| {
-                row.child(
-                    Button::new("cancel-scan")
-                        .small()
-                        .rounded_full()
-                        .danger()
-                        .label("Cancel scan")
-                        .on_click(cx.listener(|this, _, _, _| {
-                            this.library.cancel.store(true, Ordering::Relaxed);
-                        })),
-                )
-            });
+            );
         let path = div()
             .flex()
             .gap_2()
@@ -119,12 +98,10 @@ impl MusicApp {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(inputs::field(&self.folders.path)),
+                    .child(inputs::field(&self.folders.path).aria_label("Music folder path")),
             )
             .child(
                 Button::new("add-folder-path")
-                    .small()
-                    .rounded_full()
                     .label("Add path")
                     .disabled(self.scanning)
                     .on_click(cx.listener(|this, _, _, cx| this.submit_folder(cx))),
@@ -176,7 +153,6 @@ impl MusicApp {
         } else {
             IconName::Folder
         };
-        let pointed = theme.accent.opacity(0.4);
         let ring = theme.ring;
         let text = div()
             .flex_1()
@@ -208,13 +184,13 @@ impl MusicApp {
             .flex()
             .items_center()
             .gap_4()
-            .p_4()
+            .px_6()
+            .py_4()
             .role(gpui_kit::accesskit::Role::Button)
             .aria_label(format!("Browse {name}"))
             .focusable()
             .tab_index(0)
             .focus_visible(move |card| card.border_color(ring))
-            .hover(move |card| card.bg(pointed))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.navigate(page.clone(), window, cx);
             }))
@@ -233,8 +209,6 @@ impl MusicApp {
             .child(
                 Button::new(("folder-edit", index))
                     .ghost()
-                    .small()
-                    .rounded_full()
                     .label("Relocate")
                     .disabled(self.scanning)
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -245,8 +219,8 @@ impl MusicApp {
             .child(
                 Button::new(("folder-remove", index))
                     .ghost()
-                    .small()
-                    .rounded_full()
+                    // Its text ends where the buttons of the other cards do.
+                    .mr(px(-17.))
                     .label("Remove")
                     .disabled(self.scanning)
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -254,7 +228,9 @@ impl MusicApp {
                         this.open_overlay(Overlay::RemoveFolder(removed.clone()), window, cx);
                     })),
             );
-        popup::with_menu(card, menu, true, cx).into_any_element()
+        let palette = self.studio_palette();
+        let card = popup::with_menu(card, menu, true, cx);
+        motion::lights(card, palette.lit_from(palette.card)).into_any_element()
     }
 
     fn render_warnings(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -273,8 +249,7 @@ impl MusicApp {
             .child(
                 Button::new("dismiss-warnings")
                     .ghost()
-                    .small()
-                    .rounded_full()
+                    .mr(px(-17.))
                     .label("Dismiss")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.warnings.clear();
@@ -283,7 +258,7 @@ impl MusicApp {
             );
         (!warnings.is_empty()).then(|| {
             self.folder_card()
-                .p_5()
+                .p_6()
                 .flex()
                 .flex_col()
                 .gap_2()

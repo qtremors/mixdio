@@ -33,7 +33,8 @@ impl MusicApp {
         let palette = self.studio_palette();
 
         let header = div()
-            .h(px(60.))
+            // As high as the bar of the page, and the line below.
+            .h(px(61.))
             .px_4()
             .flex_shrink_0()
             .border_b_1()
@@ -49,7 +50,6 @@ impl MusicApp {
                 |this, index, _, cx| {
                     this.open_drawer([RightDrawer::Queue, RightDrawer::Lyrics][index], cx);
                 },
-                palette,
                 cx,
             ))
             .child(
@@ -60,9 +60,7 @@ impl MusicApp {
                     .child(
                         Button::new("drawer-expand")
                             .ghost()
-                            .small()
-                            .rounded_full()
-                            .icon(Icon::new(IconName::Maximize).size_3())
+                            .icon(Icon::new(IconName::Maximize))
                             .accessibility_label("Open full view")
                             .tooltip("Open full page")
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -123,7 +121,13 @@ impl MusicApp {
             .gap_3();
 
         if let Some(song) = self.queue.current().cloned() {
+            let place = Place {
+                queue_index: current_idx,
+                playlist: None,
+            };
+            let menu = MenuOf::track(&song, place, false);
             let mut now_card = div()
+                .id("drawer-now-playing")
                 .p_3()
                 .rounded_2xl()
                 .border_1()
@@ -131,7 +135,7 @@ impl MusicApp {
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(cover_element(song.cover.clone(), 48., cx))
+                .child(cover_element(Some(song.shown_cover()), 48., cx))
                 .child(
                     div()
                         .flex_1()
@@ -171,7 +175,7 @@ impl MusicApp {
             } else {
                 now_card = now_card.bg(palette.card_high);
             }
-            list_col = list_col.child(now_card);
+            list_col = list_col.child(popup::with_menu(now_card, menu, false, cx));
         }
 
         if self.queue.is_empty() {
@@ -246,11 +250,10 @@ impl MusicApp {
     fn drawer_lyrics(&self, cx: &mut Context<Self>) -> AnyElement {
         let synced = !self.lyric_lines.is_empty();
         let mut col = page_area("drawer-lyrics-scroll")
-            .px_5()
-            .pt_5()
+            .px_4()
+            .pt_4()
             .flex()
-            .flex_col()
-            .gap_3();
+            .flex_col();
 
         if !self.has_lyrics() {
             col = col.child(nothing_here(
@@ -260,46 +263,81 @@ impl MusicApp {
                 cx,
             ));
         } else if synced {
-            let active = active_line(&self.lyric_lines, self.lyric_position());
+            let position = self.lyric_position();
+            let active = active_line(&self.lyric_lines, position);
             let offset = self.lyric_offset();
             let lines = self.lyric_lines.clone();
             for (idx, line) in lines.iter().enumerate() {
                 let is_active = active == Some(idx);
                 let secs = line.seconds;
+                let highlights: Vec<_> = if is_active {
+                    line.words
+                        .iter()
+                        .filter(|word| word.seconds <= position)
+                        .map(|word| {
+                            (
+                                word.start..word.end,
+                                HighlightStyle {
+                                    color: Some(cx.theme().foreground),
+                                    ..Default::default()
+                                },
+                            )
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let text = if line.text.is_empty() {
                     "♪".to_owned()
                 } else {
                     line.text.clone()
                 };
-                col = col.child(
-                    div()
-                        .id(("drawer-lyric-line", idx))
-                        .cursor_pointer()
-                        .rounded_xl()
-                        .px_2()
-                        .py_1()
-                        .text_base()
-                        .when(is_active, |d| {
-                            d.font_weight(FontWeight::EXTRA_BOLD)
-                                .text_color(cx.theme().foreground)
-                                .bg(cx.theme().primary.opacity(0.14))
-                        })
-                        .when(!is_active, |d| {
-                            d.font_weight(FontWeight::MEDIUM)
-                                .text_color(cx.theme().muted_foreground)
-                                .hover(|h| h.text_color(cx.theme().foreground))
-                        })
-                        .child(text)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.seek_to(secs + offset);
-                            cx.notify();
-                        })),
-                );
+                let aria = format!("Seek to {}: {text}", duration_label(secs + offset));
+                let line = div()
+                    .id(("drawer-lyric-line", idx))
+                    .focusable()
+                    .tab_index(0)
+                    .key_context("CollectionCard")
+                    .role(gpui_kit::accesskit::Role::Button)
+                    .aria_label(aria)
+                    .focus_visible(|d| d.bg(cx.theme().muted))
+                    .cursor_pointer()
+                    .rounded_xl()
+                    .px(px(13.))
+                    .py_1()
+                    .text_base()
+                    // One weight for every line, so none of them wraps differently when sung.
+                    .font_weight(FontWeight::BOLD)
+                    .when(is_active, |d| {
+                        d.text_color(cx.theme().foreground.opacity(if highlights.is_empty() {
+                            1.0
+                        } else {
+                            0.6
+                        }))
+                        .bg(cx.theme().primary.opacity(0.14))
+                    })
+                    .when(!is_active, |d| {
+                        d.text_color(cx.theme().muted_foreground)
+                            .hover(|h| h.text_color(cx.theme().foreground))
+                    })
+                    .child(StyledText::new(text).with_highlights(highlights))
+                    .on_action(cx.listener(move |this, _: &ActivateCollection, _, cx| {
+                        this.seek_to(secs + offset);
+                        cx.notify();
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.seek_to(secs + offset);
+                        cx.notify();
+                    }));
+                // The gap belongs to the line, so that one scrolled to the top keeps its distance.
+                col = col.child(div().pb_3().child(line));
             }
         } else {
             for line in self.lyric_plain_lines.iter() {
                 col = col.child(
                     div()
+                        .px(px(13.))
+                        .pb_3()
                         .text_sm()
                         .text_color(cx.theme().foreground.opacity(0.88))
                         .child(if line.is_empty() {
@@ -331,23 +369,30 @@ impl MusicApp {
         };
         let group = SharedString::from(format!("drawer-q-{index}"));
         let mark = cx.theme().primary;
+        let aria = if song.artist.is_empty() {
+            format!("Play {}", song.title)
+        } else {
+            format!("Play {} by {}", song.title, song.artist)
+        };
         div()
             .id(("drawer-q-item", index))
+            .focusable()
+            .tab_index(0)
+            .key_context("CollectionCard")
+            .role(gpui_kit::accesskit::Role::Button)
+            .aria_label(aria)
+            .focus_visible(|d| d.bg(palette.card_high))
             .group(group.clone())
             .w_full()
             .h(px(DRAWER_ROW))
-            .px_2()
+            // Covers line up with that of the playing track above, which has a border.
+            .px(px(13.))
             .rounded_xl()
             .cursor_pointer()
             .flex()
             .items_center()
             .gap_3()
-            .when(is_playing, |d| d.bg(cx.theme().primary.opacity(0.15)))
-            .when(!is_playing, |d| {
-                d.hover(|h| h.bg(palette.card_high))
-                    .active(|h| h.bg(palette.pressed))
-            })
-            .child(cover_element(song.cover.clone(), 38., cx))
+            .child(cover_element(Some(song.shown_cover()), 38., cx))
             .child(
                 div()
                     .flex_1()
@@ -394,15 +439,15 @@ impl MusicApp {
                     .child(
                         rows::apart(div())
                             .absolute()
-                            .right_0()
+                            // The icon ends where the time did.
+                            .right(px(-6.))
                             .invisible()
                             .group_hover(group, |d| d.visible())
                             .child(
                                 Button::new(("drawer-remove", index))
                                     .ghost()
-                                    .small()
-                                    .rounded_full()
-                                    .icon(Icon::new(IconName::X).size_3())
+                                    .height(crate::ui::button::ENTRY)
+                                    .icon(Icon::new(IconName::X))
                                     .accessibility_label(format!(
                                         "Remove {} from the queue",
                                         song.title
@@ -421,13 +466,35 @@ impl MusicApp {
                 this.drop_on_queue(drag, Some(index));
                 cx.notify();
             }))
+            .on_action(cx.listener(move |this, _: &ActivateCollection, _, cx| {
+                if this.queue.select(index).is_some() {
+                    this.load_current();
+                    this.queue_changed();
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.queue.select(index);
-                this.load_current();
-                this.queue_changed();
-                cx.notify();
+                if this.queue.select(index).is_some() {
+                    this.load_current();
+                    this.queue_changed();
+                    cx.notify();
+                }
             }))
             .map(|row| popup::with_menu(row, menu, false, cx))
+            .map(|row| {
+                motion::lights(
+                    row,
+                    if is_playing {
+                        motion::Surface {
+                            rest: mark.opacity(0.15),
+                            over: mark.opacity(0.20),
+                            held: mark.opacity(0.25),
+                        }
+                    } else {
+                        palette.lit()
+                    },
+                )
+            })
             .into_any_element()
     }
 }

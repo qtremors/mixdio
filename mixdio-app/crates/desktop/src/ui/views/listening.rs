@@ -21,43 +21,42 @@ impl MusicApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut content = div()
-            .w_full()
+        let page = div()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .gap_5()
             .child(self.render_period_tabs(cx));
-        if let Some(report) = self.listening_report.clone() {
-            content = if report.is_empty() {
-                let (title, detail) = if !self.preferences.remember_listening {
-                    (
-                        "Listening history is off",
-                        "Turn it on in Settings, under Playback, to see what you listen to.",
-                    )
-                } else if report.since.is_some() {
-                    (
-                        "A quiet stretch",
-                        "Nothing was played in this period. Try a longer one.",
-                    )
-                } else {
-                    (
-                        "Your history starts now",
-                        "Play some music and your listening will appear here. It never leaves this computer.",
-                    )
-                };
-                content.child(self.render_empty(title, detail, IconName::Headphones, None, cx))
+        let Some(report) = self.listening_report.clone() else {
+            return page.into_any_element();
+        };
+        if report.is_empty() {
+            let (title, detail) = if !self.preferences.remember_listening {
+                (
+                    "Listening history is off",
+                    "Turn it on in Settings, under Playback, to see what you listen to.",
+                )
+            } else if report.since.is_some() {
+                ("Nothing in this period", "Try a longer one.")
             } else {
-                content
-                    .child(self.render_listening_totals(&report, cx))
-                    .child(self.render_activity(&report, cx))
-                    .child(self.render_rankings(&report, window, cx))
+                (
+                    "Nothing played yet",
+                    "Plays are counted from now on, and stored only on this computer.",
+                )
             };
+            return page
+                .child(self.render_empty(title, detail, IconName::Headphones, None, cx))
+                .into_any_element();
         }
-        scrolled(
-            page_area("listening-content").child(content),
-            &self.page_scroll,
-        )
-        .into_any_element()
+        let area = page_area("listening-content")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(self.render_listening_totals(&report, cx))
+            .child(self.render_activity(&report, cx))
+            .child(self.render_rankings(&report, window, cx));
+        page.child(scrolled(area, &self.page_scroll))
+            .into_any_element()
     }
 
     fn render_period_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -69,11 +68,17 @@ impl MusicApp {
                 .position(|period| *period == self.listening_period),
             |this, index, _, _| {
                 this.listening_period = Period::ALL[index];
+                this.page_scroll.set_offset(point(px(0.), px(0.)));
                 this.refresh_page_facts();
             },
-            self.studio_palette(),
             cx,
         );
-        div().flex().child(tabs).into_any_element()
+        div()
+            .flex_shrink_0()
+            .px_8()
+            .pb_4()
+            .flex()
+            .child(tabs)
+            .into_any_element()
     }
 }

@@ -30,6 +30,12 @@ pub(super) fn discard(file: &Path) -> Result<()> {
 
 fn discard_from(file: &Path, home: &Path) -> Result<()> {
     let file = std::path::absolute(file)?;
+    let parent = file.parent().context("Not a file")?;
+    let file_name = file.file_name().context("Not a file")?;
+    // Resolve symlinks in the parent directory chain (without dereferencing the file itself) so
+    // mountpoint detection and relative trash paths stay consistent across symlinked folders.
+    let canonical_parent = fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+    let file = canonical_parent.join(file_name);
     let trash = trash_for(&file, home)?;
     let (files, notes) = (trash.folder.join("files"), trash.folder.join("info"));
     create_private(&files)?;
@@ -69,7 +75,7 @@ fn trash_for(file: &Path, home: &Path) -> Result<Trash> {
         .take_while(|above| fs::metadata(above).is_ok_and(|meta| meta.dev() == drive))
         .last()
         .context("Not a file")?;
-    let user = fs::metadata("/proc/self")?.uid();
+    let user = current_uid();
     let shared = top.join(".Trash");
     let folder = if is_safe_to_share(&shared) {
         shared.join(user.to_string())
@@ -86,6 +92,15 @@ fn trash_for(file: &Path, home: &Path) -> Result<Trash> {
         folder,
         above: Some(top.to_path_buf()),
     })
+}
+
+fn current_uid() -> u32 {
+    // SAFETY: POSIX `geteuid` takes no arguments and always succeeds.
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: as above.
+    unsafe { geteuid() }
 }
 
 /// A trash for all users has to keep each of them from removing the folders of others.

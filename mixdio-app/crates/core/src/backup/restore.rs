@@ -50,14 +50,20 @@ impl Restore {
 pub fn restore(library: &mut Library, paths: &AppPaths, restore: &Restore) -> Result<Vec<String>> {
     validate(&restore.backup)?;
     let snapshot = library.full_snapshot()?;
-    let by_path: HashMap<_, _> = snapshot.songs.iter().map(|s| (&s.path, s.id)).collect();
+    let by_path: HashMap<_, _> = snapshot
+        .songs
+        .iter()
+        .map(|s| (crate::settings::path_key(&s.path), s.id))
+        .collect();
     let mut warnings = Vec::new();
     let mut suppressed_warnings = 0usize;
     let matched = restore
         .backup
         .songs
         .iter()
-        .filter(|s| by_path.contains_key(&restore.mapping.path(&s.path)))
+        .filter(|s| {
+            by_path.contains_key(&crate::settings::path_key(&restore.mapping.path(&s.path)))
+        })
         .count();
     ensure!(
         matched > 0 || restore.backup.songs.is_empty(),
@@ -77,7 +83,7 @@ pub fn restore(library: &mut Library, paths: &AppPaths, restore: &Restore) -> Re
     let images: Vec<_> = images
         .into_iter()
         .map(|(art, png)| {
-            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            let mut hash = crate::text::StableHasher::new();
             png.hash(&mut hash);
             let path = paths.covers.join(format!("{:016x}.png", hash.finish()));
             (art, path, png)
@@ -91,34 +97,39 @@ pub fn restore(library: &mut Library, paths: &AppPaths, restore: &Restore) -> Re
     }
     let tx = library.connection.transaction()?;
     for song in &restore.backup.songs {
-        if let Some(id) = by_path.get(&restore.mapping.path(&song.path)) {
+        let mapped = restore.mapping.path(&song.path);
+        if let Some(id) = by_path.get(&crate::settings::path_key(&mapped)) {
+            let last_played = song
+                .last_played
+                .filter(|ts| crate::listening::is_valid_timestamp(*ts));
             // Merging twice never doubles play counts or erases existing favorites.
             tx.execute(
                 "UPDATE songs SET favorite=MAX(favorite,?),play_count=MAX(play_count,?),last_played=CASE WHEN last_played IS NULL THEN ? WHEN ? IS NULL THEN last_played ELSE MAX(last_played,?) END WHERE id=?",
                 params![
                     song.favorite,
                     song.play_count,
-                    song.last_played,
-                    song.last_played,
-                    song.last_played,
+                    last_played,
+                    last_played,
+                    last_played,
                     id
                 ],
             )?;
         } else if warnings.len() < MAX_WARNINGS {
-            warnings.push(format!(
-                "Not in library: {}",
-                restore.mapping.path(&song.path).display()
-            ));
+            warnings.push(format!("Not in library: {}", mapped.display()));
         } else {
             suppressed_warnings += 1;
         }
     }
+    let mut skipped_listens = 0usize;
     for listen in &restore.backup.listens {
-        if let Some(id) = by_path.get(
-            &restore
-                .mapping
-                .path(&restore.backup.songs[listen.track].path),
-        ) {
+        if !crate::listening::is_valid_timestamp(listen.at) {
+            skipped_listens += 1;
+            continue;
+        }
+        let mapped = restore
+            .mapping
+            .path(&restore.backup.songs[listen.track].path);
+        if let Some(id) = by_path.get(&crate::settings::path_key(&mapped)) {
             // The same moment is never recorded twice, so repeated restores change nothing.
             tx.execute(
                 "INSERT INTO listens(song_id,title,artist,album,album_artist,started_at,seconds,counted)
@@ -127,6 +138,17 @@ pub fn restore(library: &mut Library, paths: &AppPaths, restore: &Restore) -> Re
                 params![id, listen.at, listen.seconds, listen.counted],
             )?;
         }
+    }
+    if skipped_listens > 0 {
+        warnings.push(format!(
+            "Skipped {} listening {} with invalid timestamps",
+            skipped_listens,
+            if skipped_listens == 1 {
+                "entry"
+            } else {
+                "entries"
+            }
+        ));
     }
     if suppressed_warnings > 0 {
         warnings.push(format!(
@@ -138,7 +160,10 @@ pub fn restore(library: &mut Library, paths: &AppPaths, restore: &Restore) -> Re
         let songs: Vec<i64> = pl
             .tracks
             .iter()
-            .filter_map(|path| by_path.get(&restore.mapping.path(path)).copied())
+            .filter_map(|path| {
+                let mapped = restore.mapping.path(path);
+                by_path.get(&crate::settings::path_key(&mapped)).copied()
+            })
             .collect();
         // Restoring again, or beside playlists that are still there, adds no copies.
         let present = snapshot.playlists.iter().find(|present| {
@@ -163,17 +188,23 @@ pub fn restore(library: &mut Library, paths: &AppPaths, restore: &Restore) -> Re
             )?;
         }
     }
-    for (art, path, _) in images {
-        let key = if let Some(artist) = &art.artist {
-            format!("artist:{artist}")
-        } else if let Some(index) = art.playlist {
-            format!("playlist:{}", playlists[index])
-        } else {
-            continue;
+    let pictures = images
+        .iter()
+        .map(|(art, path, _)| (&art.artist, art.playlist, &art.mix, path));
+    let drawings = &restore.backup.drawings;
+    let drawings = drawings
+        .iter()
+        .map(|art| (&art.artist, art.playlist, &art.mix, &art.drawing));
+    for (artist, playlist, mix, path) in pictures.chain(drawings) {
+        let key = match (artist, playlist, mix) {
+            (Some(artist), ..) => format!("artist:{artist}"),
+            (_, Some(index), _) => format!("playlist:{}", playlists[index]),
+            (.., Some(mix)) => format!("mix:{mix}"),
+            _ => continue,
         };
         tx.execute(
             "INSERT INTO artwork_overrides(key,cover) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET cover=excluded.cover",
-            params![key, crate::library::encode_path(&path)],
+            params![key, crate::library::encode_path(path)],
         )?;
     }
     if restore.preferences {
@@ -214,6 +245,7 @@ mod tests {
         let art = |name: &str| SavedArtwork {
             artist: Some(name.into()),
             playlist: None,
+            mix: None,
             bytes: bytes.clone(),
         };
         let artwork = [art("A"), art("B"), art("C")];

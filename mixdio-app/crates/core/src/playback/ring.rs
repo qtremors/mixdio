@@ -28,8 +28,6 @@ pub struct RingQueue {
     paused: AtomicBool,
     /// Wanted volume as the bits of an `f32`.
     gain: AtomicU32,
-    /// Whether a track is amplified, which can push it past full scale without any effect.
-    boosted: AtomicBool,
     played_frames: AtomicU64,
     clipped: AtomicU64,
     channels: usize,
@@ -39,6 +37,10 @@ pub struct RingQueue {
 
 struct Stage {
     samples: VecDeque<f32>,
+    /// Run-length encoded `(frames, boosted)` queue synchronized with `samples`.
+    boost_runs: VecDeque<(usize, bool)>,
+    /// Default boosted state used by `push` when `set_boosted` is used directly.
+    default_boosted: bool,
     processor: Processor,
     /// Volume and openness as last heard, on their way to what is wanted.
     level: f32,
@@ -56,6 +58,8 @@ impl RingQueue {
         Self {
             stage: Mutex::new(Stage {
                 samples: VecDeque::with_capacity(capacity),
+                boost_runs: VecDeque::new(),
+                default_boosted: false,
                 processor: Processor::new(channels, rate, effects),
                 level: gain,
                 open: 1.,
@@ -64,7 +68,6 @@ impl RingQueue {
             }),
             paused: AtomicBool::new(false),
             gain: AtomicU32::new(gain.to_bits()),
-            boosted: AtomicBool::new(false),
             played_frames: AtomicU64::new(0),
             clipped: AtomicU64::new(0),
             channels,
@@ -82,12 +85,36 @@ impl RingQueue {
         (self.rate as usize * milliseconds / 1000).max(1)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn push(&self, data: &[f32]) -> usize {
         let mut stage = self.stage();
-        let count = data
-            .len()
-            .min(self.capacity.saturating_sub(stage.samples.len()));
+        let boosted = stage.default_boosted;
+        self.push_locked(&mut stage, data, boosted)
+    }
+
+    /// Push interleaved samples tagged with whether they are amplified or crossfaded, so the soft
+    /// limiter engages and releases on the exact boundary frame instead of 400 ms early.
+    pub fn push_with_boost(&self, data: &[f32], boosted: bool) -> usize {
+        let mut stage = self.stage();
+        stage.default_boosted = boosted;
+        self.push_locked(&mut stage, data, boosted)
+    }
+
+    fn push_locked(&self, stage: &mut Stage, data: &[f32], boosted: bool) -> usize {
+        let free = self.capacity.saturating_sub(stage.samples.len());
+        let count = (data.len().min(free) / self.channels) * self.channels;
+        if count == 0 {
+            return 0;
+        }
         stage.samples.extend(&data[..count]);
+        let frames = count / self.channels;
+        if let Some((last_frames, last_boosted)) = stage.boost_runs.back_mut()
+            && *last_boosted == boosted
+        {
+            *last_frames += frames;
+        } else {
+            stage.boost_runs.push_back((frames, boosted));
+        }
         count
     }
 
@@ -117,8 +144,13 @@ impl RingQueue {
             let kept = splice.min(stage.samples.len() / self.channels);
             stage.leaving = (kept, kept);
         }
-        let kept = stage.leaving.0 * self.channels;
+        let kept_frames = stage.leaving.0;
+        let kept = kept_frames * self.channels;
         stage.samples.truncate(kept);
+        truncate_boost_runs(&mut stage.boost_runs, kept_frames);
+        if kept_frames == 0 {
+            stage.processor.reset();
+        }
         stage.entering = if fade_in { splice } else { 0 };
         drop(stage);
         self.take_played_frames();
@@ -136,8 +168,9 @@ impl RingQueue {
         self.gain.store(gain.to_bits(), Ordering::Relaxed);
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn set_boosted(&self, boosted: bool) {
-        self.boosted.store(boosted, Ordering::Relaxed);
+        self.stage().default_boosted = boosted;
     }
 
     pub fn set_effects(&self, effects: Effects) {
@@ -183,11 +216,31 @@ impl RingQueue {
         let left = self.splice(stage, heard);
         stage.processor.process(heard);
         self.level(stage, heard, paused, step);
-        if paused && stage.samples.is_empty() {
+        if paused && (stage.samples.is_empty() || stage.open < step * 0.5) {
             stage.open = 0.;
         }
-        let limiter = stage.processor.limits(self.boosted.load(Ordering::Relaxed));
-        let clipped = limit(heard, limiter);
+        let mut remaining = count;
+        let mut offset = 0usize;
+        let mut clipped = 0u64;
+        while remaining > 0 {
+            let (run_frames, boosted) = match stage.boost_runs.front_mut() {
+                Some((frames, boosted)) => {
+                    let take = (*frames).min(remaining);
+                    let b = *boosted;
+                    *frames -= take;
+                    if *frames == 0 {
+                        stage.boost_runs.pop_front();
+                    }
+                    (take, b)
+                }
+                None => (remaining, stage.default_boosted),
+            };
+            let end = offset + run_frames * self.channels;
+            let limiter = stage.processor.limits(boosted);
+            clipped += limit(&mut heard[offset..end], limiter);
+            offset = end;
+            remaining -= run_frames;
+        }
         if clipped > 0 {
             self.clipped.fetch_add(clipped, Ordering::Relaxed);
         }
@@ -242,6 +295,21 @@ impl RingQueue {
             }
         }
     }
+}
+
+fn truncate_boost_runs(runs: &mut VecDeque<(usize, bool)>, mut keep_frames: usize) {
+    let mut kept_entries = 0;
+    while kept_entries < runs.len() && keep_frames > 0 {
+        if runs[kept_entries].0 <= keep_frames {
+            keep_frames -= runs[kept_entries].0;
+            kept_entries += 1;
+        } else {
+            runs[kept_entries].0 = keep_frames;
+            keep_frames = 0;
+            kept_entries += 1;
+        }
+    }
+    runs.truncate(kept_entries);
 }
 
 fn towards(from: f32, to: f32, step: f32) -> f32 {
@@ -358,5 +426,52 @@ mod tests {
         let out = pull(&ring, 1);
         assert!(out[0] > 0.94 && out[0] <= 1.);
         assert_eq!(out[1], 0.5);
+    }
+
+    #[test]
+    fn boosted_limiter_applies_at_exact_frame_boundary() {
+        let ring = ring(1.);
+        // 4 frames of bit-perfect audio above limiter knee (0.94) but <= 1.0.
+        ring.push_with_boost(&[0.96, -0.96].repeat(4), false);
+        // 4 frames of crossfade/boosted audio that requires soft-limiting.
+        ring.push_with_boost(&[1.05, 0.96].repeat(4), true);
+        // 4 frames of bit-perfect audio following the crossfade.
+        ring.push_with_boost(&[0.96, -0.96].repeat(4), false);
+
+        let out = pull(&ring, 12);
+        // First 4 frames stay bit-exact untouched.
+        assert_eq!(&out[0..8], &[0.96, -0.96].repeat(4));
+        // Middle 4 frames are soft-limited (both 1.05 and 0.96 bend smoothly above 0.94 knee).
+        for frame in out[8..16].as_chunks::<2>().0 {
+            assert!(frame[0] > 0.94 && frame[0] < 1.0, "got {}", frame[0]);
+            assert!(frame[1] > 0.94 && frame[1] < 0.96, "got {}", frame[1]);
+        }
+        // Final 4 frames return to bit-exact untouched immediately at the boundary.
+        assert_eq!(&out[16..24], &[0.96, -0.96].repeat(4));
+    }
+
+    #[test]
+    fn clear_resets_iir_filter_state_even_while_paused() {
+        let mut fx = Effects {
+            enabled: true,
+            ..Effects::default()
+        };
+        fx.bands[0] = 12.0; // Strong low-frequency boost so biquad delay lines hold energy.
+        let ring = RingQueue::new(2, RATE, 1.0, fx);
+        ring.push(&[0.5; 200]);
+        let _ = pull(&ring, 100);
+        // Pause and drain until fully closed (stage.open == 0.0).
+        ring.set_paused(true);
+        ring.push(&[0.5; 4000]);
+        let _ = pull(&ring, 2000);
+        // Clear while paused must reset stale biquad delay lines.
+        ring.clear(false);
+        ring.set_paused(false);
+        ring.push(&[0.0; 64]);
+        let out = pull(&ring, 32);
+        assert!(
+            out.iter().all(|&s| s == 0.0),
+            "stale IIR filter state leaked after paused clear: {out:?}"
+        );
     }
 }
