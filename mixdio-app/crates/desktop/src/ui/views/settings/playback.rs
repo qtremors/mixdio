@@ -9,7 +9,7 @@ use super::*;
 const CROSSFADES: [(&str, u8); 5] = [("Off", 0), ("3 s", 3), ("5 s", 5), ("8 s", 8), ("12 s", 12)];
 
 impl MusicApp {
-    pub(super) fn render_settings_playback(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_settings_playback(&self, cx: &mut Context<Self>) -> Columns {
         let palette = self.studio_palette();
         let measuring = self
             .file_work
@@ -29,7 +29,7 @@ impl MusicApp {
 
         let playback_card = card(
             "Playback",
-            "How tracks follow each other, and how loud they are.",
+            "How tracks follow each other, and what happens when they end.",
             palette,
             cx,
         )
@@ -96,8 +96,14 @@ impl MusicApp {
                 ),
                 cx,
             ))
-        })
-        .child(divider(palette))
+        });
+
+        let loudness_card = card(
+            "Loudness",
+            "Quiet and loud recordings, one after the other.",
+            palette,
+            cx,
+        )
         .child(setting(
             "Even out loudness",
             "Play all tracks about equally loud, using the loudness stored in their tags",
@@ -133,7 +139,11 @@ impl MusicApp {
                 .disabled(!self.preferences.replay_gain),
                 cx,
             )
-            .opacity(if self.preferences.replay_gain { 1. } else { 0.6 }),
+            .opacity(if self.preferences.replay_gain {
+                1.
+            } else {
+                0.6
+            }),
         )
         .child(divider(palette))
         .child(setting(
@@ -212,12 +222,9 @@ impl MusicApp {
         // Every line brings some room of its own.
         .child(shortcut_list(palette, cx).my_neg_1());
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .child(playback_card)
-            .child(history_card)
-            .child(shortcuts)
+        Columns::new(
+            vec![playback_card, loudness_card],
+            vec![history_card, shortcuts],
+        )
     }
 }

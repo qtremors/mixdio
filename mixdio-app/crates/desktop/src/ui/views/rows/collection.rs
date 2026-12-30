@@ -200,7 +200,7 @@ impl MusicApp {
                     this.navigate(page.clone(), window, cx);
                 }
             }))
-            .on_drag(drag, Drag::preview)
+            .map(|entry| dragging::draggable(entry, drag))
             .map(|row| popup::with_menu(row, menu, keyboard, cx))
             .into_any_element()
     }

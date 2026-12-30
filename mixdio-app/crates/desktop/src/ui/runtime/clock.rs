@@ -17,6 +17,8 @@ const HIDDEN: Duration = Duration::from_secs(1);
 const FADING: Duration = Duration::from_millis(100);
 /// How long a notice stays.
 const NOTICE: Duration = Duration::from_secs(8);
+/// How long one stays that also tells of warnings. They can be read in Music folders after that.
+const WARNING_NOTICE: Duration = Duration::from_secs(20);
 /// Settings are saved together once they were left alone for this long.
 const SETTLE: Duration = Duration::from_millis(500);
 const SAVE_POSITION: Duration = Duration::from_secs(5);
@@ -80,7 +82,7 @@ impl MusicApp {
             within(left(since, SETTLE));
         }
         if self.notice_expires() {
-            within(left(self.status_seen.1, NOTICE));
+            within(left(self.status_seen.1, self.notice_time()));
         }
         if self.initialized
             && !self.metadata_busy()
@@ -94,17 +96,26 @@ impl MusicApp {
     /// Whether lines of the song are on screen that follow the music.
     fn shows_lyrics(&self) -> bool {
         !self.lyric_lines.is_empty()
-            && (self.immersive
-                || self.page == Page::Lyrics
-                || self.right_drawer == Some(RightDrawer::Lyrics))
+            && if self.immersive {
+                self.preferences.beside_artwork == Beside::Lyrics
+            } else {
+                self.page == Page::Lyrics || self.right_drawer == Some(RightDrawer::Lyrics)
+            }
     }
 
-    /// Errors and warnings stay until they are dismissed or replaced.
+    /// Errors stay until they are dismissed or replaced.
     fn notice_expires(&self) -> bool {
         !(self.status.is_empty()
             || self.status.ends_with('…')
-            || self.warnings.unread() > 0
             || self.status_error.as_ref() == Some(&self.status))
+    }
+
+    fn notice_time(&self) -> Duration {
+        if self.warnings.unread() > 0 {
+            WARNING_NOTICE
+        } else {
+            NOTICE
+        }
     }
 
     /// Clear finished notices after a while.
@@ -113,10 +124,11 @@ impl MusicApp {
             self.status_seen = (self.status.clone(), Instant::now());
             return false;
         }
-        if !self.notice_expires() || self.status_seen.1.elapsed() < NOTICE {
+        if !self.notice_expires() || self.status_seen.1.elapsed() < self.notice_time() {
             return false;
         }
         self.status.clear();
+        self.warnings.read();
         true
     }
 

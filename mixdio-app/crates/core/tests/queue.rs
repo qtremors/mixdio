@@ -2,6 +2,8 @@
 // Copyright (C) 2025-2026 Tremors and contributors
 
 use mixdio_core::{model::Song, queue::Queue, settings::RepeatMode};
+use std::{collections::HashSet, sync::Arc};
+
 fn song(id: i64) -> Song {
     Song {
         id,
@@ -55,6 +57,48 @@ fn shuffle_preserves_current_and_restores_original_order() {
         q.ordered().iter().map(|s| s.id).collect::<Vec<_>>(),
         (0..30).collect::<Vec<_>>()
     );
+}
+#[test]
+fn shuffled_music_starts_anywhere_and_plays_everything_once() {
+    let songs: Vec<_> = (1..=12).map(|id| Arc::new(song(id))).collect();
+    let mut q = Queue::default();
+    let mut firsts = HashSet::new();
+    let mut last = None;
+    for _ in 0..200 {
+        q.replace_shuffled(songs.clone());
+        assert!(q.shuffle);
+        assert_eq!(q.current_index(), Some(0));
+        let first = q.current().unwrap().id;
+        assert_ne!(Some(first), last, "the same track started twice in a row");
+        last = Some(first);
+        firsts.insert(first);
+        let mut heard: Vec<_> = q.ordered().iter().map(|song| song.id).collect();
+        heard.sort_unstable();
+        assert_eq!(heard, (1..=12).collect::<Vec<_>>());
+    }
+    assert_eq!(firsts.len(), 12);
+    q.replace_shuffled(vec![Arc::new(song(7))]);
+    assert_eq!(q.current().unwrap().id, 7);
+    q.replace_shuffled(Vec::new());
+    assert!(q.current().is_none());
+}
+#[test]
+fn each_round_of_shuffled_music_has_an_order_of_its_own() {
+    let mut q = Queue::default();
+    q.repeat = RepeatMode::All;
+    q.replace_shuffled((1..=20).map(|id| Arc::new(song(id))).collect());
+    let mut rounds = HashSet::new();
+    for _ in 0..10 {
+        let round: Vec<_> = q.ordered().iter().map(|song| song.id).collect();
+        for _ in 0..20 {
+            // The next track is opened early, so what comes next has to be known by then.
+            let (heard, expected) = (q.current().unwrap().id, q.peek_next(true).unwrap().id);
+            assert_eq!(q.next(true).unwrap().id, expected);
+            assert_ne!(expected, heard);
+        }
+        rounds.insert(round);
+    }
+    assert_eq!(rounds.len(), 10);
 }
 #[test]
 fn removing_before_current_keeps_current_track_and_removing_current_selects_next() {

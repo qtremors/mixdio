@@ -6,7 +6,7 @@
 use super::*;
 
 impl MusicApp {
-    pub(super) fn render_settings_appearance(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_settings_appearance(&self, cx: &mut Context<Self>) -> Columns {
         let palette = self.studio_palette();
         let preferences = &self.preferences;
         let current = match preferences {
@@ -71,7 +71,7 @@ impl MusicApp {
             );
         }
 
-        card("Appearance", "Colors, artwork, and movement.", palette, cx)
+        let looks = card("Appearance", "Colors and movement.", palette, cx)
             .child(setting(
                 "Theme",
                 "Follow your system, or always use one",
@@ -94,19 +94,6 @@ impl MusicApp {
             )
             .child(divider(palette))
             .child(setting(
-                "Show artwork in song lists",
-                "Small covers beside each track",
-                preference(
-                    "artwork-toggle",
-                    "Show artwork in song lists",
-                    self.preferences.show_artwork,
-                    |preferences| &mut preferences.show_artwork,
-                    cx,
-                ),
-                cx,
-            ))
-            .child(divider(palette))
-            .child(setting(
                 "Reduce motion",
                 "Show pages and panels at once, without animation",
                 preference(
@@ -117,6 +104,76 @@ impl MusicApp {
                     cx,
                 ),
                 cx,
-            ))
+            ));
+
+        const BESIDE: [(&str, Beside); 3] = [
+            ("Nothing", Beside::Nothing),
+            ("Lyrics", Beside::Lyrics),
+            ("Up next", Beside::Queue),
+        ];
+        let beside = segments(
+            "beside-artwork",
+            &BESIDE.map(|(label, _)| label),
+            BESIDE
+                .iter()
+                .position(|(_, beside)| *beside == preferences.beside_artwork),
+            |this, index, _, _| {
+                this.preferences.beside_artwork = BESIDE[index].1;
+                this.persist_modes();
+            },
+            cx,
+        );
+        let window = card(
+            "Lists and player",
+            "What there is to see beside the music.",
+            palette,
+            cx,
+        )
+        .child(setting(
+            "Show artwork in song lists",
+            "Small covers beside each track",
+            preference(
+                "artwork-toggle",
+                "Show artwork in song lists",
+                preferences.show_artwork,
+                |preferences| &mut preferences.show_artwork,
+                cx,
+            ),
+            cx,
+        ))
+        .child(divider(palette))
+        .child(setting(
+            "Compact sidebar",
+            "Only icons, which leaves more room for the page",
+            preference(
+                "compact-sidebar",
+                "Compact sidebar",
+                preferences.compact_sidebar,
+                |preferences| &mut preferences.compact_sidebar,
+                cx,
+            ),
+            cx,
+        ))
+        .child(divider(palette))
+        .child(setting(
+            "Show the time left",
+            "Count down beside the seek bar instead of showing the length",
+            preference(
+                "show-remaining",
+                "Show the time left",
+                preferences.show_remaining,
+                |preferences| &mut preferences.show_remaining,
+                cx,
+            ),
+            cx,
+        ))
+        .child(divider(palette))
+        .child(setting(
+            "Beside the artwork in fullscreen",
+            "Without lyrics, the artwork takes the middle",
+            beside,
+            cx,
+        ));
+        Columns::new(vec![looks], vec![window])
     }
 }

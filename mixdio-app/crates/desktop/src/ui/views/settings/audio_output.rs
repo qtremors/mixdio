@@ -200,13 +200,14 @@ impl MusicApp {
 }
 
 impl MusicApp {
-    pub(super) fn render_settings_audio_output(&self, cx: &mut Context<Self>) -> Div {
-        let cards = div().flex().flex_col().gap_5();
+    pub(super) fn render_settings_audio_output(&self, cx: &mut Context<Self>) -> Columns {
         #[cfg(any(windows, target_os = "linux"))]
-        let cards = cards
-            .child(self.output_device_card(cx))
-            .child(self.output_engine_card(cx));
-        cards.child(self.signal_path_card(cx))
+        return Columns::new(
+            vec![self.output_device_card(cx)],
+            vec![self.output_engine_card(cx), self.signal_path_card(cx)],
+        );
+        #[cfg(not(any(windows, target_os = "linux")))]
+        Columns::new(vec![self.signal_path_card(cx)], Vec::new())
     }
 
     fn signal_path_card(&self, cx: &mut Context<Self>) -> Div {

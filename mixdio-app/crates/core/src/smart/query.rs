@@ -110,6 +110,14 @@ impl Query {
             .all(|term| !matches!(term.token, Token::Words(_)))
     }
 
+    /// Whether any term is a rule.
+    pub fn has_rules(&self) -> bool {
+        self.groups
+            .iter()
+            .flatten()
+            .any(|term| !matches!(term.token, Token::Words(_)))
+    }
+
     /// Number of tracks `select` would return.
     pub fn count(&self, songs: &[Arc<Song>]) -> usize {
         let matching = songs.iter().filter(|song| self.matches(song)).count();

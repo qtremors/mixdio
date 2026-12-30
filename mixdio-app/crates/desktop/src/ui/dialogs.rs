@@ -52,10 +52,6 @@ impl MusicApp {
             Overlay::SmartMix(_) => self
                 .smart_name
                 .update(cx, |input, cx| input.focus(window, cx)),
-            Overlay::RelocateFolder(_) => self
-                .folders
-                .new_place
-                .update(cx, |input, cx| input.focus(window, cx)),
             _ => window.focus(&self.overlay_focus, cx),
         }
         self.overlay = Some(overlay);

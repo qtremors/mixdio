@@ -4,32 +4,43 @@
 //! Music-folder management and scan diagnostics.
 
 use super::{
-    controls::hint,
+    controls::{Columns, TWO_COLUMNS, WIDEST, hint},
     scroll_area::{page_area, scrolled},
     *,
 };
 use std::path::Path;
 
-const FORMATS: &str = "Plays FLAC, ALAC, WAV, AIFF, CAF, WavPack (.wv), Monkey's Audio (.ape), DSD (.dsf/.dff), Opus, Ogg Vorbis, MP3/MP2/MP1, AAC/M4A, MKA/WebM, and CUE sheets. Scanning never modifies your files.";
+const PROMISE: &str = "Choose the folders your music is in, or drop them on this window. Everything Mixdio can play joins the library, and scanning never changes your files.";
 
 impl MusicApp {
-    pub(in crate::ui) fn render_folders(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::ui) fn render_folders(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let roots = self.snapshot.roots.clone();
+        let warnings = self.render_warnings(cx);
+        let folders: Vec<_> = roots
+            .iter()
+            .enumerate()
+            .map(|(index, root)| div().child(self.render_music_folder(index, root, cx)))
+            .collect();
+        let room = self.card_room(window);
+        let add = self.render_add_folder(cx);
+        let filters = div().child(self.render_filters(cx));
+        let columns = Columns {
+            across: warnings,
+            ..if folders.is_empty() || room < TWO_COLUMNS {
+                let folders = [add].into_iter().chain(folders);
+                Columns::new(folders.collect(), vec![filters])
+            } else {
+                Columns::new(vec![add, filters], folders)
+            }
+        };
         let content = div()
             .w_full()
-            .max_w(px(860.))
-            .flex()
-            .flex_col()
-            .gap_5()
-            .children(self.render_warnings(cx))
-            .child(self.render_add_folder(cx))
-            .children(
-                roots
-                    .iter()
-                    .enumerate()
-                    .map(|(index, root)| self.render_music_folder(index, root, cx)),
-            )
-            .child(self.render_filters(cx));
+            .max_w(px(WIDEST))
+            .child(columns.arrange(room));
         scrolled(
             page_area("folders-content").child(content),
             &self.page_scroll,
@@ -54,11 +65,11 @@ impl MusicApp {
             .child(
                 Button::new("folder-add")
                     .primary()
-                    .w(px(170.))
+                    .w(px(190.))
                     .label(if self.folders.picking {
                         "Choosing folder…"
                     } else {
-                        "Add music folder"
+                        "Add music folder…"
                     })
                     .disabled(self.scanning || self.picking_file)
                     .icon(Icon::new(IconName::FolderPlus))
@@ -90,38 +101,13 @@ impl MusicApp {
                         cx.listener(|this, _, window, cx| this.navigate(Page::CheckUp, window, cx)),
                     ),
             );
-        let path = div()
-            .flex()
-            .gap_2()
-            .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(inputs::field(&self.folders.path).aria_label("Music folder path")),
-            )
-            .child(
-                Button::new("add-folder-path")
-                    .label("Add path")
-                    .disabled(self.scanning)
-                    .on_click(cx.listener(|this, _, _, cx| this.submit_folder(cx))),
-            );
         self.folder_card()
             .p_6()
             .flex()
             .flex_col()
             .gap_4()
-            .child(hint(FORMATS, cx))
+            .child(hint(PROMISE, cx))
             .child(buttons)
-            .child(path)
-            // The dialog says it when it is open.
-            .children(self.folder_problem(cx).filter(|_| self.overlay.is_none()))
-    }
-
-    /// What is wrong with the folder that was typed.
-    pub(super) fn folder_problem(&self, cx: &App) -> Option<Div> {
-        let reason = self.folders.refused.clone()?;
-        Some(hint(reason, cx).text_color(cx.theme().danger))
     }
 
     /// A folder with what it holds. Clicking it shows its music.
@@ -209,11 +195,12 @@ impl MusicApp {
             .child(
                 Button::new(("folder-edit", index))
                     .ghost()
-                    .label("Relocate")
-                    .disabled(self.scanning)
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .label("Relocate…")
+                    .disabled(self.scanning || self.picking_file)
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.relocate_folder(moved.clone(), window, cx);
+                        this.relocate_folder(moved.clone());
+                        cx.notify();
                     })),
             )
             .child(

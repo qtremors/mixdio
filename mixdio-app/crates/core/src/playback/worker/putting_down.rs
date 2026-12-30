@@ -202,6 +202,8 @@ mod tests {
         }
         let picked = PutDown::new(ended).pick_up().unwrap();
         assert!(picked.ended);
+        // Windows does not delete a file that is open.
+        drop(picked);
 
         // 2. Deleted file during put_down must stop cleanly without emitting a fatal error.
         let (tx, rx) = Signal::default().channel();

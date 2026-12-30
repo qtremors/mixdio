@@ -28,6 +28,8 @@ symphonia-core = "0.6.1"
 symphonia-opus = "0.1.3"
 symphonia-codec-wavpack = "0.1.1"
 ape-decoder = "0.3.2"
+# Without its vector code, which needs `unsafe`. Decoding AAC is quick enough without.
+rusty_aac = { version = "2.3.1", default-features = false }
 rubato = { version = "5.1.1", default-features = false }
 ebur128 = { version = "0.1.11", default-features = false, features = ["precision-true-peak"] }
 

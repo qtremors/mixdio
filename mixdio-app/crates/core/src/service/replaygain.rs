@@ -113,6 +113,7 @@ impl Worker {
                 }
             }
         }
+        self.library.settle_albums()?;
         self.watch.ignore_own_changes();
         Ok(tally.finish(stopped || self.cancel.load(Ordering::Relaxed)))
     }
@@ -141,6 +142,6 @@ impl Worker {
         write_replaygain_tags(result, &self.holder)?;
         let song = scanner::read_song(&result.path, &self.paths.covers)
             .context("Could not read the new tags")?;
-        self.library.store(&[song])
+        self.library.store_some(&[song])
     }
 }

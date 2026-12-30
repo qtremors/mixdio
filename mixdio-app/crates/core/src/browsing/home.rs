@@ -288,6 +288,10 @@ fn today() -> u64 {
 #[derive(Clone, Debug, Default)]
 pub struct Overview {
     pub albums: usize,
+    pub artists: usize,
+    /// Seconds of music, and bytes of its files.
+    pub duration: f64,
+    pub size: u64,
     pub lossless: usize,
     pub hires: usize,
     pub favorites: usize,
@@ -301,12 +305,18 @@ pub struct Overview {
 impl Overview {
     pub fn new(snapshot: &Snapshot) -> Self {
         let mut albums = HashSet::new();
+        let mut credits = HashSet::new();
+        let mut duration = 0.;
+        let mut size = 0;
         let mut lossless = 0usize;
         let mut hires = 0usize;
         let mut favorites = 0usize;
         let mut folders = vec![(0usize, 0.0f64); snapshot.roots.len()];
         for song in &snapshot.songs {
             albums.insert((&song.album, &song.album_artist));
+            credits.insert((&song.artist, &song.album_artist));
+            duration += song.duration;
+            size += song.details.file_size;
             if song.is_lossless() {
                 lossless += 1;
             }
@@ -323,8 +333,17 @@ impl Overview {
                 }
             }
         }
+        // Many tracks share their credits, so names are taken apart only once.
+        let artists: HashSet<_> = credits
+            .into_iter()
+            .flat_map(|(artist, album_artist)| crate::model::credited(artist, album_artist))
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
         Self {
             albums: albums.len(),
+            artists: artists.len(),
+            duration,
+            size,
             lossless,
             hires,
             favorites,

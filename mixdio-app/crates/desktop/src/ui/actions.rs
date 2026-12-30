@@ -36,6 +36,8 @@ pub(super) enum Act {
     Remove,
     Go(Page),
     Reveal,
+    /// Copy the artist and title as text.
+    Copy,
     /// Add the folder of a track opened from outside the library.
     AddFolder(PathBuf),
     EditTags,
@@ -119,9 +121,26 @@ impl MusicApp {
             Act::Shuffle => self.play_songs(self.target_songs(target), true, cx),
             Act::PlayNext => self.play_next(self.target_songs(target)),
             Act::Enqueue => self.enqueue(None, self.target_songs(target)),
-            Act::Radio => {
+            Act::Radio => match target {
+                Target::Track(song, _) => self.start_radio(Arc::clone(song), None),
+                Target::Collection(page) => {
+                    let songs = self.target_songs(target);
+                    if let Some(seed) = mixdio_core::radio::seed_of(&songs) {
+                        let title = self.page_title(page);
+                        self.start_radio(Arc::clone(seed), Some(title));
+                    }
+                }
+                Target::Selection => {}
+            },
+            Act::Copy => {
                 if let Target::Track(song, _) = target {
-                    self.start_radio(Arc::clone(song));
+                    let text = if song.artist.is_empty() || song.artist == "Unknown Artist" {
+                        song.title.clone()
+                    } else {
+                        format!("{} - {}", song.artist, song.title)
+                    };
+                    self.status = format!("Copied {text}.");
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
             }
             Act::StopAfter => self.stop_after_track(),

@@ -1,5 +1,28 @@
 # Mixdio Changelog
 
+## [0.3.1] - 2026-12-30
+
+- Made **Shuffle** start with a different track each time. It kept the first one of the page, so the same song always came first. With repeat, the order is new after every round, also when shuffle is on and nothing is queued.
+- Opened albums, artists, and playlists on every click. A hand that moved by three pixels while clicking started to drag them instead.
+- Played HE-AAC, surround, Main, LTP, and low-delay AAC in `.m4a`, `.mp4`, and `.aac` files, which failed or were silent.
+- Added True Audio (`.tta`), AU (`.au`, `.snd`), Wave64 (`.w64`), and WAV files beyond 4 GB (RF64 and BW64), and found `.m4r`, `.weba`, `.wave`, and `.bwf` files when scanning.
+- Read every file as what it contains, also DSD, Monkey's Audio, and True Audio with the wrong ending. A track that cannot be played is skipped, also if it is the first one, and the message names its kind of sound instead of its path.
+- Replaced every field for typing the path of a folder with the folder dialog of the system: for adding a folder, relocating one, and restoring a backup. **Settings → Library** adds folders too.
+- Added buttons to show or hide lyrics and what plays next in fullscreen. Ctrl + L and Ctrl + Q, and the buttons of the player, now hide them as well, and **Settings → Appearance** keeps the choice.
+- Let the menu in the notification area turn the mini player off as well as on, and added shuffle and favorite to it, each with a check mark.
+- Removed every underline.
+- Gave **Settings** and **About** the whole page: cards stand side by side in wide windows and below each other in narrow ones. About shows what your library holds, and Library lists every format Mixdio plays.
+- Laid out **Music folders**, the check-up, the search page, and the editors for tags and lyrics to use wide windows in the same way.
+- Kept albums whole whose files do not name an album artist. One guest on a track split them, and compilations fell apart into as many albums as artists. The tags of files stay as they are.
+- Listed albums on the pages of artists that only the album credits, such as Various Artists.
+- Let the filter of every page understand the rules of searches, such as `genre:jazz`.
+- Added **Start radio** to albums, artists, genres, playlists, and folders, **Copy artist and title** to tracks, and editing tags and measuring loudness to artists and genres.
+- Added F2 to edit the tags of what is selected or rename a playlist, and F5 to look for new music. Shortcuts for playback and pages also work while a field has the focus.
+- Added a button that leads onward to empty playlists, favorites, and the queue.
+- Said why a built-in mix is empty instead of offering to edit it.
+- Made the labels of buttons that are not available readable, and let notices about warnings go after a while. The warnings stay in **Music folders**.
+- Fixed the installer script, which some versions of NSIS refused.
+
 ## [0.3.0] - 2026-12-30
 
 - Brought over the library of Tremors Music, the app's earlier name: folders, tracks, playlists, favorites, play counts, settings, and the queue. The Windows installer finds the earlier app, keeps its choices, and offers to replace it.

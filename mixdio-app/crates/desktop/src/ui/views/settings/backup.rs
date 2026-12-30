@@ -6,9 +6,9 @@
 use super::*;
 
 impl MusicApp {
-    pub(super) fn render_settings_backup(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_settings_backup(&self, cx: &mut Context<Self>) -> Columns {
         let palette = self.studio_palette();
-        card(
+        let backup = card(
             "Backup",
             "Save playlists, smart mixes, favorites, play history, sound settings, and custom artwork in one file. Your audio files are not included.",
             palette,
@@ -37,6 +37,36 @@ impl MusicApp {
                             cx.notify();
                         })),
                 ),
+        );
+        let playlists = card(
+            "Playlists of other players",
+            "Mixdio reads and writes M3U files, which most players understand.",
+            palette,
+            cx,
         )
+        .child(setting(
+            "Import a playlist",
+            "Tracks are found by their place on this computer",
+            Button::new("settings-import-playlist")
+                .label("Import M3U…")
+                .disabled(self.picking_file || self.scanning)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.pick_file(file_tasks::FileTask::ImportPlaylist);
+                    cx.notify();
+                })),
+            cx,
+        ))
+        .child(divider(palette))
+        .child(setting(
+            "Export a playlist",
+            "Open a playlist and choose Export M3U from its menu",
+            Button::new("settings-playlists")
+                .label("Show playlists")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.navigate(Page::Playlists, window, cx);
+                })),
+            cx,
+        ));
+        Columns::new(vec![backup], vec![playlists])
     }
 }

@@ -27,13 +27,7 @@ impl MusicApp {
             }))
             .on_action(cx.listener(|this, _: &CycleRepeat, _, cx| this.cycle_repeat(cx)))
             .on_action(cx.listener(|this, _: &FavoriteCurrent, _, cx| {
-                if let Some(song) = this.queue.current().cloned()
-                    && let Some(ids) = this.library_ids(&[song])
-                {
-                    for id in ids {
-                        this.send_library(LibraryCommand::Favorite(id));
-                    }
-                }
+                this.favorite_current();
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &TogglePlayback, _, cx| {
@@ -122,7 +116,8 @@ impl Render for MusicApp {
             .text_color(cx.theme().foreground)
             .text_sm()
             .track_focus(&self.focus)
-            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+            .capture_any_mouse_down(cx.listener(|this, event, window, cx| {
+                dragging::pressed(event, cx);
                 if this.overlay.is_none() {
                     window.focus(&this.focus, cx);
                 }
@@ -154,6 +149,8 @@ impl Render for MusicApp {
                     }
                     "enter" => this.activate_cursor(window, cx),
                     "delete" => this.delete_selected(window, cx),
+                    "f2" => this.edit_selected(window, cx),
+                    "f5" => this.start_scan(),
                     _ => return,
                 }
                 cx.stop_propagation();
@@ -233,11 +230,11 @@ impl Render for MusicApp {
                     this.search.update(cx, |input, cx| input.focus(window, cx));
                 }
             }))
-            .on_action(cx.listener(|this, _: &ShowQueue, _, cx| {
-                this.toggle_drawer(RightDrawer::Queue, cx);
+            .on_action(cx.listener(|this, _: &ShowQueue, window, cx| {
+                this.toggle_beside(RightDrawer::Queue, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ShowLyrics, _, cx| {
-                this.toggle_drawer(RightDrawer::Lyrics, cx);
+            .on_action(cx.listener(|this, _: &ShowLyrics, window, cx| {
+                this.toggle_beside(RightDrawer::Lyrics, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Fullscreen, window, cx| {
                 this.fullscreen(window, cx);

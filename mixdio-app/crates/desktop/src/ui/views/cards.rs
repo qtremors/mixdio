@@ -163,7 +163,7 @@ impl MusicApp {
                     this.play_row(index, queue_index, window, cx);
                 }
             }))
-            .on_drag(drag, Drag::preview)
+            .map(|entry| dragging::draggable(entry, drag))
             .map(|card| popup::with_menu(card, menu, false, cx))
             .into_any_element()
     }
@@ -274,7 +274,7 @@ impl MusicApp {
                     this.navigate(page.clone(), window, cx);
                 }
             }))
-            .on_drag(drag, Drag::preview)
+            .map(|entry| dragging::draggable(entry, drag))
             .map(|card| popup::with_menu(card, menu, keyboard, cx))
             .into_any_element()
     }

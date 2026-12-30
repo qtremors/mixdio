@@ -277,6 +277,67 @@ pub(in crate::ui) fn card(
     )
 }
 
+/// Between the content of a page and its edges.
+const MARGIN: f32 = 32.;
+/// Room that two columns of cards need side by side.
+pub(in crate::ui) const TWO_COLUMNS: f32 = 1040.;
+/// Lines get hard to follow from one end to the other beyond this.
+pub(in crate::ui) const WIDEST: f32 = 1680.;
+
+/// Cards of a page. On a wide one they share the room in two columns, and on a narrow one they
+/// follow each other.
+pub(in crate::ui) struct Columns {
+    /// Above both columns.
+    pub across: Option<Div>,
+    pub first: Vec<Div>,
+    pub second: Vec<Div>,
+    /// Width of the first column, measured in widths of the second.
+    pub share: f32,
+    /// Room it takes to have two columns.
+    pub room: f32,
+}
+
+impl Columns {
+    pub fn new(first: Vec<Div>, second: Vec<Div>) -> Self {
+        Self {
+            across: None,
+            first,
+            second,
+            share: 1.,
+            room: TWO_COLUMNS,
+        }
+    }
+
+    pub fn arrange(self, room: f32) -> Div {
+        let stack = |cards: Vec<Div>| div().flex().flex_col().gap_5().children(cards);
+        let body = if room >= self.room && !self.second.is_empty() {
+            let column = |cards, share: f32| {
+                stack(cards)
+                    .flex_grow(share)
+                    .flex_shrink(1.)
+                    .flex_basis(px(0.))
+                    .min_w_0()
+            };
+            div()
+                .flex()
+                .items_start()
+                .gap_5()
+                .child(column(self.first, self.share))
+                .child(column(self.second, 1.))
+        } else {
+            stack(self.first.into_iter().chain(self.second).collect())
+        };
+        stack(self.across.into_iter().chain([body]).collect())
+    }
+}
+
+impl MusicApp {
+    /// Width that the cards of the page have together.
+    pub(in crate::ui) fn card_room(&self, window: &Window) -> f32 {
+        (self.page_width(window) - 2. * MARGIN).min(WIDEST)
+    }
+}
+
 /// Small print.
 pub(in crate::ui) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
@@ -284,6 +345,9 @@ pub(in crate::ui) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }
+
+/// Narrower than this, a description is hard to read, and the control goes below it.
+const DESCRIPTION: f32 = 230.;
 
 /// A setting with its control at the end of the line.
 pub(in crate::ui) fn setting(
@@ -295,13 +359,15 @@ pub(in crate::ui) fn setting(
     div()
         .w_full()
         .flex()
+        .flex_wrap()
         .items_center()
         .justify_between()
-        .gap_6()
+        .gap_x_6()
+        .gap_y_3()
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(DESCRIPTION))
                 .flex()
                 .flex_col()
                 .gap(px(2.))

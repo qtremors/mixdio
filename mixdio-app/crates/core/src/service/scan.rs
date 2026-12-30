@@ -67,7 +67,7 @@ impl Listener for Progress<'_> {
 
     fn save(&mut self, songs: Vec<Song>) -> Result<()> {
         self.announcement.make(self.worker)?;
-        self.worker.library.store(&songs)?;
+        self.worker.library.store_some(&songs)?;
         self.read.extend(songs.into_iter().map(Arc::new));
         // Show music as it arrives, spending little of the scan on it.
         if Instant::now() >= self.next_preview {
@@ -205,6 +205,7 @@ impl Worker {
             }
         }
         if cancelled {
+            self.library.settle_albums()?;
             return Ok(Finished {
                 message: "Scan cancelled. Tracks read so far were saved.".into(),
                 warnings,
@@ -213,6 +214,7 @@ impl Worker {
         }
         // Only now is it known whether a missing file is somewhere else.
         let Departures { moved, forgotten } = self.library.finish_scan(&complete, &seen, &known)?;
+        let settled = self.library.settle_albums()?;
         let mut news = Vec::new();
         if imported > moved.len() {
             news.push(format!(
@@ -226,6 +228,9 @@ impl Worker {
         }
         if forgotten > 0 {
             news.push(format!("{} removed", count_label(forgotten, "track")));
+        }
+        if news.is_empty() && settled > 0 {
+            news.push("albums put back together".into());
         }
         let changed = !news.is_empty();
         if !changed {

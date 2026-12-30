@@ -77,13 +77,13 @@ impl MusicApp {
             return self.render_batch_editor(cx);
         }
         if self.page == Page::Settings {
-            return self.render_settings(cx);
+            return self.render_settings(window, cx);
         }
         if self.page == Page::Lyrics {
             return self.render_lyrics(window, cx);
         }
         if self.page == Page::Folders {
-            return self.render_folders(cx);
+            return self.render_folders(window, cx);
         }
         // Nothing is known yet, so do not call the library empty.
         if !self.initialized {
@@ -101,7 +101,14 @@ impl MusicApp {
                     "No tracks match your filters",
                     "Change the duration or the folders left out in Music folders.",
                     IconName::Folder,
-                    None,
+                    Some(
+                        Button::new("change-filters")
+                            .label("Open Music folders")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.navigate(Page::Folders, window, cx);
+                            }))
+                            .into_any_element(),
+                    ),
                     cx,
                 );
             }
@@ -147,6 +154,22 @@ impl MusicApp {
                     "Drag songs onto it in the sidebar, or add them from their menu.",
                     IconName::ListMusic,
                 ),
+                Page::SmartPlaylist(ref id) if id.starts_with("builtin:") => (
+                    "Nothing here right now",
+                    match id.as_str() {
+                        "builtin:daily" => {
+                            "This mix picks from tracks between 1 and 15 minutes long."
+                        }
+                        "builtin:forgotten" => {
+                            "Favorites and often played tracks return here after two months."
+                        }
+                        "builtin:hires" => "None of your music is above CD quality.",
+                        "builtin:lossless" => "All of your music is in formats such as MP3 or AAC.",
+                        "builtin:unplayed" => "You have played every track at least once.",
+                        _ => "Every track has been measured.",
+                    },
+                    IconName::AudioLines,
+                ),
                 Page::SmartPlaylist(_) => (
                     "No tracks match this smart mix",
                     "Edit the mix to change its rules.",
@@ -178,7 +201,20 @@ impl MusicApp {
                     IconName::Music,
                 ),
             };
-            return self.render_empty(title, description, icon, None, cx);
+            let action = match self.page {
+                Page::Playlist(_) | Page::Favorites => Some(("Browse songs", Page::Library)),
+                Page::Queue => Some(("Browse albums", Page::Albums)),
+                _ => None,
+            }
+            .map(|(label, page)| {
+                Button::new("fill-page")
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.navigate(page.clone(), window, cx);
+                    }))
+                    .into_any_element()
+            });
+            return self.render_empty(title, description, icon, action, cx);
         }
         if self.view().layout.is_grid() {
             self.render_grid(window, cx)

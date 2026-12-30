@@ -249,10 +249,15 @@ impl MusicApp {
                 songs = self.songs_of(&Page::Library);
             }
             if !songs.is_empty() {
-                self.queue.replace(songs, 0);
+                if self.queue.shuffle {
+                    self.queue.replace_shuffled(songs);
+                } else {
+                    self.queue.replace(songs, 0);
+                }
                 self.selection.clear_queued();
                 self.clear_undo_queue();
-                self.load_current();
+                self.load_following();
+                self.queue_changed();
             }
         } else if self.ended || !self.loaded {
             self.load_current_at(if self.ended { 0. } else { self.position });
@@ -392,6 +397,17 @@ impl MusicApp {
             self.preferences.volume
         }));
         self.volume_moved(cx);
+    }
+
+    /// Add the playing track to the favorites, or remove it.
+    pub(in crate::ui) fn favorite_current(&mut self) {
+        if let Some(song) = self.queue.current().cloned()
+            && let Some(ids) = self.library_ids(&[song])
+        {
+            for id in ids {
+                self.send_library(LibraryCommand::Favorite(id));
+            }
+        }
     }
 
     pub(in crate::ui) fn fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {

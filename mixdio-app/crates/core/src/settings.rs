@@ -25,6 +25,16 @@ impl RepeatMode {
     }
 }
 
+/// What fullscreen shows beside the artwork.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Beside {
+    Nothing,
+    /// If the song has any.
+    #[default]
+    Lyrics,
+    Queue,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -41,6 +51,7 @@ pub struct Preferences {
     pub reduce_motion: bool,
     /// Show the time left instead of the length of the playing track.
     pub show_remaining: bool,
+    pub beside_artwork: Beside,
     /// Sidebar sections folded to their heading.
     pub fold_playlists: bool,
     pub fold_mixes: bool,
@@ -117,6 +128,7 @@ impl Default for Preferences {
             oled_theme: false,
             follow_system: false,
             show_remaining: false,
+            beside_artwork: Beside::Lyrics,
             fold_playlists: false,
             fold_mixes: false,
             compact_sidebar: false,

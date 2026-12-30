@@ -32,9 +32,12 @@ pub enum Event {
     SetShuffle(bool),
     SetRepeat(RepeatMode),
     Raise,
-    /// Switch to the mini player.
+    /// Open the mini player, or close it again.
     #[cfg_attr(not(windows), allow(dead_code))]
     Mini,
+    /// Add the playing track to the favorites, or remove it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Favorite,
     Quit,
 }
 

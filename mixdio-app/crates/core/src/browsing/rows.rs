@@ -39,7 +39,7 @@ pub fn build_rows(
         preferences,
         view,
         folded: fold(query.trim()),
-        words: Words::new(query),
+        sought: Sought::new(query),
     };
     match page {
         Page::FolderBrowser => request.roots(),
@@ -54,7 +54,7 @@ pub fn build_rows(
         Page::Queue => request.queue(queue),
         Page::Issue(issue) => {
             let mut found = issue.find(&snapshot.songs);
-            found.retain(|song| song.matches_words(&request.words));
+            found.retain(|song| request.sought.finds(song));
             reorder(&mut found, view);
             tracks(found)
         }
@@ -94,7 +94,28 @@ struct Request<'a> {
     /// The query, to compare names with.
     folded: String,
     /// The query, to look for in tracks.
+    sought: Sought,
+}
+
+/// What a filter lets through: tracks with its words, or that follow its rules, such as
+/// `genre:jazz`.
+struct Sought {
     words: Words,
+    rules: Option<smart::Query>,
+}
+
+impl Sought {
+    fn new(query: &str) -> Self {
+        Self {
+            words: Words::new(query),
+            rules: Some(smart::Query::parse(query)).filter(smart::Query::has_rules),
+        }
+    }
+
+    fn finds(&self, song: &Song) -> bool {
+        song.matches_words(&self.words)
+            || self.rules.as_ref().is_some_and(|rules| rules.matches(song))
+    }
 }
 
 impl<'a> Request<'a> {
@@ -121,7 +142,7 @@ impl<'a> Request<'a> {
     fn selected(&self, belongs: impl Fn(&Song) -> bool) -> Vec<Arc<Song>> {
         self.songs
             .iter()
-            .filter(|song| belongs(song) && song.matches_words(&self.words))
+            .filter(|song| belongs(song) && self.sought.finds(song))
             .cloned()
             .collect()
     }
@@ -154,7 +175,7 @@ impl<'a> Request<'a> {
             .entries
             .iter()
             .filter_map(|entry| Some((entry.id, *by_id.get(&entry.song_id)?)))
-            .filter(|(_, song)| song.matches_words(&self.words))
+            .filter(|(_, song)| self.sought.finds(song))
             .collect();
         match self.view.sort {
             SortKey::Default if self.view.descending => entries.reverse(),
@@ -190,7 +211,7 @@ impl<'a> Request<'a> {
         };
         let query = smart::Query::parse(&mix.query);
         let mut selected = query.select(self.songs);
-        selected.retain(|song| song.matches_words(&self.words));
+        selected.retain(|song| self.sought.finds(song));
         if self.view.sort == SortKey::Default && !query.is_ordered() {
             sort_songs(&mut selected, SortKey::Title, self.view.descending);
         } else {
@@ -204,7 +225,7 @@ impl<'a> Request<'a> {
             .ordered()
             .into_iter()
             .enumerate()
-            .filter(|(_, song)| song.matches_words(&self.words))
+            .filter(|(_, song)| self.sought.finds(song))
             .map(|(index, song)| Row::Song {
                 song,
                 entry: None,

@@ -4,23 +4,30 @@
 //! Universal pure-Rust audio decoder covering:
 //! - Symphonia 0.6 (`FLAC`, `ALAC`, `WAV`, `AIFF`, `CAF`, `MP1/MP2/MP3`, `AAC/M4A/MP4`,
 //!   `Ogg Vorbis`, `Matroska/WebM`, `PCM`, `ADPCM`)
+//! - Pure-Rust AAC in all its kinds (`rusty_aac`: HE-AAC, surround, Main, LTP, low delay)
 //! - Pure-Rust Opus (`symphonia-opus`: `.opus`, `.ogg`, `.mka`, `.webm`)
 //! - Pure-Rust WavPack (`symphonia-codec-wavpack`: `.wv`)
 //! - Pure-Rust Monkey's Audio (`ape-decoder`: `.ape`)
+//! - True Audio (`.tta`), and plain sound in AU, Wave64, and RF64 files
 //! - Pure-Rust DSD (`dsd`: `.dsf`, `.dff` via 64-bit Blackman-Harris FIR decimation)
 //! - Sample-accurate CUE sheet segment bounds (`start` / `end`)
 
+mod aac;
 mod ape;
+mod pcm;
 mod span;
 mod symphonia;
+mod tta;
 
-use super::dsd::{DsdDecoder, probe_dsd};
+use super::dsd::{DsdDecoder, DsdInfo, probe_dsd};
+use aac::AacDecoder;
 use anyhow::{Context, Result, anyhow, bail};
 use ape::ApeStream;
 use ape_decoder::ApeDecoder;
+use pcm::PcmStream;
 use std::{
     fs::File,
-    io::BufReader,
+    io::{BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::OnceLock,
     time::Duration,
@@ -41,6 +48,7 @@ use symphonia_core::{
     meta::MetadataOptions,
 };
 use symphonia_opus::OpusDecoder;
+use tta::TtaStream;
 
 /// Normalized audio stream metadata returned by probing or opening a track.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -70,6 +78,7 @@ fn global_codecs() -> &'static CodecRegistry {
     CODECS.get_or_init(|| {
         let mut registry = CodecRegistry::new();
         ::symphonia::default::register_enabled_codecs(&mut registry);
+        registry.register_audio_decoder_at_tier::<AacDecoder>(Tier::Preferred);
         registry.register_audio_decoder_at_tier::<OpusDecoder>(Tier::Fallback);
         registry.register_audio_decoder::<WavPackDecoder>();
         registry
@@ -130,60 +139,112 @@ pub(super) fn validate_stream_params(sample_rate: u32, channels: u16) -> Result<
     Ok(())
 }
 
+/// Longer tags than this only come from damage.
+const MAX_TAG: u64 = 16 << 20;
+
+/// Who can read a file. Its first bytes tell, because names are sometimes wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Dsd,
+    Ape,
+    Tta,
+    Pcm(pcm::Container),
+    Symphonia,
+}
+
+impl Kind {
+    fn of(path: &Path) -> Result<Self> {
+        let open = || format!("Cannot open {}", path.display());
+        let mut file = File::open(path).with_context(open)?;
+        let mut start = Vec::new();
+        file.by_ref().take(16).read_to_end(&mut start)?;
+        if start.starts_with(b"ID3") {
+            // Some programs put a tag before the sound of any file.
+            let after = tta::after_tag(&mut file)?;
+            file.seek(SeekFrom::Start(after))?;
+            start.clear();
+            file.take(16).read_to_end(&mut start)?;
+        }
+        Ok(
+            if start.starts_with(b"DSD ") || start.starts_with(b"FRM8") {
+                Self::Dsd
+            } else if start.starts_with(b"MAC ") {
+                Self::Ape
+            } else if start.starts_with(b"TTA1") {
+                Self::Tta
+            } else {
+                pcm::Container::of(&start).map_or(Self::Symphonia, Self::Pcm)
+            },
+        )
+    }
+}
+
+pub fn is_dsd(path: &Path) -> bool {
+    matches!(Kind::of(path), Ok(Kind::Dsd))
+}
+
+/// The bytes of the tags in files whose tags no library looks for, as if they were in an MP3.
+pub fn stray_tags(path: &Path) -> Option<Vec<u8>> {
+    let read = || -> Result<Option<Vec<u8>>> {
+        let mut file = File::open(path)?;
+        match Kind::of(path)? {
+            Kind::Pcm(container) => pcm::tag(&mut BufReader::new(file), container),
+            Kind::Tta => {
+                let mut tags = Vec::new();
+                let start = tta::after_tag(&mut file)?;
+                if start <= MAX_TAG {
+                    file.rewind()?;
+                    file.by_ref().take(start).read_to_end(&mut tags)?;
+                }
+                let end = TtaStream::open(path)?.0.end();
+                let size = file.seek(SeekFrom::End(0))?;
+                if (1..=MAX_TAG).contains(&size.saturating_sub(end)) {
+                    file.seek(SeekFrom::Start(end))?;
+                    file.read_to_end(&mut tags)?;
+                }
+                Ok(Some(tags).filter(|tags| !tags.is_empty()))
+            }
+            _ => Ok(None),
+        }
+    };
+    read().ok().flatten()
+}
+
 /// Probe technical audio properties of any supported file without decoding the entire file.
 pub fn probe_audio_info(path: &Path) -> Result<AudioStreamInfo> {
     safely(|| probe_audio_info_of(path))
 }
 
 fn probe_audio_info_of(path: &Path) -> Result<AudioStreamInfo> {
-    let ext = ext_lower(path);
-    if matches!(ext.as_str(), "dsf" | "dff") {
-        let info = probe_dsd(path)?;
-        let bitrate = if info.duration_secs > 0.0 {
-            Some(((info.dsd_rate as u64 * u64::from(info.channels)) / 1000) as u32)
-        } else {
-            None
-        };
-        return Ok(AudioStreamInfo {
-            codec: info.dsd_label(),
-            sample_rate: info.pcm_rate,
-            channels: info.channels,
-            bit_depth: Some(1),
-            bitrate_kbps: bitrate,
-            duration_secs: Some(info.duration_secs),
-            is_dsd: true,
-            dsd_rate: Some(info.dsd_rate),
-        });
-    }
-    if ext == "ape" {
-        let file = File::open(path).with_context(|| format!("Cannot open {}", path.display()))?;
-        let file_size = file.metadata().map(|m| m.len()).unwrap_or(0);
-        let ape = ApeDecoder::new(BufReader::new(file))
-            .map_err(|e| anyhow!("Cannot read APE {}: {e}", path.display()))?;
-        let info = ape.info();
-        validate_stream_params(info.sample_rate, info.channels)?;
-        let duration = Some(info.total_samples as f64 / info.sample_rate as f64);
-        let bitrate = duration
-            .filter(|d| *d > 0.0)
-            .map(|d| ((file_size as f64 * 8.0) / (d * 1000.0)) as u32);
-        return Ok(AudioStreamInfo {
-            codec: "APE".into(),
-            sample_rate: info.sample_rate,
-            channels: info.channels,
-            bit_depth: Some(info.bits_per_sample as u8),
-            bitrate_kbps: bitrate,
-            duration_secs: duration,
-            is_dsd: false,
-            dsd_rate: None,
-        });
-    }
+    let info = match Kind::of(path)? {
+        Kind::Dsd => dsd_info(&probe_dsd(path)?),
+        Kind::Ape => ApeStream::open(path)?.1,
+        Kind::Tta => TtaStream::open(path)?.1,
+        Kind::Pcm(container) => PcmStream::open(path, container)?.1,
+        Kind::Symphonia => symphonia::probe(path)?,
+    };
+    Ok(info)
+}
 
-    symphonia::probe(path)
+fn dsd_info(info: &DsdInfo) -> AudioStreamInfo {
+    AudioStreamInfo {
+        codec: info.dsd_label(),
+        sample_rate: info.pcm_rate,
+        channels: info.channels,
+        bit_depth: Some(1),
+        bitrate_kbps: (info.duration_secs > 0.)
+            .then(|| ((u64::from(info.dsd_rate) * u64::from(info.channels)) / 1000) as u32),
+        duration_secs: Some(info.duration_secs),
+        is_dsd: true,
+        dsd_rate: Some(info.dsd_rate),
+    }
 }
 
 enum Backend {
     Symphonia(Box<SymphoniaStream>),
     Ape(Box<ApeStream>),
+    Tta(Box<TtaStream>),
+    Pcm(Box<PcmStream>),
     Dsd(Box<DsdDecoder>),
 }
 
@@ -192,6 +253,8 @@ impl Backend {
         match self {
             Self::Symphonia(stream) => stream.seek(to),
             Self::Ape(stream) => stream.seek(to),
+            Self::Tta(stream) => stream.seek(to),
+            Self::Pcm(stream) => stream.seek(to),
             Self::Dsd(stream) => stream.seek(to),
         }
     }
@@ -200,6 +263,8 @@ impl Backend {
         match self {
             Self::Symphonia(stream) => stream.take(limit),
             Self::Ape(stream) => stream.take(limit),
+            Self::Tta(stream) => stream.take(limit),
+            Self::Pcm(stream) => stream.take(limit),
             Self::Dsd(stream) => stream.take(limit),
         }
     }
@@ -240,28 +305,28 @@ impl UniversalDecoder {
         segment_start: Duration,
         segment_end: Option<Duration>,
     ) -> Result<Self> {
-        let ext = ext_lower(path);
-        let (mut backend, info) = if matches!(ext.as_str(), "dsf" | "dff") {
-            let dec = DsdDecoder::open(path)?;
-            let d = dec.info().clone();
-            let bitrate = Some(((d.dsd_rate as u64 * u64::from(d.channels)) / 1000) as u32);
-            let info = AudioStreamInfo {
-                codec: d.dsd_label(),
-                sample_rate: d.pcm_rate,
-                channels: d.channels,
-                bit_depth: Some(1),
-                bitrate_kbps: bitrate,
-                duration_secs: Some(d.duration_secs),
-                is_dsd: true,
-                dsd_rate: Some(d.dsd_rate),
-            };
-            (Backend::Dsd(Box::new(dec)), info)
-        } else if ext == "ape" {
-            let (ape, info) = ApeStream::open(path)?;
-            (Backend::Ape(Box::new(ape)), info)
-        } else {
-            let (sym, info) = SymphoniaStream::open(path)?;
-            (Backend::Symphonia(Box::new(sym)), info)
+        let (mut backend, info) = match Kind::of(path)? {
+            Kind::Dsd => {
+                let stream = DsdDecoder::open(path)?;
+                let info = dsd_info(stream.info());
+                (Backend::Dsd(Box::new(stream)), info)
+            }
+            Kind::Ape => {
+                let (stream, info) = ApeStream::open(path)?;
+                (Backend::Ape(Box::new(stream)), info)
+            }
+            Kind::Tta => {
+                let (stream, info) = TtaStream::open(path)?;
+                (Backend::Tta(Box::new(stream)), info)
+            }
+            Kind::Pcm(container) => {
+                let (stream, info) = PcmStream::open(path, container)?;
+                (Backend::Pcm(Box::new(stream)), info)
+            }
+            Kind::Symphonia => {
+                let (stream, info) = SymphoniaStream::open(path)?;
+                (Backend::Symphonia(Box::new(stream)), info)
+            }
         };
 
         if segment_start > Duration::ZERO {

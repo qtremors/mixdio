@@ -5,12 +5,85 @@
 
 use super::*;
 
+/// What can be played, by how it is stored, with the endings of its files.
+const FORMATS: [(&str, &[(&str, &str)]); 3] = [
+    (
+        "Lossless",
+        &[
+            ("FLAC", "flac, ogg, oga"),
+            ("Apple Lossless", "m4a, alac, caf"),
+            ("WAV and AIFF", "wav, aif, aiff, aifc"),
+            ("WavPack", "wv"),
+            ("Monkey's Audio", "ape"),
+            ("True Audio", "tta"),
+            ("AU, Wave64, and RF64", "au, snd, w64, rf64"),
+            ("DSD", "dsf, dff"),
+        ],
+    ),
+    (
+        "Compressed",
+        &[
+            ("AAC, also HE-AAC", "m4a, m4b, m4r, mp4, aac"),
+            ("MP3, MP2, MP1", "mp3, mp2, mp1, mpa"),
+            ("Opus", "opus, ogg, webm"),
+            ("Vorbis", "ogg, oga, webm"),
+        ],
+    ),
+    (
+        "Containers",
+        &[
+            ("Matroska and WebM", "mka, webm"),
+            ("Core Audio", "caf"),
+            ("Cue sheet", "cue"),
+        ],
+    ),
+];
+
+fn formats_card(palette: theme::StudioPalette, cx: &App) -> Div {
+    let mono = cx.theme().mono_font_family.clone();
+    let mut formats = card(
+        "What Mixdio plays",
+        "Files with these endings join your library. Any sample rate, in mono, stereo, and surround.",
+        palette,
+        cx,
+    );
+    for (index, (kind, entries)) in FORMATS.into_iter().enumerate() {
+        let mut list = div().flex().flex_col().gap_2().child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(cx.theme().muted_foreground)
+                .child(kind),
+        );
+        for (name, endings) in entries {
+            list = list.child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .justify_between()
+                    .gap_4()
+                    .child(div().text_sm().flex_shrink_0().child(*name))
+                    .child(
+                        hint(*endings, cx)
+                            .min_w_0()
+                            .truncate()
+                            .font_family(mono.clone()),
+                    ),
+            );
+        }
+        formats = formats
+            .when(index > 0, |card| card.child(divider(palette)))
+            .child(list);
+    }
+    formats
+}
+
 impl MusicApp {
-    pub(super) fn render_settings_library(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_settings_library(&self, cx: &mut Context<Self>) -> Columns {
         let palette = self.studio_palette();
         let lib_card = card(
             "Music folders",
-            "Plays FLAC, ALAC, WAV, AIFF, CAF, WavPack (.wv), Monkey's Audio (.ape), DSD (.dsf/.dff), Opus, Ogg Vorbis, MP3/MP2/MP1, AAC/M4A, MKA/WebM, and CUE sheets.",
+            "Where your music is, and how Mixdio keeps up with it.",
             palette,
             cx,
         )
@@ -28,13 +101,31 @@ impl MusicApp {
         ))
         .child(divider(palette))
         .child(setting(
-            "Manage music folders",
-            "Add or move folders, and leave out short tracks",
-            Button::new("goto-folders")
-                .label("Open Music folders")
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.navigate(Page::Folders, window, cx);
-                })),
+            "Your folders",
+            match self.snapshot.roots.len() {
+                0 => "None yet. Choose where your music is".to_owned(),
+                count => format!("Music from {}", count_label(count, "folder")),
+            },
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    Button::new("settings-add-folder")
+                        .primary()
+                        .label("Add music folder…")
+                        .disabled(self.scanning || self.picking_file)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.pick_folder();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("goto-folders")
+                        .label("Manage")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.navigate(Page::Folders, window, cx);
+                        })),
+                ),
             cx,
         ))
         .child(divider(palette))
@@ -93,11 +184,6 @@ impl MusicApp {
                 ),
         );
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .child(lib_card)
-            .child(reset_card)
+        Columns::new(vec![lib_card, reset_card], vec![formats_card(palette, cx)])
     }
 }

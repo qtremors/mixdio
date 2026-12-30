@@ -292,7 +292,7 @@ impl MusicApp {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(860.))
+                    .max_w(px(1280.))
                     .flex()
                     .flex_col()
                     .gap_5()

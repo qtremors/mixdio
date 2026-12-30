@@ -71,7 +71,7 @@ pub(super) fn execute(
         Command::Backup(path) => {
             backup::write(library, path)?;
             Ok(Outcome::answer(Event::OperationFinished {
-                message: "Curation backup saved.".into(),
+                message: "Backup saved.".into(),
                 warnings: Vec::new(),
             }))
         }

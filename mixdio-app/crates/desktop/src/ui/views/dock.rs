@@ -156,11 +156,9 @@ impl MusicApp {
                                             .key_context("CollectionCard")
                                             .role(gpui_kit::accesskit::Role::Button)
                                             .aria_label(format!("Show current track: {title}"))
-                                            .focus_visible(|d| {
-                                                d.text_color(cx.theme().primary).underline()
-                                            })
+                                            .focus_visible(|d| d.text_color(cx.theme().primary))
                                             .cursor_pointer()
-                                            .hover(|d| d.text_color(cx.theme().primary).underline())
+                                            .hover(|d| d.text_color(cx.theme().primary))
                                             .on_action(cx.listener(
                                                 |this, _: &ActivateCollection, window, cx| {
                                                     this.show_current(window, cx)
@@ -194,13 +192,9 @@ impl MusicApp {
                                             .key_context("CollectionCard")
                                             .role(gpui_kit::accesskit::Role::Button)
                                             .aria_label(format!("Open artist: {artist}"))
-                                            .focus_visible(|d| {
-                                                d.text_color(cx.theme().foreground).underline()
-                                            })
+                                            .focus_visible(|d| d.text_color(cx.theme().foreground))
                                             .cursor_pointer()
-                                            .hover(|d| {
-                                                d.text_color(cx.theme().foreground).underline()
-                                            })
+                                            .hover(|d| d.text_color(cx.theme().foreground))
                                             .on_action(cx.listener(
                                                 move |this, _: &ActivateCollection, window, cx| {
                                                     this.navigate(key_page.clone(), window, cx)
@@ -257,8 +251,8 @@ impl MusicApp {
         )
         .tooltip("Lyrics · Ctrl+L")
         .selected(lyrics_active)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_drawer(RightDrawer::Lyrics, cx);
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.toggle_beside(RightDrawer::Lyrics, window, cx);
         }));
         let queue = tool(
             "show-queue",
@@ -267,8 +261,8 @@ impl MusicApp {
         )
         .tooltip("Up next · Ctrl+Q")
         .selected(queue_active)
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.toggle_drawer(RightDrawer::Queue, cx);
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.toggle_beside(RightDrawer::Queue, window, cx);
         }));
         let sleep = tool(
             "sleep-timer",

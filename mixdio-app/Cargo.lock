@@ -4281,7 +4281,7 @@ dependencies = [
 
 [[package]]
 name = "mixdio"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -4299,7 +4299,7 @@ dependencies = [
 
 [[package]]
 name = "mixdio-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "ape-decoder",
@@ -4316,6 +4316,7 @@ dependencies = [
  "roxmltree 0.20.0",
  "rubato",
  "rusqlite",
+ "rusty_aac",
  "serde",
  "serde_json",
  "symphonia",
@@ -6333,6 +6334,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "rusty_aac"
+version = "2.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ad17919c00d7ccf33302170fb417709c4090fd76d4c9e842a94043ca371aa33e"
 
 [[package]]
 name = "rustybuzz"

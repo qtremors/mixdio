@@ -5,7 +5,7 @@
 //! large library opens quickly and takes little memory.
 
 use super::song_with_details;
-use crate::model::{Song, TrackDetails};
+use crate::model::{AlbumArtist, Song, TrackDetails};
 use rusqlite::types::ValueRef;
 use serde::{
     Deserialize, Deserializer,
@@ -49,6 +49,7 @@ struct Listed {
     cue_audio_path: Option<PathBuf>,
     cue_start_secs: Option<f64>,
     cue_end_secs: Option<f64>,
+    album_artist: AlbumArtist,
 }
 
 impl From<Listed> for TrackDetails {
@@ -74,6 +75,7 @@ impl From<Listed> for TrackDetails {
             cue_audio_path: listed.cue_audio_path,
             cue_start_secs: listed.cue_start_secs,
             cue_end_secs: listed.cue_end_secs,
+            album_artist: listed.album_artist,
         };
         details.shorten();
         details.has_lyrics = listed.lyrics.0;

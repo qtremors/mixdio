@@ -6,7 +6,7 @@
 use super::{covers::cache_cover, surroundings::Surroundings};
 use crate::{
     metadata,
-    model::{Song, TrackDetails},
+    model::{AlbumArtist, Song, TrackDetails},
     picture,
     playback::{decoder, dsd},
 };
@@ -66,7 +66,7 @@ fn read_song_in(path: &Path, covers: &Path, surroundings: &Surroundings) -> Resu
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    let is_dsd = matches!(extension.as_str(), "dsf" | "dff");
+    let is_dsd = decoder::is_dsd(path);
     let dsd = is_dsd.then(|| dsd::probe_dsd(path)).transpose()?;
     let sound = decoder::probe_audio_info(path).ok();
     let tagged = match &dsd {
@@ -74,15 +74,20 @@ fn read_song_in(path: &Path, covers: &Path, surroundings: &Surroundings) -> Resu
         None => match metadata::open(path) {
             Ok(tagged) => Some(tagged),
             // Not every format has tags that can be read, and damaged tags do not stop the music.
-            Err(_) if sound.is_some() => None,
+            Err(_) if sound.is_some() => {
+                decoder::stray_tags(path).and_then(|bytes| id3_file(&bytes))
+            }
             Err(error) => return Err(error).context("Could not read this file"),
         },
     };
-    // A tag for DSD says nothing about the sound.
+    // A tag that was found by itself says nothing about the sound.
     let properties = tagged
         .as_ref()
         .filter(|_| !is_dsd)
-        .map(|file| file.properties());
+        .map(|file| file.properties())
+        .filter(|properties| {
+            sound.is_none() || properties.sample_rate().is_some_and(|rate| rate > 0)
+        });
     let tag = tagged.as_ref().and_then(preferred_tag);
 
     let text = |key: ItemKey| tag.and_then(|tag| joined(tag, key));
@@ -172,16 +177,21 @@ fn read_song_in(path: &Path, covers: &Path, surroundings: &Surroundings) -> Resu
             cue_audio_path: None,
             cue_start_secs: None,
             cue_end_secs: None,
+            album_artist: if text(ItemKey::AlbumArtist).is_some() {
+                AlbumArtist::Tagged
+            } else {
+                AlbumArtist::Guessed
+            },
         },
         ..Song::default()
     })
 }
 
-/// The tag inside a DSD file, read as if it began an MP3.
+/// The tag inside a file no library reads tags from, taken as if it were in an MP3.
 fn id3_file(bytes: &[u8]) -> Option<TaggedFile> {
     let options = ParseOptions::new().read_properties(false);
     MpegFile::read_from(&mut Cursor::new(bytes), options)
-        .map_err(|error| log::info!("Skipped the tag of a DSD file: {error}"))
+        .map_err(|error| log::info!("Skipped a tag: {error}"))
         .ok()
         .map(TaggedFile::from)
 }

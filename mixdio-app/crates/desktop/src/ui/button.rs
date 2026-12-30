@@ -173,6 +173,8 @@ impl Button {
         let theme = cx.theme();
         let text = theme.foreground;
         match self.kind {
+            // Dark words on a faded color could hardly be read.
+            Kind::Primary | Kind::Danger if self.disabled => (text.opacity(0.09), text),
             Kind::Primary => (theme.primary, theme.primary_foreground),
             Kind::Danger => (theme.danger, theme.danger_foreground),
             Kind::Choice if self.selected => (text.opacity(0.), theme.primary_foreground),
@@ -362,7 +364,7 @@ impl RenderOnce for Button {
             .whitespace_nowrap()
             .text_color(text)
             .cursor_default()
-            .when(self.disabled, |button| button.opacity(0.4))
+            .when(self.disabled, |button| button.opacity(0.5))
             .on_hover(move |inside, _, cx| {
                 over.update(cx, |feel, cx| {
                     feel.over = *inside;

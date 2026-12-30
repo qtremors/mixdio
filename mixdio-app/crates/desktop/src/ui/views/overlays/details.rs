@@ -36,8 +36,7 @@ fn facts(song: &Song) -> Vec<(&'static str, String)> {
         2 => "Stereo".to_owned(),
         many => format!("{many} channels"),
     });
-    let size = (details.file_size > 0)
-        .then(|| format!("{:.1} MiB", details.file_size as f64 / 1_048_576.));
+    let size = (details.file_size > 0).then(|| mixdio_core::model::size_label(details.file_size));
     let genre = song.genre.trim();
     let mut facts = vec![
         ("Format", details.format.clone()),

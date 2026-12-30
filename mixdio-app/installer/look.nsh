@@ -31,7 +31,6 @@
 !define CENTERED 0x201 ; In both directions.
 !define PATH_ELLIPSIS 0x8000
 !define NEXT_PAGE 0x408
-!define SW_SHOWNA 8
 
 XPStyle on
 BrandingText " "

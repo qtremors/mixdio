@@ -100,6 +100,11 @@ impl Seed {
     }
 }
 
+/// A track to start the radio of an artist, album, or playlist from, a different one each time.
+pub fn seed_of(songs: &[Arc<Song>]) -> Option<&Arc<Song>> {
+    (!songs.is_empty()).then(|| &songs[rand::rng().random_range(0..songs.len())])
+}
+
 /// Choose up to `limit` tracks that go with `seed`, using the current time and a random source.
 pub fn mix(songs: &[Arc<Song>], seed: &Song, avoid: &HashSet<i64>, limit: usize) -> Vec<Arc<Song>> {
     similar(

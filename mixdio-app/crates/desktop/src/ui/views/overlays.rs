@@ -188,7 +188,7 @@ impl MusicApp {
             Overlay::CreatePlaylist | Overlay::RenamePlaylist(_) | Overlay::SaveQueue => {
                 self.playlist_name_dialog(&overlay, cx)
             }
-            Overlay::RelocateFolder(_) => self.relocate_folder_dialog(cx),
+            Overlay::RelocateFolder(folder) => self.relocate_folder_dialog(&folder, cx),
             Overlay::Cover(page, choices) => self.cover_dialog(&page, choices, window, cx),
             Overlay::Reset(all) => self.reset_dialog(all, cx),
             Overlay::Details(song) => self.details_dialog(*song, cx),

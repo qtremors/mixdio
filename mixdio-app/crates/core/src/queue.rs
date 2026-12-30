@@ -2,7 +2,7 @@
 // Copyright (C) 2025-2026 Tremors and contributors
 
 use crate::{model::Song, settings::RepeatMode};
-use rand::seq::SliceRandom;
+use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -22,9 +22,24 @@ pub struct Queue {
     cursor: Option<usize>,
     pub shuffle: bool,
     pub repeat: RepeatMode,
+    /// What the order of the next round comes from, so that looking ahead tells what will play.
+    round: u64,
 }
 
 impl Queue {
+    /// Fill the queue and play it in a random order, starting anywhere in it.
+    pub fn replace_shuffled(&mut self, tracks: Vec<Arc<Song>>) {
+        let last = self.current().map(|song| song.id);
+        let mut rng = rand::rng();
+        let mut first = rng.random_range(0..tracks.len().max(1));
+        // Shuffling again starts with something else than what was just heard.
+        if tracks.len() > 1 && Some(tracks[first].id) == last {
+            first = (first + rng.random_range(1..tracks.len())) % tracks.len();
+        }
+        self.shuffle = true;
+        self.replace(tracks, first);
+    }
+
     pub fn replace<S: Into<Arc<Song>>>(&mut self, tracks: Vec<S>, selected: usize) {
         self.tracks = tracks.into_iter().map(Into::into).collect();
         self.order = (0..self.tracks.len()).collect();
@@ -130,21 +145,34 @@ impl Queue {
         self.current().cloned()
     }
 
+    /// The order of the round after this one. A new one each time, or the last tracks of a round
+    /// would always lead to the same ones again.
+    fn next_round(&self) -> Vec<usize> {
+        let mut order = self.order.clone();
+        if self.shuffle && order.len() > 2 {
+            order.shuffle(&mut StdRng::seed_from_u64(self.round));
+            // Never the same track twice in a row.
+            if order.first() == self.order.last() {
+                let end = order.len() - 1;
+                order.swap(0, end);
+            }
+        }
+        order
+    }
+
     pub fn peek_next(&self, automatic: bool) -> Option<&Arc<Song>> {
         if automatic && self.repeat == RepeatMode::One {
             return self.current();
         }
         let next = self.cursor.map_or(0, |i| i + 1);
-        let index = if next < self.len() {
-            next
+        let source = if next < self.len() {
+            self.order.get(next).copied()
         } else if self.repeat == RepeatMode::All {
-            0
+            self.next_round().first().copied()
         } else {
-            return None;
+            None
         };
-        self.order
-            .get(index)
-            .and_then(|index| self.tracks.get(*index))
+        source.and_then(|source| self.tracks.get(source))
     }
 
     pub fn next(&mut self, automatic: bool) -> Option<Arc<Song>> {
@@ -158,6 +186,8 @@ impl Queue {
         if next < self.len() {
             self.cursor = Some(next);
         } else if self.repeat == RepeatMode::All {
+            self.order = self.next_round();
+            self.round = rand::rng().random();
             self.cursor = Some(0);
         } else {
             return None;
@@ -196,7 +226,9 @@ impl Queue {
 
     fn reshuffle(&mut self) {
         let current = self.cursor.map(|i| self.order[i]);
-        self.order.shuffle(&mut rand::rng());
+        let mut rng = rand::rng();
+        self.order.shuffle(&mut rng);
+        self.round = rng.random();
         if let Some(current) = current {
             if let Some(index) = self.order.iter().position(|i| *i == current) {
                 self.order.swap(0, index);

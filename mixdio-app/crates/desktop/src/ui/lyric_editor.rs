@@ -297,7 +297,7 @@ impl MusicApp {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(860.))
+                    .max_w(px(1280.))
                     .p_6()
                     .rounded_2xl()
                     .bg(palette.card)

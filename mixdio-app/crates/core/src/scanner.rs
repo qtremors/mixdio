@@ -34,7 +34,8 @@ use walkdir::WalkDir;
 
 pub const EXTENSIONS: &[&str] = &[
     "mp3", "mp2", "mp1", "mpa", "flac", "wav", "aif", "aiff", "aifc", "caf", "ogg", "oga", "opus",
-    "m4a", "m4b", "mp4", "aac", "alac", "mka", "webm", "wv", "ape", "dsf", "dff", "cue",
+    "m4a", "m4b", "m4r", "mp4", "aac", "alac", "mka", "webm", "weba", "wv", "ape", "dsf", "dff",
+    "tta", "au", "snd", "w64", "rf64", "wave", "bwf", "cue",
 ];
 
 /// Tracks handed over together, so a cancelled scan keeps what it has read.

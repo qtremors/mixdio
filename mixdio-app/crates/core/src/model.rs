@@ -33,6 +33,18 @@ pub struct Song {
     pub details: TrackDetails,
 }
 
+/// Where the artist of a track's album comes from.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AlbumArtist {
+    /// Read by a version that did not remember it.
+    #[default]
+    Unsure,
+    /// The file names it.
+    Tagged,
+    /// From the artists of the album's tracks.
+    Guessed,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct TrackDetails {
@@ -58,6 +70,7 @@ pub struct TrackDetails {
     pub cue_audio_path: Option<PathBuf>,
     pub cue_start_secs: Option<f64>,
     pub cue_end_secs: Option<f64>,
+    pub album_artist: AlbumArtist,
 }
 
 impl TrackDetails {
@@ -168,6 +181,9 @@ impl Song {
                 | "WV"
                 | "WAVPACK"
                 | "APE"
+                | "TTA"
+                | "W64"
+                | "AU"
                 | "CAF"
                 | "DSD64"
                 | "DSD128"
@@ -211,19 +227,7 @@ impl Song {
     }
 
     pub fn split_artists(&self) -> Vec<String> {
-        let mut names = split_multi_value(&self.artist);
-        for aa in split_multi_value(&self.album_artist) {
-            if !names
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(&aa))
-            {
-                names.push(aa);
-            }
-        }
-        if names.is_empty() {
-            names.push("Unknown Artist".into());
-        }
-        names
+        credited(&self.artist, &self.album_artist)
     }
 
     pub fn split_genres(&self) -> Vec<String> {
@@ -258,6 +262,35 @@ impl Song {
                 .split_artists()
                 .iter()
                 .any(|name| name.eq_ignore_ascii_case(artist))
+    }
+}
+
+/// Every artist named by two tags, which can hold several each.
+pub fn credited(artist: &str, album_artist: &str) -> Vec<String> {
+    let mut names = split_multi_value(artist);
+    for name in split_multi_value(album_artist) {
+        if !names
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&name))
+        {
+            names.push(name);
+        }
+    }
+    if names.is_empty() {
+        names.push("Unknown Artist".into());
+    }
+    names
+}
+
+/// Bytes in the largest unit that leaves something before the point.
+pub fn size_label(bytes: u64) -> String {
+    let megabytes = bytes as f64 / 1_048_576.;
+    if megabytes < 1000. {
+        format!("{megabytes:.1} MB")
+    } else if megabytes < 1_024_000. {
+        format!("{:.1} GB", megabytes / 1024.)
+    } else {
+        format!("{:.2} TB", megabytes / 1_048_576.)
     }
 }
 
@@ -395,7 +428,15 @@ pub fn warning_suffix(count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{grouped, total_label, warning_suffix};
+    use super::{grouped, size_label, total_label, warning_suffix};
+
+    #[test]
+    fn sizes_are_given_in_a_unit_that_keeps_them_short() {
+        const MEGABYTE: u64 = 1 << 20;
+        assert_eq!(size_label(MEGABYTE * 3 / 2), "1.5 MB");
+        assert_eq!(size_label(MEGABYTE * 2048), "2.0 GB");
+        assert_eq!(size_label(MEGABYTE * MEGABYTE * 2), "2.00 TB");
+    }
 
     #[test]
     fn thousands_are_set_apart() {

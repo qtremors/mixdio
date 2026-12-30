@@ -21,7 +21,11 @@ use super::{
 pub(super) use shortcuts::shortcut_list;
 
 impl MusicApp {
-    pub(in crate::ui) fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::ui) fn render_settings(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tabs = SettingsTab::ALL;
         let strip = segments(
             "settings-tab",
@@ -52,6 +56,7 @@ impl MusicApp {
             SettingsTab::About => self.render_settings_about(cx),
         };
 
+        let room = self.card_room(window);
         div()
             .flex_1()
             .min_h_0()
@@ -59,20 +64,14 @@ impl MusicApp {
             .flex_col()
             .child(tabs)
             .child(scrolled(
-                page_area("settings-content").child(
-                    div()
-                        .w_full()
-                        .max_w(px(860.))
-                        .flex()
-                        .flex_col()
-                        .gap_5()
-                        .child(motion::unveil(
-                            div().child(body),
-                            ("settings-enter", self.settings_tab as usize),
-                            cx.theme().background,
-                            self.preferences.reduce_motion,
-                        )),
-                ),
+                page_area("settings-content").child(div().w_full().max_w(px(WIDEST)).child(
+                    motion::unveil(
+                        body.arrange(room),
+                        ("settings-enter", self.settings_tab as usize),
+                        cx.theme().background,
+                        self.preferences.reduce_motion,
+                    ),
+                )),
                 &self.page_scroll,
             ))
             .into_any_element()

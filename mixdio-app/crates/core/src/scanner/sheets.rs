@@ -6,7 +6,7 @@
 use super::{covers::is_cached, surroundings::Surroundings, tags};
 use crate::{
     cue::{self, CueSheet, CueTrack},
-    model::{Song, TrackDetails},
+    model::{AlbumArtist, Song, TrackDetails},
     playback::decoder::{AudioStreamInfo, probe_audio_info},
 };
 use anyhow::Result;
@@ -132,6 +132,8 @@ fn song(sheet: &CueSheet, track: &CueTrack, sound: &AudioStreamInfo) -> Song {
             cue_audio_path: Some(track.audio_file.clone()),
             cue_start_secs: Some(track.start_secs),
             cue_end_secs: track.end_secs,
+            // One sheet is one album, whatever it says about the artist.
+            album_artist: AlbumArtist::Tagged,
             ..TrackDetails::default()
         },
         ..Song::default()

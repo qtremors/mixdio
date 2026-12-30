@@ -23,13 +23,16 @@ pub(super) fn resettable(
 }
 
 impl MusicApp {
-    pub(super) fn render_settings_sound(&self, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .child(self.render_equalizer(cx))
-            .child(self.crossfeed_and_dynamics(cx))
+    pub(super) fn render_settings_sound(&self, cx: &mut Context<Self>) -> Columns {
+        Columns {
+            // Ten faders side by side take more room than a few sliders.
+            share: 1.55,
+            room: 1200.,
+            ..Columns::new(
+                vec![self.render_equalizer(cx)],
+                vec![self.crossfeed_and_dynamics(cx)],
+            )
+        }
     }
 
     fn crossfeed_and_dynamics(&self, cx: &mut Context<Self>) -> Div {

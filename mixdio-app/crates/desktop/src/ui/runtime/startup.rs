@@ -192,7 +192,7 @@ impl MusicApp {
                 this.volume_moved(cx);
             }),
         ];
-        subscriptions.extend(Self::folder_inputs(&folders, window, cx));
+        subscriptions.push(Self::folder_inputs(&folders, window, cx));
         Self::start_clock(signal.clone(), window, cx);
         #[cfg(any(windows, target_os = "linux"))]
         let devices = devices::Devices::new(&signal);

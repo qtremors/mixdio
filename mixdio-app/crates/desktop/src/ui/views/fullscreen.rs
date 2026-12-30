@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2025-2026 Tremors and contributors
 
-//! Fullscreen: artwork and controls in one half, lyrics in the other. Without lyrics, the artwork
-//! takes the middle.
+//! Fullscreen: artwork and controls in one half, lyrics or what plays next in the other. With
+//! neither of them, the artwork takes the middle.
 
 use super::{controls::round_button, *};
 
@@ -17,14 +17,19 @@ impl MusicApp {
     ) -> AnyElement {
         let light = self.preferences.light_theme;
         let tint = self.active_artwork_tint(cx);
-        let has_lyrics = self.has_lyrics();
+        let beside = match self.preferences.beside_artwork {
+            Beside::Lyrics if !self.has_lyrics() => Beside::Nothing,
+            beside => beside,
+        };
+        let split = beside != Beside::Nothing;
+        let lyrics = beside == Beside::Lyrics;
         let viewport = window.viewport_size();
-        let half = f32::from(viewport.width) * if has_lyrics { 0.5 } else { 1. };
+        let half = f32::from(viewport.width) * if split { 0.5 } else { 1. };
         let cover_size = (f32::from(viewport.height) - CONTROLS_HEIGHT)
             .min(half - 128.)
             .clamp(200., 720.);
 
-        let column_width = if has_lyrics {
+        let column_width = if split {
             cover_size.max(360.).min((half - 32.).max(220.))
         } else {
             cover_size.max(360.)
@@ -43,7 +48,7 @@ impl MusicApp {
             .size_full()
             .flex()
             .child(artwork)
-            .when(has_lyrics, |d| {
+            .when(lyrics, |d| {
                 d.child(
                     div()
                         .w(px(half))
@@ -54,6 +59,20 @@ impl MusicApp {
                         .when(self.lyric_tools, |d| d.pt(px(68.)))
                         .flex()
                         .child(self.render_lyric_lines(true, window, cx)),
+                )
+            })
+            .when(beside == Beside::Queue, |d| {
+                d.child(
+                    div()
+                        .w(px(half))
+                        .h_full()
+                        .min_w_0()
+                        // Below the buttons in the corner.
+                        .pt(px(64.))
+                        .pr(px(32.))
+                        .flex()
+                        .flex_col()
+                        .child(self.drawer_queue(cx)),
                 )
             });
 
@@ -82,10 +101,12 @@ impl MusicApp {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .when(has_lyrics && self.lyric_tools, |d| {
+                    .when(lyrics && self.lyric_tools, |d| {
                         d.child(self.render_lyric_tools(cx))
                     })
-                    .when(has_lyrics, |d| d.child(self.lyric_tools_button(cx)))
+                    .when(lyrics, |d| d.child(self.lyric_tools_button(cx)))
+                    .child(self.beside_button(RightDrawer::Lyrics, cx))
+                    .child(self.beside_button(RightDrawer::Queue, cx))
                     .child(
                         round_button(
                             "exit-fullscreen",
@@ -97,6 +118,46 @@ impl MusicApp {
                     ),
             );
         motion::enter(root, "fullscreen-enter", self.preferences.reduce_motion)
+    }
+
+    /// Shows or hides the lyrics or what plays next beside the artwork.
+    fn beside_button(&self, content: RightDrawer, cx: &mut Context<Self>) -> Button {
+        let (id, icon, beside, name, keys) = match content {
+            RightDrawer::Lyrics => (
+                "fullscreen-lyrics",
+                IconName::Mic,
+                Beside::Lyrics,
+                "lyrics",
+                "Ctrl+L",
+            ),
+            RightDrawer::Queue => (
+                "fullscreen-queue",
+                IconName::ListMusic,
+                Beside::Queue,
+                "up next",
+                "Ctrl+Q",
+            ),
+        };
+        let missing = content == RightDrawer::Lyrics && !self.has_lyrics();
+        let on = self.preferences.beside_artwork == beside && !missing;
+        let label = format!("{} {name}", if on { "Hide" } else { "Show" });
+        let primary = cx.theme().primary;
+        round_button(
+            id,
+            Icon::new(icon).when(on, |icon| icon.text_color(primary)),
+            label.clone(),
+        )
+        .selected(on)
+        .toggled(on)
+        .disabled(missing)
+        .tooltip(if missing {
+            "This track has no lyrics".into()
+        } else {
+            format!("{label} · {keys}")
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.toggle_beside(content, window, cx);
+        }))
     }
 
     fn render_fullscreen_player(
@@ -128,7 +189,7 @@ impl MusicApp {
                 .key_context("CollectionCard")
                 .role(gpui_kit::accesskit::Role::Button)
                 .aria_label(aria)
-                .focus_visible(|d| d.text_color(cx.theme().foreground).underline())
+                .focus_visible(|d| d.text_color(cx.theme().foreground))
                 .truncate()
                 .cursor_pointer()
                 .hover(|d| d.text_color(cx.theme().foreground))

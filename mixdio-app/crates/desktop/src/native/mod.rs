@@ -12,7 +12,7 @@ mod window;
 
 pub use system::system;
 #[cfg(windows)]
-pub use tray::Tray;
+pub use tray::{Shown, Tray};
 #[cfg(windows)]
 pub use window::{handle, hide, keep_on_top, show};
 

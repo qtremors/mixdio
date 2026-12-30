@@ -5,7 +5,7 @@
 
 use super::*;
 
-/// Every global shortcut with its action, in two columns.
+/// Every global shortcut with its action, in as many columns as fit.
 pub(in crate::ui) fn shortcut_list(palette: theme::StudioPalette, cx: &App) -> Div {
     let mut grid = div().flex().flex_wrap().mx_neg_3();
     for (keys, action) in [
@@ -26,14 +26,16 @@ pub(in crate::ui) fn shortcut_list(palette: theme::StudioPalette, cx: &App) -> D
         ("Ctrl or Shift + click", "Select several"),
         ("Shift + Up / Down", "Extend the selection"),
         ("Ctrl + A", "Select everything listed"),
+        ("F2", "Edit tags, or rename a playlist"),
         ("Delete", "Remove what is selected"),
         ("Ctrl + Z", "Undo the last removal"),
         ("Ctrl + F", "Filter this page"),
         ("Ctrl + K or /", "Search the library"),
         ("Alt + Left / Right", "Back / forward"),
+        ("F5", "Look for new music"),
         ("Ctrl + N", "New playlist"),
-        ("Ctrl + Q", "Up Next panel"),
-        ("Ctrl + L", "Lyrics panel"),
+        ("Ctrl + Q", "Show or hide what plays next"),
+        ("Ctrl + L", "Show or hide the lyrics"),
         ("Ctrl + B", "Compact sidebar"),
         ("Ctrl + Shift + M", "Mini player"),
         ("F11", "Fullscreen"),
@@ -43,7 +45,8 @@ pub(in crate::ui) fn shortcut_list(palette: theme::StudioPalette, cx: &App) -> D
     ] {
         grid = grid.child(
             div()
-                .w(relative(0.5))
+                .flex_1()
+                .min_w(px(360.))
                 .px_3()
                 .py_1()
                 .flex()

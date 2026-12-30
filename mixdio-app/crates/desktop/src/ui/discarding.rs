@@ -44,19 +44,45 @@ impl MusicApp {
         if self.selection.len() == 0 {
             return;
         }
-        let playlist = self.listed().iter().find_map(|row| match row {
+        if self.selects_files() {
+            self.act(Act::Discard, &Target::Selection, window, cx);
+        } else if let Some(page) = self.selected_playlist() {
+            self.act(Act::Delete, &Target::Collection(page), window, cx);
+        }
+    }
+
+    /// The one playlist or mix that is selected, if it is not built in.
+    fn selected_playlist(&self) -> Option<Page> {
+        if self.selection.len() != 1 {
+            return None;
+        }
+        self.listed().iter().find_map(|row| match row {
+            Row::Group {
+                page: Page::SmartPlaylist(id),
+                ..
+            } if id.starts_with("builtin:") => None,
             Row::Group {
                 page: page @ (Page::Playlist(_) | Page::SmartPlaylist(_)),
                 ..
             } if self.selection.contains(row) => Some(page.clone()),
             _ => None,
-        });
-        if self.selects_files() {
-            self.act(Act::Discard, &Target::Selection, window, cx);
-        } else if let Some(page) = playlist.filter(|_| self.selection.len() == 1)
-            && !matches!(&page, Page::SmartPlaylist(id) if id.starts_with("builtin:"))
-        {
-            self.act(Act::Delete, &Target::Collection(page), window, cx);
+        })
+    }
+
+    /// Rename the selected playlist, or edit the tags of what is selected.
+    pub(in crate::ui) fn edit_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.selected_playlist() {
+            Some(page) => {
+                let act = match page {
+                    Page::Playlist(_) => Act::Rename,
+                    _ => Act::EditMix,
+                };
+                self.act(act, &Target::Collection(page), window, cx);
+            }
+            None if self.selection.len() > 0 => {
+                self.act(Act::EditTags, &Target::Selection, window, cx);
+            }
+            None => {}
         }
     }
 

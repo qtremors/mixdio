@@ -72,7 +72,8 @@ impl MusicApp {
     }
 
     /// Replace what comes next with music like `seed`, playing it first unless it already plays.
-    pub(in crate::ui) fn start_radio(&mut self, seed: Arc<Song>) {
+    /// `from` is what it was started from, if that is more than one track.
+    pub(in crate::ui) fn start_radio(&mut self, seed: Arc<Song>, from: Option<String>) {
         let songs = radio::mix(
             &self.snapshot.songs,
             &seed,
@@ -80,10 +81,11 @@ impl MusicApp {
             RADIO_TRACKS - 1,
         );
         if songs.is_empty() {
-            self.status = "Add more music to start a radio from this track.".into();
+            self.status = "Add more music to start a radio from this.".into();
             return;
         }
-        self.remember_queue(format!("Started radio from {}.", seed.title));
+        let name = from.as_ref().unwrap_or(&seed.title);
+        self.remember_queue(format!("Started radio from {name}."));
         let playing = (self.is_playing || self.loading)
             && self
                 .queue

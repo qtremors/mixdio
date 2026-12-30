@@ -26,7 +26,7 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
             DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, HICON,
-            IMAGE_ICON, LR_SHARED, LoadImageW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+            IMAGE_ICON, LR_SHARED, LoadImageW, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
             PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
             SM_CYSMICON, SetForegroundWindow, SetMenuDefaultItem, TPM_BOTTOMALIGN, TPM_NONOTIFY,
             TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CLOSE,
@@ -42,11 +42,17 @@ const REFRESH: u32 = WM_APP + 2;
 /// The icon was used with the keyboard. Windows defines this next to `NIN_SELECT`.
 const NIN_KEYSELECT: u32 = NIN_SELECT + 1;
 
+/// What the icon and its menu tell.
 #[derive(Clone, Debug, Default, PartialEq)]
-struct Shown {
+pub struct Shown {
     /// What plays, or nothing.
-    track: Option<String>,
-    playing: bool,
+    pub track: Option<String>,
+    pub playing: bool,
+    pub shuffle: bool,
+    /// Whether the playing track is one, or nothing if it cannot be.
+    pub favorite: Option<bool>,
+    /// The mini player is open.
+    pub mini: bool,
 }
 
 pub struct Tray {
@@ -76,17 +82,49 @@ fn lock(shown: &Mutex<Shown>) -> MutexGuard<'_, Shown> {
     shown.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Menu entries, numbered from one. Zero means that nothing was chosen.
-const ENTRIES: [(&str, Event); 6] = [
-    ("Show Mixdio", Event::Raise),
-    ("Mini player", Event::Mini),
-    ("Play", Event::Toggle),
-    ("Next track", Event::Next),
-    ("Previous track", Event::Previous),
-    ("Quit", Event::Quit),
-];
-/// Entries that start a new group.
-const GROUPS: [usize; 2] = [2, 5];
+/// How an entry of the menu looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum State {
+    Plain,
+    Checked,
+    Disabled,
+}
+
+/// Menu entries in their groups. They are numbered from one, and zero means that nothing was
+/// chosen.
+fn entries(shown: &Shown) -> [Vec<(&'static str, State, Event)>; 4] {
+    let on = |on: bool| if on { State::Checked } else { State::Plain };
+    let track = if shown.track.is_some() {
+        State::Plain
+    } else {
+        State::Disabled
+    };
+    let play = if shown.playing { "Pause" } else { "Play" };
+    [
+        vec![
+            ("Show Mixdio", State::Plain, Event::Raise),
+            ("Mini player", on(shown.mini), Event::Mini),
+        ],
+        vec![
+            (play, State::Plain, Event::Toggle),
+            ("Next track", track, Event::Next),
+            ("Previous track", track, Event::Previous),
+        ],
+        vec![
+            (
+                "Shuffle",
+                on(shown.shuffle),
+                Event::SetShuffle(!shown.shuffle),
+            ),
+            (
+                "Favorite",
+                shown.favorite.map_or(State::Disabled, on),
+                Event::Favorite,
+            ),
+        ],
+        vec![("Quit", State::Plain, Event::Quit)],
+    ]
+}
 
 impl Tray {
     pub fn new(signal: &Signal) -> io::Result<Self> {
@@ -113,15 +151,12 @@ impl Tray {
     }
 
     /// Show what plays. Safe to call often.
-    pub fn set(&self, track: Option<&str>, playing: bool) {
+    pub fn set(&self, new: Shown) {
         let mut shown = lock(&self.shown);
-        if shown.playing == playing && shown.track.as_deref() == track {
+        if *shown == new {
             return;
         }
-        *shown = Shown {
-            track: track.map(str::to_owned),
-            playing,
-        };
+        *shown = new;
         drop(shown);
         // SAFETY: posting to a window that is gone fails without harm.
         unsafe { PostMessageW(self.window as HWND, REFRESH, 0, 0) };
@@ -264,16 +299,20 @@ fn choose(window: HWND, shown: &Shown) -> Option<Event> {
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, track.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
         }
-        for (index, (label, event)) in ENTRIES.iter().enumerate() {
-            if GROUPS.contains(&index) {
+        let mut events = Vec::new();
+        for group in entries(shown) {
+            if !events.is_empty() {
                 AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             }
-            let label = if *event == Event::Toggle && shown.playing {
-                "Pause"
-            } else {
-                label
-            };
-            AppendMenuW(menu, MF_STRING, index + 1, wide(label).as_ptr());
+            for (label, state, event) in group {
+                events.push(event);
+                let flags = match state {
+                    State::Plain => MF_STRING,
+                    State::Checked => MF_STRING | MF_CHECKED,
+                    State::Disabled => MF_STRING | MF_GRAYED,
+                };
+                AppendMenuW(menu, flags, events.len(), wide(label).as_ptr());
+            }
         }
         SetMenuDefaultItem(menu, 1, 0);
         let mut pointer = POINT::default();
@@ -292,7 +331,7 @@ fn choose(window: HWND, shown: &Shown) -> Option<Event> {
         PostMessageW(window, WM_NULL, 0, 0);
         DestroyMenu(menu);
         let index = usize::try_from(chosen).ok()?.checked_sub(1)?;
-        ENTRIES.get(index).map(|(_, event)| event.clone())
+        events.into_iter().nth(index)
     }
 }
 
@@ -368,7 +407,7 @@ mod tests {
     fn long_titles_end_at_a_whole_character() {
         let shown = |track: Option<String>| Shown {
             track,
-            playing: true,
+            ..Default::default()
         };
         assert_eq!(text(tip(&shown(None))), "Mixdio");
         assert_eq!(text(tip(&shown(Some("Jóga".into())))), "Jóga");
@@ -377,10 +416,44 @@ mod tests {
     }
 
     #[test]
+    fn what_is_on_can_be_turned_off_from_the_menu() {
+        let entry = |shown: &Shown, name: &str| {
+            entries(shown)
+                .into_iter()
+                .flatten()
+                .find(|(label, ..)| *label == name)
+        };
+        let idle = Shown::default();
+        let busy = Shown {
+            track: Some("Song".into()),
+            playing: true,
+            shuffle: true,
+            favorite: Some(true),
+            mini: true,
+        };
+        for (name, resting, active) in [
+            ("Mini player", Event::Mini, Event::Mini),
+            ("Shuffle", Event::SetShuffle(true), Event::SetShuffle(false)),
+        ] {
+            assert_eq!(entry(&idle, name), Some((name, State::Plain, resting)));
+            assert_eq!(entry(&busy, name), Some((name, State::Checked, active)));
+        }
+        assert_eq!(entry(&idle, "Favorite").unwrap().1, State::Disabled);
+        assert_eq!(entry(&busy, "Favorite").unwrap().1, State::Checked);
+        assert_eq!(entry(&idle, "Next track").unwrap().1, State::Disabled);
+        assert!(entry(&idle, "Play").is_some() && entry(&idle, "Pause").is_none());
+        assert!(entry(&busy, "Pause").is_some() && entry(&busy, "Play").is_none());
+    }
+
+    #[test]
     fn the_icon_comes_and_goes() {
         for _ in 0..2 {
             let tray = Tray::new(&Default::default()).unwrap();
-            tray.set(Some("Song"), true);
+            tray.set(Shown {
+                track: Some("Song".into()),
+                playing: true,
+                ..Default::default()
+            });
             assert!(tray.event().is_none());
         }
     }

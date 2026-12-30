@@ -120,7 +120,7 @@ impl MusicApp {
                     this.play_row(index, queue_index, window, cx);
                 }
             }))
-            .on_drag(drag, Drag::preview)
+            .map(|entry| dragging::draggable(entry, drag))
             .when(self.can_reorder(), |row| {
                 let mark = cx.theme().primary;
                 row.drag_over::<Drag>(move |row, _, _, _| row.bg(mark.opacity(0.3)))

@@ -74,7 +74,7 @@ use mixdio_core::{
     playback::{self as audio, AudioCommand, AudioEvent, AudioHandle},
     queue::Queue,
     service::{self, FileProgress, LibraryCommand, LibraryEvent, LibraryHandle, Task},
-    settings::{AppPaths, Preferences, RepeatMode},
+    settings::{AppPaths, Beside, Preferences, RepeatMode},
     signal::{self, Signal},
     views::{Column, Layout, PageView, SortKey, ViewKind},
 };

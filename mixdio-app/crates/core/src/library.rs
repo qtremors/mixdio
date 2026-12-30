@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+mod albums;
 pub mod earlier;
 mod listed;
 mod moves;

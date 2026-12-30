@@ -57,6 +57,7 @@ fn track_entries(song: &Song, place: Place, movable: bool, current: bool) -> Vec
         entry(label, Act::Go(Page::Artist(artist)))
     }));
     go.push(entry("Show in folder", Act::Reveal));
+    go.push(entry("Copy artist and title", Act::Copy));
     let mut groups = vec![
         play,
         keep,
@@ -124,6 +125,13 @@ fn collection_entries(page: &Page, custom_artwork: bool) -> Vec<Vec<Entry>> {
         ],
         vec![entry("Add to playlist…", Act::AddToPlaylist)],
     ];
+    if matches!(
+        page,
+        Page::Album(..) | Page::Artist(_) | Page::Genre(_) | Page::Playlist(_) | Page::Folder(_)
+    ) {
+        groups[0].push(entry("Start radio", Act::Radio));
+        groups[1].push(entry("Add tracks to favorites", Act::Favorite(true)));
+    }
     let artwork = |group: &mut Vec<Entry>| {
         group.push(entry("Choose a cover…", Act::Artwork));
         if custom_artwork {
@@ -132,7 +140,6 @@ fn collection_entries(page: &Page, custom_artwork: bool) -> Vec<Vec<Entry>> {
     };
     match page {
         Page::Album(_, artist) => {
-            groups[1].push(entry("Add tracks to favorites", Act::Favorite(true)));
             let artist = mixdio_core::model::split_multi_value(artist)
                 .into_iter()
                 .next();
@@ -151,8 +158,16 @@ fn collection_entries(page: &Page, custom_artwork: bool) -> Vec<Vec<Entry>> {
         Page::Artist(_) => {
             let mut group = Vec::new();
             artwork(&mut group);
+            groups.push(vec![
+                entry("Edit tags together", Act::EditTags),
+                entry("Measure loudness", Act::ReplayGain),
+            ]);
             groups.push(group);
         }
+        Page::Genre(_) => groups.push(vec![
+            entry("Edit tags together", Act::EditTags),
+            entry("Measure loudness", Act::ReplayGain),
+        ]),
         Page::Playlist(_) => {
             let mut group = vec![
                 entry("Rename…", Act::Rename),

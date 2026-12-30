@@ -84,6 +84,17 @@ impl Span {
     }
 }
 
+/// Whether an MP4 file was written piece by piece, so that its start does not tell its length.
+pub(super) fn is_in_pieces(path: &Path) -> bool {
+    let search = || {
+        let mut file = BufReader::new(File::open(path).ok()?);
+        let all = file.get_ref().metadata().ok()?.len();
+        let movie = find_box(&mut file, 0..all, b"moov")?;
+        find_box(&mut file, movie, b"mvex")
+    };
+    search().is_some()
+}
+
 /// The part of the sound an edit list plays, if it is one piece.
 fn single_edit(
     file: &mut (impl Read + Seek),

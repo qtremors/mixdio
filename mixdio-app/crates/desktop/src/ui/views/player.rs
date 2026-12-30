@@ -279,7 +279,7 @@ impl MusicApp {
                     } else {
                         "Show remaining track time"
                     })
-                    .focus_visible(|d| d.text_color(cx.theme().foreground).underline())
+                    .focus_visible(|d| d.text_color(cx.theme().foreground))
                     .w(px(time))
                     .flex_shrink_0()
                     .whitespace_nowrap()

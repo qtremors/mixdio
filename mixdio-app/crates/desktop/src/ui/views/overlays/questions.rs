@@ -5,6 +5,7 @@
 
 use super::*;
 use mixdio_core::trash;
+use std::path::Path;
 
 impl MusicApp {
     pub(super) fn clear_listening_dialog(&self, cx: &mut Context<Self>) -> Dialog {
@@ -107,44 +108,54 @@ impl MusicApp {
         ))
     }
 
-    pub(super) fn relocate_folder_dialog(&self, cx: &mut Context<Self>) -> Dialog {
-        let empty = self.folders.new_place.read(cx).value().trim().is_empty();
+    pub(super) fn relocate_folder_dialog(&self, folder: &Path, cx: &mut Context<Self>) -> Dialog {
+        let palette = self.studio_palette();
+        let old = folder.to_path_buf();
+        let place = |label: &'static str, path: &Path| {
+            div()
+                .p_3()
+                .rounded_xl()
+                .bg(palette.card_high)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(hint(label, cx))
+                .child(div().text_sm().child(path.display().to_string()))
+        };
+        let new = self.folders.new_place.as_deref().unwrap_or(folder);
         Dialog::new()
             .child(dialog_title("Relocate music folder"))
             .child(dialog_text(
-                "Choose the new location for this folder. Tracks found at matching relative paths keep their playlists and favorites.",
+                "Tracks that are in the same places inside the new folder keep their playlists, favorites, and play counts.",
                 cx,
             ))
+            .child(place("Before", folder))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            inputs::field(&self.folders.new_place)
-                                .aria_label("New folder location"),
-                        ),
-                    )
-                    .child(
-                        Button::new("choose-new-place")
-                            .label("Choose…")
-                            .disabled(self.picking_file)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.pick_file(file_tasks::FileTask::NewPlace);
-                                cx.notify();
-                            })),
-                    ),
+                place("Now", new).child(
+                    Button::new("choose-new-place")
+                        .mt_2()
+                        .label("Choose another folder…")
+                        .disabled(self.picking_file)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.relocate_folder(old.clone());
+                            cx.notify();
+                        })),
+                ),
             )
-            .children(self.folder_problem(cx))
+            .children(
+                self.folders
+                    .refused
+                    .clone()
+                    .map(|reason| hint(reason, cx).text_color(cx.theme().danger)),
+            )
             .action(
                 confirm(
-                    "Save and scan",
+                    "Relocate and scan",
                     false,
                     |this, _, cx| this.submit_new_place(cx),
                     cx,
                 )
-                .disabled(self.scanning || empty),
+                .disabled(self.scanning || new == folder),
             )
     }
 

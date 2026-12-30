@@ -15,7 +15,7 @@ use std::{collections::HashSet, path::Path};
 struct OldFolder {
     path: PathBuf,
     /// Where it is now, if it is not where it was.
-    now: Entity<InputState>,
+    now: Option<PathBuf>,
     /// Whether its tracks were not all found when the backup was opened.
     asks: bool,
     found: usize,
@@ -28,24 +28,24 @@ pub(super) struct BackupReview {
     preferences: bool,
     /// Snapshot in which the tracks were counted.
     counted: Option<u64>,
-    _subscriptions: Vec<Subscription>,
 }
 
 impl BackupReview {
-    fn mapping(&self, cx: &App) -> Mapping {
-        Mapping::new(self.folders.iter().filter_map(|folder| {
-            let now = folders::typed_folder(&folder.now.read(cx).value()).ok()?;
-            Some((folder.path.clone(), now))
-        }))
+    fn mapping(&self) -> Mapping {
+        Mapping::new(
+            self.folders
+                .iter()
+                .filter_map(|folder| Some((folder.path.clone(), folder.now.clone()?))),
+        )
     }
 
     /// Find the tracks of the backup in the library.
-    fn count(&mut self, snapshot: &Snapshot, revision: u64, cx: &App) {
+    fn count(&mut self, snapshot: &Snapshot, revision: u64) {
         if self.counted == Some(revision) {
             return;
         }
         self.counted = Some(revision);
-        let mapping = self.mapping(cx);
+        let mapping = self.mapping();
         let known = known_paths(snapshot);
         for folder in &mut self.folders {
             (folder.found, folder.tracks) = self.document.found_in(&folder.path, &mapping, &known);
@@ -76,83 +76,38 @@ impl MusicApp {
             return;
         }
         let known = known_paths(&self.snapshot);
-        let mut subscriptions = Vec::new();
         let folders: Vec<_> = document
             .roots
             .iter()
             .map(|path| {
                 let suggested = document.suggest(path, &self.snapshot.roots, &known);
                 let (found, tracks) = document.found_in(path, &Mapping::default(), &known);
-                let now = cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .placeholder("Where is it now?")
-                        .default_value(
-                            suggested
-                                .map_or(String::new(), |new| new.to_string_lossy().into_owned()),
-                        )
-                });
-                subscriptions.push(cx.subscribe_in(&now, window, Self::moved_folder_typed));
                 OldFolder {
                     path: path.clone(),
-                    now,
+                    now: suggested,
                     asks: found < tracks,
                     found,
                     tracks,
                 }
             })
             .collect();
-        let first = folders
-            .iter()
-            .find(|folder: &&OldFolder| folder.asks)
-            .map(|folder| folder.now.clone());
         self.backup_review = Some(BackupReview {
             document,
             folders,
             preferences: false,
             counted: None,
-            _subscriptions: subscriptions,
         });
         self.open_overlay(Overlay::RestoreBackup, window, cx);
-        if let Some(field) = first {
-            field.update(cx, |input, cx| input.focus(window, cx));
-        }
-    }
-
-    fn moved_folder_typed(
-        &mut self,
-        _: &Entity<InputState>,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            InputEvent::Change => {
-                if let Some(review) = &mut self.backup_review {
-                    review.counted = None;
-                }
-                cx.notify();
-            }
-            InputEvent::PressEnter { .. } => self.restore_backup(window, cx),
-            _ => {}
-        }
     }
 
     /// Use a folder that was chosen for one of the backup.
-    pub(in crate::ui) fn choose_moved_folder(
-        &mut self,
-        index: usize,
-        path: &Path,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let review = self.backup_review.as_mut();
-        let Some(folder) = review.and_then(|review| review.folders.get(index)) else {
-            return;
-        };
-        folder.now.clone().update(cx, |input, cx| {
-            input.set_value(path.display().to_string(), window, cx);
-            input.focus(window, cx);
-        });
+    pub(in crate::ui) fn choose_moved_folder(&mut self, index: usize, path: PathBuf) {
+        if let Some(review) = &mut self.backup_review
+            && let Some(folder) = review.folders.get_mut(index)
+        {
+            folder.now = Some(path);
+            review.counted = None;
+        }
     }
 
     fn restore_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -163,7 +118,7 @@ impl MusicApp {
             return;
         };
         let restore = Restore {
-            mapping: review.mapping(cx),
+            mapping: review.mapping(),
             backup: review.document,
             preferences: review.preferences,
         };
@@ -178,7 +133,7 @@ impl MusicApp {
         cx: &mut Context<Self>,
     ) -> (AnyElement, Option<AnyElement>) {
         if let Some(review) = &mut self.backup_review {
-            review.count(&self.snapshot, self.snapshot_revision, cx);
+            review.count(&self.snapshot, self.snapshot_revision);
         }
         let Some(review) = &self.backup_review else {
             return (div().into_any_element(), None);
@@ -240,10 +195,6 @@ impl MusicApp {
             tracks if complete => format!("All {} found", count_label(tracks, "track")),
             tracks => format!("{} of {} found", folder.found, count_label(tracks, "track")),
         };
-        let typed = folder.now.read(cx).value();
-        let problem = Some(typed.trim())
-            .filter(|typed| !typed.is_empty())
-            .and_then(|typed| folders::typed_folder(typed).err());
         let color = if complete {
             palette.emerald
         } else {
@@ -279,16 +230,19 @@ impl MusicApp {
                         .items_center()
                         .gap_2()
                         .child(
-                            div().flex_1().min_w_0().child(
-                                inputs::field(&folder.now).aria_label(format!(
-                                    "New location for {}",
-                                    folder.path.display()
-                                )),
-                            ),
+                            hint(
+                                match &folder.now {
+                                    Some(now) => format!("Now in {}", now.display()),
+                                    None => "Choose where it is now, if it was moved.".into(),
+                                },
+                                cx,
+                            )
+                            .flex_1()
+                            .min_w_0(),
                         )
                         .child(
                             Button::new(("choose-moved-folder", index))
-                                .label("Choose…")
+                                .label("Choose folder…")
                                 .disabled(self.picking_file)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.pick_file(file_tasks::FileTask::MovedFolder(index));
@@ -296,7 +250,6 @@ impl MusicApp {
                                 })),
                         ),
                 )
-                .children(problem.map(|problem| hint(problem, cx).text_color(cx.theme().danger)))
             })
     }
 }

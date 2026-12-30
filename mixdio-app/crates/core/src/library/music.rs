@@ -65,6 +65,13 @@ impl Library {
 
     /// Keep new and changed tracks.
     pub fn store(&mut self, songs: &[Song]) -> Result<()> {
+        self.store_some(songs)?;
+        self.settle_albums()?;
+        Ok(())
+    }
+
+    /// Keep some of many tracks. After the last ones, [`Library::settle_albums`] is due.
+    pub(crate) fn store_some(&mut self, songs: &[Song]) -> Result<()> {
         let tx = self.connection.transaction()?;
         store(&tx, songs)?;
         tx.commit()?;
@@ -107,6 +114,7 @@ impl Library {
             }
         }
         tx.commit()?;
+        self.settle_albums()?;
         Ok(())
     }
 

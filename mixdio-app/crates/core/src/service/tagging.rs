@@ -61,7 +61,7 @@ impl Worker {
             }
             tally.done += 1;
             if tagged.len() >= KEPT_TOGETHER {
-                self.library.store(&tagged)?;
+                self.library.store_some(&tagged)?;
                 tagged.clear();
             }
             self.serve_meanwhile();

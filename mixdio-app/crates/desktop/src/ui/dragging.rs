@@ -5,6 +5,53 @@
 
 use super::*;
 
+/// How far the pointer has to go while a button is down before music comes along. The toolkit starts
+/// after two pixels, which a hand moves with many a click, and the click was lost then.
+const SLACK: f64 = 8.;
+
+/// Where the left button went down last.
+struct Pressed(Point<Pixels>);
+
+impl Global for Pressed {}
+
+/// Remember where a click or a drag may begin.
+pub(super) fn pressed(event: &MouseDownEvent, cx: &mut App) {
+    if event.button == MouseButton::Left {
+        cx.set_global(Pressed(event.position));
+    }
+}
+
+/// Whether a press at one place and the pointer at another are still a click.
+fn is_click(pressed: Point<Pixels>, now: Point<Pixels>) -> bool {
+    (now - pressed).magnitude() <= SLACK
+}
+
+/// Let music be dragged by an entry that also answers to clicks.
+pub(super) fn draggable<E>(entry: E, drag: Drag) -> E
+where
+    E: StatefulInteractiveElement + ParentElement,
+{
+    // Listeners of what is inside an entry are asked before its own.
+    let hold = canvas(
+        |_, _, _| {},
+        |bounds, (), window, _| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase.bubble()
+                    && event.pressed_button == Some(MouseButton::Left)
+                    && let Some(&Pressed(pressed)) = cx.try_global()
+                    && bounds.contains(&pressed)
+                    && is_click(pressed, event.position)
+                {
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0();
+    entry.on_drag(drag, Drag::preview).child(hold)
+}
+
 /// Music on its way to a playlist or the queue.
 #[derive(Clone)]
 pub(super) struct Drag {
@@ -259,8 +306,17 @@ impl MusicApp {
 
 #[cfg(test)]
 mod tests {
-    use super::reorder_moves;
+    use super::{is_click, reorder_moves};
     use core::prelude::v1::test;
+    use gpui_kit::{point, px};
+
+    #[test]
+    fn a_hand_that_shakes_still_clicks() {
+        let pressed = point(px(100.), px(100.));
+        assert!(is_click(pressed, pressed));
+        assert!(is_click(pressed, point(px(105.), px(96.))));
+        assert!(!is_click(pressed, point(px(100.), px(120.))));
+    }
 
     fn apply(len: usize, selected: &[usize], target: usize) -> Vec<usize> {
         let mut items: Vec<usize> = (0..len).collect();

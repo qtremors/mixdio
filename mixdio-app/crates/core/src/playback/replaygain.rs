@@ -123,7 +123,18 @@ pub fn supports_replaygain_tags(path: &Path) -> bool {
         .unwrap_or_default();
     !matches!(
         ext.as_str(),
-        "" | "dsf" | "dff" | "caf" | "mka" | "webm" | "cue"
+        "" | "dsf"
+            | "dff"
+            | "caf"
+            | "mka"
+            | "webm"
+            | "weba"
+            | "tta"
+            | "au"
+            | "snd"
+            | "w64"
+            | "rf64"
+            | "cue"
     )
 }
 

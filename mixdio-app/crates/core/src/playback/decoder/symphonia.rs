@@ -5,7 +5,8 @@
 
 use super::{span::Span, *};
 use ::symphonia::core::{
-    codecs::audio::AudioCodecParameters,
+    codecs::audio::{AudioCodecId, AudioCodecParameters, well_known::*},
+    formats::Track,
     units::{TimeBase, Timestamp},
 };
 
@@ -40,24 +41,36 @@ impl Opened {
                 FormatOptions::default(),
                 MetadataOptions::default(),
             )
-            .with_context(|| format!("Unsupported audio format: {}", path.display()))?;
-        let track = format
-            .default_track(TrackType::Audio)
-            .or_else(|| format.first_track(TrackType::Audio))
-            .context("No audio track found")?;
+            .map_err(|error| {
+                log::debug!("{}: {error}", path.display());
+                anyhow!("It holds no music that Mixdio knows, or is damaged")
+            })?;
+        let track = playable_track(&*format).context("It holds no sound")?;
         let track_id = track.id;
-        let params = track
-            .codec_params
-            .as_ref()
-            .and_then(|params| params.audio())
+        let mut params = sound_of(track)
             .context("Missing audio codec parameters")?
             .clone();
-        let sample_rate = params.sample_rate.unwrap_or(44_100);
+        // The header of an MP4 file has no room for rates above 65535 Hz, and leaves them at 0.
+        let sample_rate = params
+            .sample_rate
+            .filter(|rate| *rate > 0)
+            .or_else(|| {
+                let base = track.time_base?;
+                (base.numer.get() == 1).then_some(base.denom.get())
+            })
+            .unwrap_or(44_100);
+        params.sample_rate = Some(sample_rate);
         let channels = params
             .channels
             .as_ref()
             .map_or(2, |channels| channels.count() as u16);
         validate_stream_params(sample_rate, channels)?;
+        if params.codec == CODEC_ID_OPUS
+            && !(params.extra_data.as_deref()).is_some_and(|head| head.starts_with(b"OpusHead"))
+        {
+            // Files from Apple describe Opus in a way of their own.
+            params.extra_data = Some(opus_head(channels, sample_rate));
+        }
         let time_base = track
             .time_base
             .or_else(|| TimeBase::try_from_recip(sample_rate))
@@ -69,16 +82,20 @@ impl Opened {
             let time = base.calc_duration(length.into())?;
             Some(time.as_secs_f64())
         };
-        let duration_secs = span
-            .len()
-            .and_then(|length| seconds(time_base, length))
+        // Files written in pieces, such as from a stream, say how long nothing or one piece is.
+        let measured = (format.format_info().short_name == "isomp4" && span::is_in_pieces(path))
+            .then(|| measure(path, track_id))
+            .flatten();
+        let duration_secs = measured
+            .or_else(|| span.len().and_then(|length| seconds(time_base, length)))
             .or_else(|| Some(frames? as f64 / f64::from(sample_rate)))
             .or_else(|| seconds(time_base, length?.get()))
             .or_else(|| {
                 // Some formats only know how long everything in the file is.
                 let all = format.media_info();
                 seconds(all.time_base?, all.duration?.get())
-            });
+            })
+            .filter(|seconds| *seconds > 0.);
         let bitrate_kbps = duration_secs
             .filter(|seconds| *seconds > 0.0)
             .map(|seconds| ((file_size as f64 * 8.0) / (seconds * 1000.0)) as u32);
@@ -110,6 +127,75 @@ impl Opened {
     }
 }
 
+/// What people call the sound that nothing here plays.
+fn kind_of(codec: AudioCodecId) -> &'static str {
+    match codec {
+        CODEC_ID_AC3 => "Dolby Digital (AC-3)",
+        CODEC_ID_EAC3 => "Dolby Digital Plus (E-AC-3)",
+        CODEC_ID_AC4 => "Dolby AC-4",
+        CODEC_ID_TRUEHD => "Dolby TrueHD",
+        CODEC_ID_DCA => "DTS",
+        CODEC_ID_WMA => "Windows Media Audio",
+        CODEC_ID_SPEEX => "Speex",
+        CODEC_ID_MUSEPACK => "Musepack",
+        CODEC_ID_ATRAC1 | CODEC_ID_ATRAC3 | CODEC_ID_ATRAC3PLUS | CODEC_ID_ATRAC9 => "ATRAC",
+        CODEC_ID_AAC => "a rare kind of AAC",
+        _ => "of an unknown kind or protected against copying",
+    }
+}
+
+fn sound_of(track: &Track) -> Option<&AudioCodecParameters> {
+    track.codec_params.as_ref()?.audio()
+}
+
+/// The track of a file to play. Films can start with one in a format that nothing here reads.
+fn playable_track(format: &dyn FormatReader) -> Option<&Track> {
+    let first = format
+        .default_track(TrackType::Audio)
+        .or_else(|| format.first_track(TrackType::Audio))?;
+    let readable = |track: &&Track| {
+        sound_of(track)
+            .is_some_and(|params| global_codecs().get_audio_decoder(params.codec).is_some())
+    };
+    Some(first)
+        .filter(readable)
+        .or_else(|| format.tracks().iter().find(readable))
+        .or(Some(first))
+}
+
+/// What an Opus file starts with, for one in two channels at most.
+fn opus_head(channels: u16, sample_rate: u32) -> Box<[u8]> {
+    let mut head = b"OpusHead\x01".to_vec();
+    head.push(channels.clamp(1, 2) as u8);
+    head.extend(0u16.to_le_bytes());
+    head.extend(sample_rate.to_le_bytes());
+    head.extend([0; 3]);
+    head.into()
+}
+
+/// How long a track is, from looking at every packet of it without decoding any.
+fn measure(path: &Path, track_id: u32) -> Option<f64> {
+    let mss = MediaSourceStream::new(Box::new(File::open(path).ok()?), Default::default());
+    let mut format = global_probe()
+        .probe(
+            &Hint::new(),
+            mss,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .ok()?;
+    let base = (format.tracks().iter())
+        .find(|track| track.id == track_id)?
+        .time_base?;
+    let mut length = 0u64;
+    while let Ok(Some(packet)) = format.next_packet() {
+        if packet.track_id == track_id {
+            length = length.saturating_add(packet.dur.get());
+        }
+    }
+    Some(base.calc_duration(length.into())?.as_secs_f64())
+}
+
 pub(super) fn probe(path: &Path) -> Result<AudioStreamInfo> {
     Opened::open(path).map(|opened| opened.info)
 }
@@ -123,6 +209,12 @@ pub(super) struct SymphoniaStream {
     span: Span,
     /// Everything before this time in the stream is left out.
     from: Option<i64>,
+    /// Packets that end before this time are not worth decoding.
+    skip_until: i64,
+    /// Rate and channels of everything given out, whatever the file changes to on its way.
+    shape: Option<(u32, usize)>,
+    /// The reader for WAV loses its way in sound that is stored in blocks.
+    blocks: bool,
     /// The reader gave everything it had, or failed. Not every one goes back after that.
     ended: bool,
     buf: Vec<f32>,
@@ -141,7 +233,14 @@ impl SymphoniaStream {
         } = Opened::open(path)?;
         let decoder = global_codecs()
             .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
-            .with_context(|| format!("Unsupported audio codec in {}", path.display()))?;
+            .map_err(|error| {
+                log::debug!("{}: {error}", path.display());
+                anyhow!(
+                    "Its sound is {}, which Mixdio cannot play",
+                    kind_of(params.codec)
+                )
+            })?;
+        let blocks = params.frames_per_block.is_some_and(|frames| frames > 1);
         let mut stream = Self {
             path: path.to_owned(),
             format,
@@ -150,6 +249,9 @@ impl SymphoniaStream {
             time_base,
             span,
             from: Some(span.start),
+            skip_until: i64::MIN,
+            shape: None,
+            blocks,
             ended: false,
             buf: Vec::new(),
             pos: 0,
@@ -165,6 +267,10 @@ impl SymphoniaStream {
                 info.channels = spec.channels().count() as u16;
             }
             validate_stream_params(info.sample_rate, info.channels)?;
+            stream.shape = Some((info.sample_rate, usize::from(info.channels)));
+        } else if info.duration_secs.is_some_and(|seconds| seconds > 1.) {
+            // Better skipped with a reason than played as silence.
+            bail!("No sound could be read from {}", path.display());
         }
         Ok((stream, info))
     }
@@ -193,17 +299,19 @@ impl SymphoniaStream {
                     };
                 }
             };
-            if packet.track_id != self.track_id {
+            if packet.track_id != self.track_id
+                || packet.pts.get().saturating_add(ticks(packet.dur)) <= self.skip_until
+            {
                 continue;
             }
             let decoded = match self.decoder.decode(&packet) {
                 Ok(decoded) => decoded,
-                Err(SymphoniaError::DecodeError(_)) => continue,
                 Err(SymphoniaError::ResetRequired) => {
                     self.decoder.reset();
                     continue;
                 }
-                Err(err) => return Err(err.into()),
+                // The sound goes on after a packet that is damaged, or cannot be read.
+                Err(_) => continue,
             };
             let count = decoded.frames() as i64;
             let channels = decoded.spec().channels().count();
@@ -234,6 +342,14 @@ impl SymphoniaStream {
             decoded.copy_to_vec_interleaved(&mut self.buf);
             self.buf.truncate(end as usize * channels);
             self.pos = skip as usize * channels;
+            let spec = decoded.spec();
+            if let Some(shape) = self.shape
+                && shape != (spec.rate(), channels)
+            {
+                let sound = reshape(&self.buf[self.pos..], (spec.rate(), channels), shape);
+                self.buf = sound;
+                self.pos = 0;
+            }
             return Ok(true);
         }
     }
@@ -251,6 +367,12 @@ impl SymphoniaStream {
         // The reader for Matroska keeps packets from before, and leaves out the block of a few
         // seconds that the index points to.
         let afresh = self.format.format_info().short_name == "matroska";
+        if self.blocks && self.format.format_info().short_name == "wave" {
+            self.format = Opened::open(&self.path)?.format;
+            self.ended = false;
+            self.start_from(wanted, start);
+            return Ok(());
+        }
         loop {
             if afresh || self.ended {
                 self.format = Opened::open(&self.path)?.format;
@@ -272,11 +394,16 @@ impl SymphoniaStream {
                 }
             }
         }
+        self.start_from(wanted, i64::MIN);
+        Ok(())
+    }
+
+    fn start_from(&mut self, wanted: i64, skip_until: i64) {
         self.decoder.reset();
         self.buf.clear();
         self.pos = 0;
         self.from = Some(wanted);
-        Ok(())
+        self.skip_until = skip_until;
     }
 
     /// Up to `limit` decoded samples, or none at the end.
@@ -290,6 +417,36 @@ impl SymphoniaStream {
     }
 }
 
+/// Bring interleaved sound to another rate and number of channels. Streams recorded one after the
+/// other can differ, and the device is set up for the first of them.
+fn reshape(sound: &[f32], from: (u32, usize), to: (u32, usize)) -> Vec<f32> {
+    let ((rate, channels), (new_rate, new_channels)) = (from, to);
+    let frames = sound.len() / channels.max(1);
+    if frames == 0 || new_channels == 0 {
+        return Vec::new();
+    }
+    let at = |frame: usize, channel: usize| {
+        let frame = &sound[frame.min(frames - 1) * channels..][..channels];
+        match (channels, new_channels) {
+            (1, _) => frame[0],
+            (2, 1) => (frame[0] + frame[1]) / 2.,
+            _ => frame.get(channel).copied().unwrap_or_default(),
+        }
+    };
+    let step = f64::from(rate) / f64::from(new_rate.max(1));
+    let count = (frames as f64 / step).round() as usize;
+    let mut out = Vec::with_capacity(count * new_channels);
+    for index in 0..count {
+        let place = index as f64 * step;
+        let (frame, part) = (place as usize, place.fract() as f32);
+        for channel in 0..new_channels {
+            let (one, other) = (at(frame, channel), at(frame + 1, channel));
+            out.push(one + (other - one) * part);
+        }
+    }
+    out
+}
+
 fn ticks(duration: ::symphonia::core::units::Duration) -> i64 {
     i64::try_from(duration.get()).unwrap_or(i64::MAX)
 }
@@ -298,4 +455,23 @@ fn to_frames(base: TimeBase, rate: u32, time: i64) -> i64 {
     let (numer, denom) = (i128::from(base.numer.get()), i128::from(base.denom.get()));
     let frames = i128::from(time) * numer * i128::from(rate);
     ((frames + denom / 2).div_euclid(denom)) as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sound_of_another_shape_keeps_its_length_and_level() {
+        let stereo = [0.5, -0.5].repeat(441);
+        let mono = reshape(&stereo, (44_100, 2), (44_100, 1));
+        assert_eq!(mono, vec![0.; 441]);
+        let louder = reshape(&[0.25; 220], (22_050, 1), (44_100, 2));
+        assert_eq!(louder.len(), 440 * 2);
+        assert!(louder.iter().all(|sample| *sample == 0.25));
+        let surround = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6].repeat(10);
+        let stereo = reshape(&surround, (48_000, 6), (48_000, 2));
+        assert_eq!(stereo, [0.1, 0.2].repeat(10));
+        assert!(reshape(&[], (48_000, 2), (44_100, 2)).is_empty());
+    }
 }

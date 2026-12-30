@@ -16,13 +16,17 @@ impl MusicApp {
         if songs.is_empty() {
             return;
         }
-        self.queue.set_shuffle(false);
-        self.queue.replace(songs, 0);
-        self.queue.set_shuffle(shuffle);
+        if shuffle {
+            self.queue.replace_shuffled(songs);
+        } else {
+            self.queue.set_shuffle(false);
+            self.queue.replace(songs, 0);
+        }
         self.selection.clear_queued();
         self.clear_undo_queue();
         self.persist_modes();
-        self.load_current();
+        // The list was chosen and not its first track, so one that cannot be played is passed over.
+        self.load_following();
         self.queue_changed();
         cx.notify();
     }

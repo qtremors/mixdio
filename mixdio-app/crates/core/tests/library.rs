@@ -725,3 +725,53 @@ fn preferences_sanitized_clamps_non_finite_and_out_of_range_floats() {
     assert_eq!(clamped.volume, 1.0);
     assert_eq!(clamped.playback_speed, 0.5);
 }
+
+#[test]
+fn an_album_stays_whole_when_its_files_do_not_name_its_artist() {
+    use mixdio_core::model::AlbumArtist;
+    let temp = tempfile::tempdir().unwrap();
+    let mut library = Library::open(&temp.path().join("library.sqlite3")).unwrap();
+    let guess = |number: u32, artist: &str| {
+        let mut song = track(temp.path(), &format!("{number}.mp3"));
+        song.artist = artist.into();
+        song.album_artist = artist.into();
+        song.track = Some(number);
+        song.details.album_artist = AlbumArtist::Guessed;
+        song
+    };
+    let artists = |library: &Library| -> Vec<String> {
+        let mut songs = library.snapshot().unwrap().songs;
+        songs.sort_by_key(|song| song.track);
+        songs.iter().map(|song| song.album_artist.clone()).collect()
+    };
+    let songs = [guess(1, "Ana"), guess(2, "Ana; Ben"), guess(3, "Ana")];
+    library
+        .apply_scan(temp.path(), &songs, &HashSet::new(), false)
+        .unwrap();
+    assert_eq!(artists(&library), ["Ana"; 3]);
+    // The tracks keep their own artists.
+    assert!(
+        library
+            .snapshot()
+            .unwrap()
+            .songs
+            .iter()
+            .any(|song| song.artist == "Ana; Ben")
+    );
+
+    // Later tracks can show that it is a compilation.
+    let more = [guess(4, "Cy"), guess(5, "Dee"), guess(6, "Eve")];
+    library.store(&more).unwrap();
+    assert_eq!(artists(&library), ["Various Artists"; 6]);
+
+    // As soon as one file names the artist, it counts for all.
+    let mut named = guess(6, "Eve");
+    named.album_artist = "The Collective".into();
+    named.details.album_artist = AlbumArtist::Tagged;
+    library.store(&[named]).unwrap();
+    assert_eq!(artists(&library), ["The Collective"; 6]);
+
+    // Reading a changed file again does not take it off the album.
+    library.store(&[guess(2, "Ana; Ben")]).unwrap();
+    assert_eq!(artists(&library), ["The Collective"; 6]);
+}

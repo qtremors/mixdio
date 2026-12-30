@@ -185,10 +185,7 @@ impl MusicApp {
             Column::Plays => (song.play_count > 0).then(|| song.play_count.to_string()),
             Column::LastPlayed => song.last_played.map(age),
             Column::Added => Some(age(song.added_at)),
-            Column::Size => Some(format!(
-                "{:.1} MB",
-                song.details.file_size as f64 / 1_048_576.
-            )),
+            Column::Size => Some(mixdio_core::model::size_label(song.details.file_size)),
             _ => None,
         };
         cell.text_right()

@@ -215,7 +215,8 @@ pub fn read(path: &Path) -> Result<Backup> {
         bytes.len() as u64 <= MAX_BYTES,
         "Backup exceeds the 128 MiB limit"
     );
-    let backup: Backup = serde_json::from_slice(&bytes).context("Invalid curation backup")?;
+    let backup: Backup =
+        serde_json::from_slice(&bytes).context("This file is not a backup, or is damaged")?;
     validate(&backup)?;
     Ok(backup)
 }

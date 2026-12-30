@@ -58,11 +58,11 @@ If you used **Tremors Music**, the earlier name of Mixdio, your library comes al
 - **Desktop layout:** Keep playback, progress, volume, favorites, lyrics, and Up next within reach in the floating dock. Fullscreen shows artwork and lyrics side by side. Use the grouped sidebar to move through your library, or fold it to icons with Ctrl + B.
 - **Open anything:** Open audio files, folders, CUE sheets, and M3U playlists from your file manager or drop them on the window. They play right away, in the library or not.
 - **Mini player:** Shrink Mixdio to a small window with artwork, controls, and seeking. On Windows it stays on top, and Mixdio can keep playing in the notification area after its window closes.
-- **Music folders:** Browse indexed directories and subfolders, play a whole subtree, or choose folders with a native picker or typed paths. Scan incrementally, watch for changes, cancel scans, and relocate folders while retaining matching records. Renamed and moved files keep their history.
-- **Playback:** Pure-Rust universal audio decoding (FLAC, ALAC, WAV, AIFF, CAF, WavPack, Monkey’s Audio, DSD `.dsf`/`.dff`, Opus, Ogg Vorbis, MP3, AAC/M4A, MKA/WebM, and single-file CUE sheets), gapless playback, crossfade, Shared/Exclusive output that follows your headphones on Windows, Rubato Sinc resampling, 64-bit Graphic & Parametric EQ with AutoEQ `.txt` import, BS2B crossfeed, preamp, balance, and 0.5–2× speed.
+- **Music folders:** Browse indexed directories and subfolders, play a whole subtree, or choose folders with the dialog of your system or by dropping them on the window. Scan incrementally, watch for changes, cancel scans, and relocate folders while retaining matching records. Renamed and moved files keep their history.
+- **Playback:** Pure-Rust universal audio decoding (FLAC, ALAC, WAV, RF64, Wave64, AIFF, AU, CAF, WavPack, Monkey’s Audio, True Audio, DSD `.dsf`/`.dff`, Opus, Ogg Vorbis, MP3, AAC and HE-AAC in stereo and surround, MKA/WebM, and single-file CUE sheets), gapless playback, crossfade, Shared/Exclusive output that follows your headphones on Windows, Rubato Sinc resampling, 64-bit Graphic & Parametric EQ with AutoEQ `.txt` import, BS2B crossfeed, preamp, balance, and 0.5–2× speed.
 - **Queues and playlists:** Select tracks, albums, or whole pages with the mouse or keyboard, and drag them to playlists and the queue. Play next, add and reorder tracks, preserve duplicate entries, and create, rename, or delete playlists and offline Smart Mixes.
 - **Listening history:** See what you play over a week, a month, a year, or all time, with streaks, activity by day and hour, and your top tracks, artists, and albums. It stays on your device and can be turned off or cleared.
-- **Song radio:** Start a varied queue of related music from any track, and optionally keep playing similar music when a queue ends. Suggestions come only from your own library and its tags.
+- **Song radio:** Start a varied queue of related music from any track, album, artist, genre, or playlist, and optionally keep playing similar music when a queue ends. Suggestions come only from your own library and its tags.
 - **Library check-up:** Find duplicate tracks, split albums, and missing tags or artwork, then fix them with batch editing, or move extra copies to the trash.
 - **Resume listening:** Save your queue and position. Reopening restores playback paused.
 - **Lyrics:** Read plain lyrics, LRC, enhanced LRC word timing, common TTML timing, and millisecond ID3 SYLT. Follow or seek by line, adjust a saved per-track offset, and edit local lyric sidecars with conflict and unsaved-edit guards.
@@ -78,7 +78,7 @@ If you used **Tremors Music**, the earlier name of Mixdio, your library comes al
 ## Getting Started
 
 1. Open Mixdio from the Start menu or your application menu. From the portable ZIP, run `mixdio.exe`; from the Linux archive, `./mixdio`.
-2. Open **Music folders** and add a folder with the native picker or a typed path.
+2. Open **Music folders** and choose the folder your music is in.
 3. Let the scan finish, then choose a track in Songs, Albums, or Artists.
 
 Use the **+** beside **Playlists** to create a playlist (or beside **Smart mixes** for a smart mix), and the playlist’s **…** menu to rename or delete it. Use Play next, and reorder your queue with buttons or drag-and-drop. The **…** menu in Up Next saves the queue as a playlist, removes repeats, clears upcoming tracks, and turns Autoplay on. Removing playlists, playlist tracks, or queue tracks can be undone with Ctrl + Z. The queue and position are saved; reopening restores playback paused. Folder watching picks up changes automatically and can be disabled. Manual rescans, scan cancellation, and folder relocation are available in Music folders.

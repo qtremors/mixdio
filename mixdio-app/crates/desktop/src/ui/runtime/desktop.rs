@@ -51,7 +51,17 @@ impl MusicApp {
                     format!("{} — {}", song.title, song.artist)
                 }
             });
-            tray.set(track.as_deref(), self.is_playing);
+            tray.set(crate::native::Shown {
+                track,
+                playing: self.is_playing,
+                shuffle: self.queue.shuffle,
+                favorite: self
+                    .queue
+                    .current()
+                    .filter(|song| !song.is_outside())
+                    .map(|song| song.favorite),
+                mini: self.mini.is_some(),
+            });
         }
     }
 
@@ -85,7 +95,14 @@ impl MusicApp {
                 self.persist_modes();
             }
             Event::Raise => self.bring_forward(window, cx),
-            Event::Mini => self.enter_mini_player(window, cx),
+            Event::Mini => {
+                self.toggle_mini_player(window, cx);
+                // What keeps it from opening is said in the main window, which may be hidden.
+                if self.mini.is_none() && !self.mini_opening {
+                    self.bring_forward(window, cx);
+                }
+            }
+            Event::Favorite => self.favorite_current(),
             Event::Quit => {
                 if self.metadata_busy() {
                     self.status = "Finish saving your edits before closing.".into();

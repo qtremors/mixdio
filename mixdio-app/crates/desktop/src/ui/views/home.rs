@@ -365,12 +365,12 @@ impl MusicApp {
         let mut body = page_area("search-start")
             .restrict_scroll_to_axis()
             .flex()
-            .flex_col()
+            .flex_wrap()
+            .content_start()
             .gap_4()
             .child(
                 div()
                     .w_full()
-                    .max_w(px(860.))
                     .p_5()
                     .rounded_2xl()
                     .bg(palette.card)
@@ -396,7 +396,6 @@ impl MusicApp {
             .child(
                 div()
                     .w_full()
-                    .max_w(px(860.))
                     .pt_1()
                     .text_lg()
                     .font_weight(FontWeight::EXTRA_BOLD)
@@ -416,6 +415,12 @@ impl MusicApp {
                 IconName::Users,
             ),
             (
+                "Songs",
+                "Every track, in any order",
+                Page::Library,
+                IconName::Music,
+            ),
+            (
                 "Genres",
                 "Albums and songs of each genre",
                 Page::Genres,
@@ -426,6 +431,12 @@ impl MusicApp {
                 "Playlists you made or imported",
                 Page::Playlists,
                 IconName::LayoutGrid,
+            ),
+            (
+                "Folders",
+                "Your music as it lies on the disk",
+                Page::FolderBrowser,
+                IconName::FolderTree,
             ),
         ]
         .into_iter()
@@ -441,8 +452,9 @@ impl MusicApp {
             body = body.child(
                 div()
                     .id(SharedString::from(format!("search-start-{label}")))
-                    .w_full()
-                    .max_w(px(860.))
+                    // Side by side where there is room.
+                    .flex_1()
+                    .min_w(px(340.))
                     .track_focus(&focus)
                     .tab_index(0)
                     .key_context("CollectionCard")

@@ -28,13 +28,16 @@ impl MusicApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let findings = self.checkup.clone().unwrap_or_default();
-        let mut area = page_area("checkup-content").flex().flex_col().gap_3();
+        let mut area = page_area("checkup-content")
+            .flex()
+            .flex_wrap()
+            .content_start()
+            .gap_3();
         let mut offset = 0usize;
         if self.checkup.is_some() && findings.iter().all(|finding| finding.tracks == 0) {
             area = area.child(
                 div()
                     .w_full()
-                    .max_w(px(860.))
                     .pb_1()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
@@ -71,8 +74,9 @@ impl MusicApp {
         let label = format!("{}: {count}", issue.title());
         let row = div()
             .id(SharedString::from(format!("issue-{issue:?}")))
-            .w_full()
-            .max_w(px(860.))
+            // Side by side where there is room for two.
+            .flex_1()
+            .min_w(px(480.))
             .p_4()
             .rounded_2xl()
             .bg(palette.card)

@@ -251,7 +251,7 @@ impl MusicApp {
                     .key_context("CollectionCard")
                     .role(gpui_kit::accesskit::Role::Button)
                     .aria_label(format!("Sort by {label}"))
-                    .focus_visible(|d| d.text_color(cx.theme().foreground).underline())
+                    .focus_visible(|d| d.text_color(cx.theme().foreground))
                     .cursor_pointer()
                     .hover(|d| d.text_color(cx.theme().foreground))
                     .on_action(cx.listener(move |this, _: &ActivateCollection, _, cx| {

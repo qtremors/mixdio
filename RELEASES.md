@@ -1,13 +1,31 @@
 # Mixdio - Releases
 
 > **Project:** Mixdio
-> **Version:** 0.3.0
+> **Version:** 0.3.1
 > **Last Updated:** 2026-12-30
 
 | Version | Key Focus |
 | --- | --- |
+| [v0.3.1](#v031) | More formats, a real shuffle, whole albums, and pages that use the whole window |
 | [v0.3.0](#v030) | New name and interface, word by word lyrics, smart mixes, batch editing, and an equalizer |
 | [v0.1.0](#v010) | First release, as Tremors Music: native desktop playback, local library, playlists, and lyrics |
+
+---
+
+# v0.3.1
+
+Fixes for what got in the way in v0.3.0, and more of your files that play.
+
+- **Shuffle** starts with a different track each time, and makes a new order after every round.
+- **More files play:** HE-AAC and surround AAC, True Audio, AU, Wave64, and WAV files beyond 4 GB. **Settings → Library** lists every format.
+- **Albums** open on every click, and stay whole when a track has a guest or its files do not name an album artist.
+- **Choose folders** with the dialog of your system. Nothing asks for a typed path any more.
+- **Lyrics and Up next** can be shown or hidden in fullscreen, with buttons or Ctrl + L and Ctrl + Q.
+- **The notification area** turns the mini player off as well as on, and holds shuffle and favorite.
+- **Settings, About, and other pages** use wide windows, and adapt to narrow ones.
+- **Start radio** from an album, artist, genre, or playlist, filter any page with rules such as `genre:jazz`, and press F2 to edit tags.
+
+The files to download are the same as for v0.3.0 below. The [changelog](CHANGELOG.md) has every change.
 
 ---
 

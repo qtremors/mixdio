@@ -16,7 +16,7 @@ pub(super) enum FileTask {
     AddFolder,
     ExcludeFolder,
     /// Where a music folder is now.
-    NewPlace,
+    NewPlace(PathBuf),
     /// Where a folder of the backup under review is now.
     MovedFolder(usize),
     ImportAutoEq,
@@ -29,7 +29,13 @@ impl MusicApp {
         self.picking_file = true;
         let sender = self.file_tx.clone();
         std::thread::spawn(move || {
-            let dialog = rfd::FileDialog::new();
+            let mut dialog = rfd::FileDialog::new();
+            // Folders are mostly moved or renamed near where they were.
+            if let FileTask::NewPlace(old) = &task
+                && let Some(near) = old.ancestors().skip(1).find(|folder| folder.is_dir())
+            {
+                dialog = dialog.set_directory(near);
+            }
             let path = match &task {
                 FileTask::Backup => dialog
                     .add_filter("Mixdio backup", &["mixdio-backup"])
@@ -54,7 +60,7 @@ impl MusicApp {
                 FileTask::ExcludeFolder => dialog
                     .set_title("Choose a folder to leave out")
                     .pick_folder(),
-                FileTask::NewPlace | FileTask::MovedFolder(_) => dialog
+                FileTask::NewPlace(_) | FileTask::MovedFolder(_) => dialog
                     .set_title("Choose where the folder is now")
                     .pick_folder(),
                 FileTask::ImportAutoEq => dialog
@@ -118,15 +124,8 @@ impl MusicApp {
                 FileTask::BatchCover => self.set_batch_cover(path),
                 FileTask::AddFolder => self.add_folder(path),
                 FileTask::ExcludeFolder => self.exclude_folder(&path),
-                FileTask::NewPlace => {
-                    self.folders.refused = None;
-                    self.type_new_place(&path, window, cx);
-                    let field = self.folders.new_place.clone();
-                    field.update(cx, |input, cx| input.focus(window, cx));
-                }
-                FileTask::MovedFolder(index) => {
-                    self.choose_moved_folder(index, &path, window, cx);
-                }
+                FileTask::NewPlace(folder) => self.choose_new_place(folder, path, window, cx),
+                FileTask::MovedFolder(index) => self.choose_moved_folder(index, path),
                 FileTask::ImportAutoEq => match std::fs::read_to_string(&path) {
                     Ok(content) => {
                         match mixdio_core::playback::effects::parse_autoeq_txt(&content) {

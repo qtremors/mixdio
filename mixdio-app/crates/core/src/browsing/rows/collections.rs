@@ -171,7 +171,7 @@ impl Request<'_> {
                         .entry(folder.join(parts[0]))
                         .or_default()
                         .add_with_album(song);
-                } else if song.matches_words(&self.words) {
+                } else if self.sought.finds(song) {
                     direct_songs.push(Arc::clone(song));
                 }
             }
@@ -316,16 +316,12 @@ pub fn album_rows<'a>(
     albums
 }
 
-/// Include albums containing the selected performer, including compilation records.
+/// Albums an artist is credited on: as a whole, or for a track, such as one of a compilation.
 pub fn artist_albums(snapshot: &Snapshot, artist: &str, view: PageView) -> Vec<Row> {
     let albums: HashSet<_> = snapshot
         .songs
         .iter()
-        .filter(|song| {
-            crate::model::split_multi_value(&song.artist)
-                .iter()
-                .any(|a| a.eq_ignore_ascii_case(artist))
-        })
+        .filter(|song| song.has_artist(artist))
         .map(|song| (&song.album, &song.album_artist))
         .collect();
     album_rows(

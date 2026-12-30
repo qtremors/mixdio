@@ -19,8 +19,33 @@ impl MusicApp {
         cx.notify();
     }
 
-    pub(in crate::ui) fn toggle_drawer(&mut self, content: RightDrawer, cx: &mut Context<Self>) {
-        if self.right_drawer == Some(content) {
+    /// Show or hide the lyrics or what plays next, wherever the window has them right now.
+    pub(in crate::ui) fn toggle_beside(
+        &mut self,
+        content: RightDrawer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (page, beside) = match content {
+            RightDrawer::Queue => (Page::Queue, Beside::Queue),
+            RightDrawer::Lyrics => (Page::Lyrics, Beside::Lyrics),
+        };
+        if self.immersive {
+            self.preferences.beside_artwork = if self.preferences.beside_artwork == beside {
+                Beside::Nothing
+            } else {
+                beside
+            };
+            // The current line has moved on since it was last shown.
+            self.lyric_index = None;
+            self.lyric_follow = true;
+            self.drawer_position = None;
+            self.save_preferences_soon();
+            cx.notify();
+        } else if self.page == page && self.right_drawer.is_none() && !self.history.is_empty() {
+            // The whole page shows it already.
+            self.go_back(window, cx);
+        } else if self.right_drawer == Some(content) {
             self.right_drawer = None;
             cx.notify();
         } else {
@@ -106,7 +131,7 @@ impl MusicApp {
             .into_any_element()
     }
 
-    fn drawer_queue(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(in crate::ui) fn drawer_queue(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let palette = self.studio_palette();
         let active_tint = self.active_artwork_tint(cx);
         let light = self.preferences.light_theme;
@@ -460,7 +485,7 @@ impl MusicApp {
                             ),
                     ),
             )
-            .on_drag(drag, Drag::preview)
+            .map(|entry| dragging::draggable(entry, drag))
             .drag_over::<Drag>(move |row, _, _, _| row.bg(mark.opacity(0.3)))
             .on_drop(cx.listener(move |this, drag: &Drag, _, cx| {
                 this.drop_on_queue(drag, Some(index));

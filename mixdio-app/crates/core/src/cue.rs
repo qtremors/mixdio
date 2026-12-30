@@ -178,7 +178,7 @@ fn resolve_audio_file(cue_dir: &Path, referenced: &str) -> ResolvedFile {
         }
     }
     let lossless_exts = [
-        "flac", "wv", "ape", "wav", "aiff", "aif", "m4a", "alac", "opus",
+        "flac", "wv", "ape", "wav", "aiff", "aif", "m4a", "alac", "tta", "w64", "opus",
     ];
     for ext in lossless_exts {
         let wanted = format!("{target_stem}.{ext}");

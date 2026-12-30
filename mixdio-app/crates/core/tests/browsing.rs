@@ -703,3 +703,51 @@ fn daily_picks_change_with_the_day_and_avoid_other_shelves() {
         assert!(shelf(1, other).iter().all(|album| !monday.contains(album)));
     }
 }
+
+#[test]
+fn an_artist_page_lists_albums_that_only_the_album_credits() {
+    use mixdio_core::browsing::artist_albums;
+    let view = Preferences::default().view(ViewKind::Albums);
+    let mix = |id: i64, artist: &str| Song {
+        album: "Mix".into(),
+        album_artist: "Various Artists".into(),
+        ..song(id, "Track", artist)
+    };
+    let snapshot = Snapshot {
+        songs: shared([mix(1, "Ana"), mix(2, "Ben")]),
+        ..Default::default()
+    };
+    for artist in ["Various Artists", "Ana", "Ben"] {
+        let albums = artist_albums(&snapshot, artist, view);
+        assert_eq!(albums.len(), 1, "{artist}");
+    }
+}
+
+#[test]
+fn filters_understand_the_rules_of_searches() {
+    let jazz = Song {
+        genre: "Jazz".into(),
+        ..song(1, "Blue", "Ana")
+    };
+    let rock = Song {
+        genre: "Rock".into(),
+        favorite: true,
+        ..song(2, "Re: genre:jazz", "Ben")
+    };
+    let snapshot = Snapshot {
+        songs: shared([jazz, rock]),
+        ..Default::default()
+    };
+    let found = |filter: &str| {
+        let rows = rows(&snapshot, &BrowsePage::Library, filter, &Queue::default());
+        visible_songs(&rows)
+            .iter()
+            .map(|song| song.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found("favorite:true"), [2]);
+    assert_eq!(found("genre:jazz ana"), [1]);
+    // A title that looks like a rule is still found by its words.
+    assert_eq!(found("genre:jazz"), [1, 2]);
+    assert_eq!(found("blue"), [1]);
+}
