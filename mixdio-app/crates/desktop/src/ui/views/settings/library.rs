@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2025-2026 Tremors and contributors
+
+//! Watching folders, cleaning up, and starting over.
+
+use super::*;
+
+impl MusicApp {
+    pub(super) fn render_settings_library(&self, cx: &mut Context<Self>) -> Div {
+        let palette = self.studio_palette();
+        let lib_card = card(
+            "Music folders",
+            "Plays FLAC, ALAC, WAV, AIFF, CAF, WavPack (.wv), Monkey's Audio (.ape), DSD (.dsf/.dff), Opus, Ogg Vorbis, MP3/MP2/MP1, AAC/M4A, MKA/WebM, and CUE sheets.",
+            palette,
+            cx,
+        )
+        .child(setting(
+            "Watch music folders",
+            "Notice new, changed, and removed files at every start and as it happens",
+            preference(
+                "watch-toggle",
+                "Watch music folders",
+                self.preferences.watch_folders,
+                |preferences| &mut preferences.watch_folders,
+                cx,
+            ),
+            cx,
+        ))
+        .child(divider(palette))
+        .child(setting(
+            "Manage music folders",
+            "Add or move folders, and leave out short tracks",
+            Button::new("goto-folders")
+                .label("Open Music folders")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.navigate(Page::Folders, window, cx);
+                })),
+            cx,
+        ))
+        .child(divider(palette))
+        .child(setting(
+            "Library check-up",
+            "Find duplicate tracks, split albums, and missing tags or artwork",
+            Button::new("goto-checkup")
+                .label("Open check-up")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.navigate(Page::CheckUp, window, cx);
+                })),
+            cx,
+        ))
+        .child(divider(palette))
+        .child(setting(
+            "Clean up artwork",
+            "Remove stored covers that no track uses anymore",
+            Button::new("clean-covers")
+                .label("Clean up")
+                .disabled(self.scanning)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.send_library(LibraryCommand::CleanArtwork);
+                    this.status = "Cleaning up artwork…".into();
+                    cx.notify();
+                })),
+            cx,
+        ));
+
+        let reset_card = card(
+            "Reset library",
+            "Forgets all tracks, playlists, favorites, and play history. Your audio files are never deleted.",
+            palette,
+            cx,
+        )
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    Button::new("reset-keep")
+                        .label("Reset, keep folders")
+                        .disabled(self.scanning)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_overlay(Overlay::Reset(false), window, cx);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("reset-all")
+                        .label("Reset everything")
+                        .disabled(self.scanning)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_overlay(Overlay::Reset(true), window, cx);
+                            cx.notify();
+                        })),
+                ),
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(lib_card)
+            .child(reset_card)
+    }
+}

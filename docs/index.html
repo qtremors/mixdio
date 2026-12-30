@@ -1,33 +1,41 @@
 <!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Tremors Music is a private, native music player for your local collection. Albums, playlists, and lyrics on Windows and Linux." />
+    <title>Mixdio, a music player for Windows and Linux</title>
+    <meta name="description" content="A free, open source music player for Windows and Linux. Word by word lyrics, smart mixes, batch tag editing, ReplayGain, a parametric equalizer, and exclusive output." />
     <meta name="theme-color" content="#000000" />
-    <meta property="og:title" content="Tremors Music · Your music. All in one place." />
-    <meta property="og:description" content="A home for your local music. Browse albums, make playlists, and follow lyrics. Free and open source." />
-    <meta property="og:image" content="https://qtremors.github.io/tremors-music/assets/TremorsMusic.png" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="canonical" href="https://qtremors.github.io/mixdio/" />
     <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary" />
-    <link rel="canonical" href="https://qtremors.github.io/tremors-music/" />
-    <title>Tremors Music · Your music. All in one place.</title>
-    <link rel="icon" href="assets/TremorsMusic.svg" type="image/svg+xml" />
+    <meta property="og:url" content="https://qtremors.github.io/mixdio/" />
+    <meta property="og:title" content="Mixdio, a music player for Windows and Linux" />
+    <meta property="og:description" content="Word by word lyrics, smart mixes, batch tag editing, ReplayGain, a parametric equalizer, and exclusive output. Free and open source." />
+    <meta property="og:image" content="https://qtremors.github.io/mixdio/assets/share.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The Mixdio window with an album open" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="assets/logo-96.webp" type="image/webp" />
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png" />
+    <link rel="preload" href="assets/fonts/Manrope-ExtraBold.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="styles.css" />
+    <script>document.documentElement.classList.add("js");</script>
     <script src="scripts.js" defer></script>
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
+
     <header class="site-header">
       <div class="wrap navigation">
-        <a class="brand" href="#main">
-          <img src="assets/TremorsMusic.svg" alt="" width="38" height="38" />
-          <span>Tremors Music</span>
-        </a>
+        <a class="brand" href="#main"><img src="assets/logo-96.webp" alt="" width="34" height="34" /><span>Mixdio</span></a>
         <nav aria-label="Main navigation">
+          <a href="#tour">Tour</a>
           <a href="#features">Features</a>
+          <a href="#sound">Sound</a>
           <a href="#privacy">Privacy</a>
-          <a href="#credits">Credits</a>
           <a href="#faq">FAQ</a>
         </nav>
         <a class="button button-small" href="#download">Download</a>
@@ -35,161 +43,293 @@
     </header>
 
     <main id="main">
-      <section class="wrap hero" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <p class="eyebrow">A home for your local music</p>
-          <h1 id="hero-title">Your music.<br /><span>All in one place.</span></h1>
-          <p class="lead">The albums you love. The playlists you make. A private, native player that brings your collection together on Windows and Linux.</p>
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="glow" aria-hidden="true"></div>
+        <div class="wrap hero-copy">
+          <h1 id="hero-title">A music player for<br /><span>Windows and Linux.</span></h1>
+          <p class="lead">Word by word lyrics, smart mixes, batch tag editing, gapless playback, and a parametric equalizer. Native and written in Rust.</p>
           <div class="actions">
-            <a class="button" href="https://github.com/qtremors/tremors-music/releases">Download Tremors Music <span aria-hidden="true">↗</span></a>
-            <a class="text-link" href="#features">Explore the player <span aria-hidden="true">›</span></a>
+            <a class="button" href="#download">Download Mixdio</a>
+            <a class="button button-quiet" href="#tour">Take a look</a>
           </div>
-          <p class="hero-note">Free &amp; open source. Listen offline.</p>
-          <div class="stats" aria-label="Live GitHub statistics">
-            <a href="https://github.com/qtremors/tremors-music/stargazers"><span class="stat-value" id="gh-stars">--</span><span>Stars</span></a>
-            <a href="https://github.com/qtremors/tremors-music/forks"><span class="stat-value" id="gh-forks">--</span><span>Forks</span></a>
-            <a href="https://github.com/qtremors/tremors-music/releases"><span class="stat-value" id="gh-total-downloads">--</span><span>Total downloads</span></a>
-            <a href="https://github.com/qtremors/tremors-music/releases/latest" id="latest-downloads-link"><span class="stat-value" id="gh-latest-downloads">--</span><span>Latest downloads</span></a>
-          </div>
-          <p class="stats-status" id="stats-status" role="status">Loading public GitHub statistics…</p>
-          <noscript><p class="small">Visit GitHub for release information and download counts.</p></noscript>
+          <p class="note">Free and open source.</p>
         </div>
-        <div class="collection-art" aria-hidden="true">
-          <div class="art-tile art-main">
-            <span class="art-caption">YOUR COLLECTION</span>
-            <img src="assets/TremorsMusic.svg" alt="" width="280" height="280" />
-            <span class="art-title">Music feels<br />at home.</span>
-          </div>
-          <div class="art-tile art-favorites">
-            <svg class="heart" viewBox="0 0 100 90" fill="none"><path d="M50 82 12 45C-12 20 24-8 50 18 76-8 112 20 88 45Z" fill="currentColor" /></svg>
-            <span class="art-title">On repeat.</span>
-            <span class="art-caption">YOUR FAVORITES</span>
-          </div>
-          <div class="art-tile art-playlists">
-            <div class="art-orbits"></div>
-            <span class="art-caption">YOUR PLAYLISTS</span>
-            <span class="art-title">Made<br />by you.</span>
-          </div>
-        </div>
-      </section>
-
-      <div class="wrap promise-strip" aria-label="Local music, private listening">
-        <span>Your files.</span><span>Your playlists.</span><span>Your listening space.</span>
-      </div>
-
-      <section class="wrap" id="features">
-        <div class="section-heading">
-          <span class="eyebrow">Made for listening</span>
-          <h2>A little closer to<br />the music you love.</h2>
-          <p>Everything you need to enjoy the collection on your device.</p>
-        </div>
-        <div class="feature-grid">
-          <article class="feature-card">
-            <div class="feature-art library-art" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
-            <h3>Your collection, organized.</h3>
-            <p>Browse songs, albums, artists, and genres. Search and sort your library, save favorites, and revisit your most played tracks.</p>
-          </article>
-          <article class="feature-card">
-            <div class="feature-art queue-art" aria-hidden="true"><span></span><span></span><span></span></div>
-            <h3>A playlist for every mood.</h3>
-            <p>Create playlists, keep duplicate tracks, and reorder entries. Play a song next, shuffle the queue, or put a favorite on repeat.</p>
-          </article>
-          <article class="feature-card">
-            <div class="feature-art lyrics-art" aria-hidden="true"><span>Every word.</span><strong>Right on time.</strong><span>In your own space.</span></div>
-            <h3>Follow every line.</h3>
-            <p>Read local lyrics, follow synchronized lines, and select a line to seek. Matching .lrc files and embedded lyrics are supported.</p>
-          </article>
-          <article class="feature-card feature-text">
-            <span class="feature-label">FOLDERS</span>
-            <h3>Keep your library in tune.</h3>
-            <p>Add folders and scan incrementally. Optional folder watching picks up changes, and relocation preserves matching track records.</p>
-          </article>
-          <article class="feature-card feature-text">
-            <span class="feature-label">PLAYBACK</span>
-            <h3>Pick up where you left off.</h3>
-            <p>Your queue and position are saved. Reopening restores playback paused. Optional ReplayGain balances track levels with peak limiting.</p>
-          </article>
-          <article class="feature-card feature-text">
-            <span class="feature-label">PERSONALIZATION</span>
-            <h3>Make it your listening space.</h3>
-            <p>Choose light or dark, an accent color, and artwork visibility. Use fullscreen playback, keyboard shortcuts, and desktop media controls.</p>
-          </article>
-        </div>
-      </section>
-
-      <section class="privacy-band" id="privacy">
-        <div class="wrap">
-          <div class="section-heading centered">
-            <span class="eyebrow">Private by design</span>
-            <h2>Just you and your music.</h2>
-            <p>Your desktop player operates offline. Your library stays on your device.</p>
-          </div>
-          <div class="privacy-grid">
-            <div><h3>No accounts. No ads.</h3><p>Add a music folder and start listening. No sign-in or subscription is required.</p></div>
-            <div><h3>No telemetry.</h3><p>No uploads, cloud sync, online metadata lookups, or automatic update checks.</p></div>
-            <div><h3>Your files stay yours.</h3><p>Music and lyric files are never edited or deleted. Folder removal and resets affect app records.</p></div>
-          </div>
-          <p class="centered"><a href="https://github.com/qtremors/tremors-music/blob/HEAD/PRIVACY.md">Read the privacy policy ›</a></p>
-        </div>
-      </section>
-
-      <section class="wrap formats-section" id="formats">
-        <div class="section-heading"><span class="eyebrow">Bring your collection</span><h2>Familiar formats.<br />A native home.</h2></div>
-        <div>
-          <ul class="format-list" aria-label="Supported audio formats"><li>MP3</li><li>FLAC</li><li>PCM WAV</li><li>Ogg Vorbis</li><li>AAC / ADTS</li><li>M4A · AAC / ALAC</li></ul>
-          <p>Windows media controls and Linux MPRIS bring playback to your desktop. Lyrics and artwork come from your local files.</p>
-          <p class="small">Support depends on the codec. WMA and Opus are unsupported.</p>
-          <a href="https://github.com/qtremors/tremors-music/blob/HEAD/README.md#getting-started">Get to know the player ›</a>
-        </div>
-      </section>
-
-      <section class="wrap credits-section" id="credits">
-        <div class="section-heading"><span class="eyebrow">People and projects</span><h2>Built by Tremors.<br />Powered by open source.</h2></div>
-        <div class="credits-grid">
-          <div>
-            <div class="developer-profile">
-              <a class="developer-avatar" href="https://github.com/qtremors" aria-label="Tremors on GitHub"><img src="assets/qtremors.svg" alt="Tremors avatar" width="72" height="72" loading="lazy" /></a>
-              <div><h3>The developer</h3><a href="https://github.com/qtremors">@qtremors</a></div>
+        <div class="wrap tour" id="tour" role="group" aria-label="A tour of Mixdio">
+          <div class="tabs-row">
+            <div class="tabs" role="tablist" aria-label="Pages of Mixdio">
+              <button class="tab" type="button" role="tab" id="tab-home" aria-controls="view-home" aria-selected="true">Home</button>
+              <button class="tab" type="button" role="tab" id="tab-albums" aria-controls="view-albums" aria-selected="false">Albums</button>
+              <button class="tab" type="button" role="tab" id="tab-album" aria-controls="view-album" aria-selected="false">Inside an album</button>
+              <button class="tab" type="button" role="tab" id="tab-artist" aria-controls="view-artist" aria-selected="false">An artist</button>
+              <button class="tab" type="button" role="tab" id="tab-songs" aria-controls="view-songs" aria-selected="false">Songs</button>
+              <button class="tab" type="button" role="tab" id="tab-playlist" aria-controls="view-playlist" aria-selected="false">A playlist</button>
+              <button class="tab" type="button" role="tab" id="tab-queue" aria-controls="view-queue" aria-selected="false">Up next</button>
+              <button class="tab" type="button" role="tab" id="tab-playing" aria-controls="view-playing" aria-selected="false">Now playing</button>
             </div>
-            <p>Built by <a href="https://github.com/qtremors">Tremors</a> for a personal music collection. Contributions, bug reports, and feature requests are welcome on <a href="https://github.com/qtremors/tremors-music">GitHub</a>.</p>
-            <p>The native application uses Rust and GPUI. Architecture, setup, builds, and testing live in the <a href="https://github.com/qtremors/tremors-music/blob/HEAD/DEVELOPMENT.md">developer documentation</a>.</p>
-            <div class="actions"><a class="text-link" href="https://github.com/qtremors/tremors-music/issues">Report an issue ›</a><a href="https://github.com/qtremors/tremors-music/blob/HEAD/LICENSE.md">GNU GPL v3 ›</a></div>
+            <button class="tour-pause" id="tour-pause" type="button" aria-label="Pause the tour">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-play" d="M8 5.5v13l11-6.5z" /><path class="icon-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
+            </button>
           </div>
-          <div>
-            <h3>Open-source credits</h3>
-            <p>Thanks to the maintainers of <a href="https://www.rust-lang.org/">Rust</a>, <a href="https://docs.rs/gpui-kit/">GPUI Kit</a> and GPUI, <a href="https://www.sqlite.org/">SQLite</a> and <a href="https://docs.rs/rusqlite/">Rusqlite</a>, <a href="https://docs.rs/rodio/">Rodio</a>, <a href="https://docs.rs/symphonia/">Symphonia</a>, <a href="https://docs.rs/cpal/">CPAL</a>, <a href="https://docs.rs/lofty/">Lofty</a>, <a href="https://docs.rs/notify/">Notify</a>, <a href="https://docs.rs/souvlaki/">Souvlaki</a>, and <a href="https://serde.rs/">Serde</a>.</p>
-            <p>Each dependency retains its own license. Matching source downloads include dependency sources and notices. <a href="https://github.com/qtremors/tremors-music/blob/HEAD/DEVELOPMENT.md#third-party-notices">Third-party details ›</a></p>
-            <h3>Website and design</h3>
-            <p>Built with HTML, CSS, JavaScript, system fonts, and Tremors Music's branding. Public release information and statistics come from GitHub.</p>
+          <div class="tour-tilt">
+            <div class="views">
+              <figure class="view shown" id="view-home">
+                <img src="assets/screens/home.webp" width="1600" height="1040" alt="Home, with the albums played last and those added recently" srcset="assets/screens/home.webp 1600w, assets/screens/home-2x.webp 2396w" sizes="(max-width: 760px) 160vw, 1100px" fetchpriority="high" />
+                <figcaption><b>Home.</b> What you played last, what you just added, and your mixes.</figcaption>
+              </figure>
+              <figure class="view" id="view-albums">
+                <img src="assets/screens/albums.webp" width="1600" height="1040" alt="A grid of album covers" loading="lazy" />
+                <figcaption><b>Albums.</b> Three cover sizes, a list, or a compact list, with 17 ways to sort.</figcaption>
+              </figure>
+              <figure class="view" id="view-album">
+                <img src="assets/screens/album.webp" width="1600" height="1040" alt="The album Slow Tide with its eight songs, the second one playing" loading="lazy" />
+                <figcaption><b>Inside an album.</b> Tracks, format, and length, on a page tinted by the cover.</figcaption>
+              </figure>
+              <figure class="view" id="view-artist">
+                <img src="assets/screens/artist.webp" width="1600" height="1040" alt="The artist Aether and Pulse with four albums" loading="lazy" />
+                <figcaption><b>An artist.</b> Albums first, or every song in one list.</figcaption>
+              </figure>
+              <figure class="view" id="view-songs">
+                <img src="assets/screens/songs.webp" width="1600" height="1040" alt="A list of songs with artist, album, format, and time" loading="lazy" />
+                <figcaption><b>Songs.</b> Pick your columns and click one to sort. Double click to play.</figcaption>
+              </figure>
+              <figure class="view" id="view-playlist">
+                <img src="assets/screens/playlist.webp" width="1600" height="1040" alt="The playlist Kitchen, its cover made of nine albums" loading="lazy" />
+                <figcaption><b>A playlist.</b> Drag songs in and reorder them. Import and export as M3U.</figcaption>
+              </figure>
+              <figure class="view" id="view-queue">
+                <img src="assets/screens/queue.webp" width="1600" height="1040" alt="The list of songs that play next, beside a playlist" loading="lazy" />
+                <figcaption><b>Up next.</b> The queue. Drag to reorder, or remove what you are not in the mood for.</figcaption>
+              </figure>
+              <figure class="view" id="view-playing">
+                <img src="assets/screens/playing.webp" width="1600" height="1040" alt="A large album cover beside its lyrics" loading="lazy" />
+                <figcaption><b>Now playing.</b> Fullscreen artwork with lyrics in time.</figcaption>
+              </figure>
+            </div>
           </div>
         </div>
       </section>
 
-      <div class="wrap"><section id="faq"><div class="section-heading"><span class="eyebrow">A few things to know</span><h2>Frequently asked questions.</h2></div>
-        <div class="faq-grid">
-    <details><summary>Does Tremors Music need an internet connection?</summary><p>No. Playback, scanning, lyrics, and library management operate locally. There are no accounts, streaming services, or online metadata lookups. This website separately reads public release information from GitHub.</p></details>
-    <details><summary>Which audio formats can I play?</summary><p>MP3, FLAC, PCM WAV, Ogg Vorbis, AAC/ADTS, and M4A containing AAC or ALAC. Support depends on the codec inside the file. WMA and Opus are unsupported.</p></details>
-    <details><summary>Where do lyrics come from?</summary><p>Embedded plain lyrics, timed LRC, and millisecond ID3 SYLT are supported. A matching local UTF-8 .lrc file takes precedence. The app does not download lyrics.</p></details>
-    <details><summary>Does removing a music folder delete my files?</summary><p>No. Folder removal and library resets affect app records. Your music and lyric files stay untouched.</p></details>
-    <details><summary>Which desktop platforms are supported?</summary><p>Windows x64 requires Windows 10 version 1903 or newer, or Windows 11. Linux uses native builds and requires compatible Vulkan graphics, audio, and font libraries. See the <a href="https://github.com/qtremors/tremors-music/blob/HEAD/DEVELOPMENT.md">developer guide</a> for setup.</p></details>
-    <details><summary>Is Tremors Music free and open source?</summary><p>Yes. It uses GNU GPL v3 only. You can use, study, improve, and share it under the license. See the <a href="https://github.com/qtremors/tremors-music/blob/HEAD/LICENSE.md">license</a> and <a href="https://github.com/qtremors/tremors-music/issues">issue tracker</a>.</p></details>
-  </div>
-      </section></div>
+      <section class="wrap facts" aria-label="In numbers">
+        <p><strong>8 MB</strong> <span>installer</span></p>
+        <p><strong>14 ms</strong> <span>to search 10,000 tracks</span></p>
+        <p><strong>No</strong> <span>account, ads, or telemetry</span></p>
+      </section>
 
-      <section class="download-section" id="download">
-        <div class="wrap centered">
-          <img src="assets/TremorsMusic.svg" alt="" width="96" height="96" />
-          <h2>Make yourself at home.</h2>
-          <p class="lead">Tremors Music for Windows and Linux.<br />Free, open source, and made for your local collection.</p>
-          <div class="actions"><a class="button" href="https://github.com/qtremors/tremors-music/releases">Download from GitHub <span aria-hidden="true">↗</span></a><a href="https://github.com/qtremors/tremors-music/blob/HEAD/README.md#getting-started">Getting started ›</a></div>
-          <p class="release-meta" id="release-meta">Release information is available on <a href="https://github.com/qtremors/tremors-music/releases">GitHub</a>.</p>
+      <section class="wrap" id="features" aria-labelledby="lyrics-title">
+        <div class="heading reveal">
+          <h2 id="lyrics-title">Word by word lyrics</h2>
+          <p>Reads LRC, enhanced LRC, TTML, and embedded lyrics. Click a line to jump to it. There is an editor for timing your own.</p>
+        </div>
+        <div class="player reveal" id="player">
+          <div class="player-side">
+            <img src="assets/slow-tide.webp" alt="Album cover: a pale sun setting over a violet sea" width="640" height="640" loading="lazy" />
+            <div class="player-about">
+              <div><strong>Slow Tide</strong><span>Isla Moreau</span></div>
+              <button class="player-button" id="player-toggle" type="button" aria-label="Play the lyrics" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path class="icon-play" d="M8 5.5v13l11-6.5z" /><path class="icon-pause" d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
+              </button>
+            </div>
+            <div class="player-bar" aria-hidden="true"><i id="player-progress"></i></div>
+          </div>
+          <div class="lyrics" id="lyrics">
+            <div class="lyrics-lines" id="lyrics-lines">
+              <p>The harbor hums a quarter tone too low</p>
+              <p>I count the boats and let the evening go</p>
+              <p>You left a light on somewhere past the pier</p>
+              <p>And every wave keeps saying you were here</p>
+              <p>Slow tide, carry me over</p>
+              <p>Slow tide, bring me in closer</p>
+            </div>
+          </div>
+        </div>
+        <p class="small centered">A demo without sound. The song is made up.</p>
+      </section>
+
+      <section class="wrap" aria-labelledby="library-title">
+        <div class="heading reveal">
+          <h2 id="library-title">Made for big libraries</h2>
+          <p>Mixdio watches your folders. Files you add show up by themselves, and files you move or rename keep their play counts, favorites, and playlists.</p>
+        </div>
+        <div class="cards">
+          <article class="card card-wide reveal">
+            <div>
+              <h3>Search</h3>
+              <p>Accents are optional, and rules work too: genre, year, format, bit depth, last played, and more. Try one.</p>
+              <div class="tries" id="tries" hidden>
+                <button type="button">slow</button><button type="button">mediodia</button><button type="button">genre:soul year&gt;=2020</button>
+              </div>
+            </div>
+            <div class="finder" id="finder">
+              <img src="assets/screens/search.webp" width="1200" height="781" alt="Search results for soul music since 2020" loading="lazy" />
+            </div>
+          </article>
+          <article class="card reveal">
+            <img src="assets/screens/mix.webp" width="1040" height="780" alt="The editor of a smart mix, with its rules and the tracks they find" loading="lazy" />
+            <div>
+              <h3>Smart mixes</h3>
+              <p>Save a search as a mix and it keeps updating. This one collects favorites you have not played for six months.</p>
+            </div>
+          </article>
+          <article class="card reveal">
+            <img src="assets/screens/tags.webp" width="1040" height="780" alt="Editing the tags of a whole album at once" loading="lazy" />
+            <div>
+              <h3>Batch tag editing</h3>
+              <p>Change the artist, genre, year, or cover of any number of files at once. Nothing is written until you save.</p>
+            </div>
+          </article>
+          <article class="card reveal">
+            <img src="assets/screens/listening.webp" width="1040" height="780" alt="Listening time per day, with the most played tracks, artists, and albums" loading="lazy" />
+            <div>
+              <h3>Listening history</h3>
+              <p>Top tracks, artists, and albums for a week, a month, a year, or all time.</p>
+            </div>
+          </article>
+          <article class="card reveal">
+            <img src="assets/screens/mini.webp" width="1040" height="780" alt="The small player window above other work" loading="lazy" />
+            <div>
+              <h3>Mini player</h3>
+              <p>Artwork, seek bar, and controls in a small window. Media keys work even when it is hidden.</p>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="wrap covers" aria-labelledby="covers-title">
+        <div class="reveal">
+          <h2 id="covers-title">Playlist covers</h2>
+          <p>Built from one to nine of the albums inside. Or generate one: there are twelve styles, also used for albums without artwork.</p>
+          <div class="covers-choice" id="covers-choice" role="group" aria-label="Albums on the cover" hidden>
+            <button type="button" data-count="1">1</button><button type="button" data-count="2">2</button><button type="button" data-count="3">3</button><button type="button" data-count="4">4</button><button type="button" data-count="6">6</button><button type="button" data-count="9" aria-pressed="true">9</button>
+          </div>
+          <button class="button button-quiet" id="covers-draw" type="button" hidden>Generate</button>
+        </div>
+        <div class="mosaic reveal" id="mosaic" role="img" aria-label="The cover of a playlist, made of its albums">
+          <img src="assets/kitchen/1.webp" width="480" height="480" alt="" loading="lazy" />
+          <img src="assets/kitchen/2.webp" width="480" height="480" alt="" loading="lazy" />
+          <img src="assets/kitchen/3.webp" width="480" height="480" alt="" loading="lazy" />
+          <img src="assets/kitchen/4.webp" width="480" height="480" alt="" loading="lazy" />
+          <img src="assets/kitchen/5.webp" width="480" height="480" alt="" loading="lazy" />
+          <img src="assets/kitchen/6.webp" width="480" height="480" alt="" loading="lazy" />
+          <img src="assets/kitchen/7.webp" width="480" height="480" alt="" loading="lazy" />
+          <img src="assets/kitchen/8.webp" width="480" height="480" alt="" loading="lazy" />
+          <img src="assets/kitchen/9.webp" width="480" height="480" alt="" loading="lazy" />
+          <img class="drawn" src="assets/drawn/1.webp" width="480" height="480" alt="" loading="lazy" />
+        </div>
+      </section>
+
+      <section class="wrap" aria-labelledby="looks-title">
+        <div class="heading reveal">
+          <h2 id="looks-title">Dark, black, and light</h2>
+          <p>Seven accent colors on top. Album pages pick up the color of the cover.</p>
+        </div>
+        <div class="looks reveal">
+          <input type="radio" name="look" id="look-dark" checked /><input type="radio" name="look" id="look-black" /><input type="radio" name="look" id="look-light" />
+          <div class="looks-choice">
+            <label for="look-dark">Dark</label><label for="look-black">Black</label><label for="look-light">Light</label>
+          </div>
+          <div class="looks-stage">
+            <img class="window" src="assets/screens/album.webp" width="1600" height="1040" alt="An album page in the dark theme" loading="lazy" />
+            <img class="window" src="assets/screens/black.webp" width="1600" height="1040" alt="An album page in the black theme" loading="lazy" />
+            <img class="window" src="assets/screens/light.webp" width="1600" height="1040" alt="An album page in the light theme" loading="lazy" />
+          </div>
+        </div>
+      </section>
+
+      <section class="wrap sound" id="sound" aria-labelledby="sound-title">
+        <div class="sound-copy reveal">
+          <h2 id="sound-title">Sound</h2>
+          <p>Gapless playback, 64-bit processing, and exclusive output on Windows at the sample rate of each file. The signal path lists every step between the file and your device.</p>
+          <dl>
+            <div><dt>ReplayGain</dt><dd>Read from tags, or measured and written by Mixdio.</dd></div>
+            <div><dt>Equalizer</dt><dd>Ten bands or parametric, with AutoEq import.</dd></div>
+            <div><dt>Crossfade</dt><dd>Skipped between tracks of the same album.</dd></div>
+            <div><dt>Crossfeed</dt><dd>Three presets for listening on headphones.</dd></div>
+          </dl>
+          <ul class="formats" aria-label="Audio formats">
+            <li>FLAC</li><li>ALAC</li><li>WAV</li><li>AIFF</li><li>DSD</li><li>WavPack</li><li>Monkey’s Audio</li><li>Opus</li><li>Ogg Vorbis</li><li>MP3</li><li>AAC</li><li>CUE sheets</li>
+          </ul>
+        </div>
+        <div class="sound-art reveal">
+          <img class="window" src="assets/screens/eq.webp" width="1300" height="778" alt="The equalizer, with its curve and ten bands" loading="lazy" />
+          <img class="window sound-path" src="assets/screens/signal.webp" width="1040" height="904" alt="The signal path of a track, from file to output" loading="lazy" />
+        </div>
+      </section>
+
+      <section class="privacy" id="privacy" aria-labelledby="privacy-title">
+        <div class="wrap">
+          <div class="heading centered reveal">
+            <h2 id="privacy-title">Offline and private</h2>
+            <p>Mixdio makes no network requests at all, not even to check for updates.</p>
+          </div>
+          <div class="privacy-grid reveal">
+            <div><h3>No account</h3><p>Install it, add a folder, done.</p></div>
+            <div><h3>No telemetry</h3><p>Your listening history stays in a local database. You can clear it or turn it off.</p></div>
+            <div><h3>No lock-in</h3><p>Files stay where they are. Playlists export as M3U, and a backup file holds everything else.</p></div>
+          </div>
+          <p class="centered"><a href="https://github.com/qtremors/mixdio/blob/HEAD/PRIVACY.md">Read the privacy policy</a></p>
+        </div>
+      </section>
+
+      <section class="wrap" id="download" aria-labelledby="download-title">
+        <div class="heading centered reveal">
+          <img src="assets/logo-384.webp" alt="" width="112" height="112" loading="lazy" />
+          <h2 id="download-title">Get Mixdio</h2>
+          <p id="release-meta">For Windows and Linux.</p>
+        </div>
+        <div class="downloads reveal">
+          <article>
+            <h3>Windows</h3>
+            <p>Windows 10 (version 1903 or newer) and Windows 11, 64-bit. It installs for your account and needs no administrator.</p>
+            <a class="button" data-asset="windows-x64-setup.exe" href="https://github.com/qtremors/mixdio/releases/latest">Installer</a>
+            <a class="button button-quiet" data-asset="windows-x64-portable.zip" href="https://github.com/qtremors/mixdio/releases/latest">Portable</a>
+          </article>
+          <article>
+            <h3>Linux</h3>
+            <p>64-bit PCs with a Vulkan driver, on X11 or Wayland. It needs a system as new as Ubuntu 24.04, Debian 13, or Fedora 40.</p>
+            <a class="button" data-asset="linux-x64.deb" href="https://github.com/qtremors/mixdio/releases/latest">.deb package</a>
+            <a class="button button-quiet" data-asset="linux-x64.tar.gz" href="https://github.com/qtremors/mixdio/releases/latest">Archive</a>
+          </article>
+        </div>
+        <p class="small centered">The Windows files are not signed, so SmartScreen may show a warning. Choose <b>More info</b>, then <b>Run anyway</b>. Checksums are on the <a href="https://github.com/qtremors/mixdio/releases/latest">release page</a>.</p>
+      </section>
+
+      <section class="wrap" id="faq" aria-labelledby="faq-title">
+        <div class="heading"><h2 id="faq-title">Questions</h2></div>
+        <div class="faq-grid">
+          <details><summary>Does it play Spotify or other streaming services?</summary><p>No, only files on your computer or a network drive.</p></details>
+          <details><summary>I have Tremors Music. What happens to my library?</summary><p>Tremors Music is the earlier name of Mixdio. The installer offers to replace it, and your playlists, favorites, play counts, and settings are there when Mixdio opens for the first time.</p></details>
+          <details><summary>Will it change my music files?</summary><p>Only when you ask for it: by saving tags, by writing loudness into files, or by moving a file to the trash. Playing, sorting, and removing a folder from the library leave them alone.</p></details>
+          <details><summary>Where do the lyrics come from?</summary><p>From the tags of your files, or from an .lrc, .ttml, or .txt file with the same name beside them. Mixdio does not download lyrics. You can write and time your own in the app.</p></details>
+          <details><summary>Can I move everything to another computer?</summary><p>Yes. Save a backup in the settings and open it on the other one. If your folders have a different place there, Mixdio finds the tracks again.</p></details>
+          <details><summary>Is there a version for macOS or phones?</summary><p>No. Mixdio is made for the desktop, on Windows and Linux.</p></details>
+        </div>
+      </section>
+
+      <section class="wrap credits" id="credits" aria-labelledby="credits-title">
+        <a class="avatar" href="https://github.com/qtremors" aria-label="Tremors on GitHub"><img src="assets/qtremors.svg" alt="" width="72" height="72" loading="lazy" /></a>
+        <div>
+          <h2 id="credits-title">Built by Tremors</h2>
+          <p>Mixdio is written in Rust by <a href="https://github.com/qtremors">@qtremors</a> and <a href="https://github.com/qtremors/mixdio/graphs/contributors">contributors</a>, and licensed under the <a href="https://github.com/qtremors/mixdio/blob/HEAD/LICENSE.md">GNU GPL v3</a>. <a href="https://docs.rs/gpui-kit/">GPUI</a> draws the window, <a href="https://docs.rs/symphonia/">Symphonia</a> reads the audio, and <a href="https://www.sqlite.org/">SQLite</a> remembers the library. The rest are named in the <a href="https://github.com/qtremors/mixdio/blob/HEAD/DEVELOPMENT.md#third-party-notices">notices</a>.</p>
+          <p>Found a bug, or missing a feature? <a href="https://github.com/qtremors/mixdio/issues">Open an issue</a>.</p>
+          <p class="stats" id="stats" hidden>
+            <a href="https://github.com/qtremors/mixdio/stargazers"><b id="gh-stars"></b> stars</a>
+            <a href="https://github.com/qtremors/mixdio/forks"><b id="gh-forks"></b> forks</a>
+            <a href="https://github.com/qtremors/mixdio/releases"><b id="gh-downloads"></b> downloads</a>
+          </p>
         </div>
       </section>
     </main>
 
     <footer class="wrap">
-      <div><a class="footer-brand" href="#main">Tremors Music</a><p>Made by <a href="https://github.com/qtremors">Tremors</a> &amp; contributors.</p></div>
-      <div class="footer-links"><a href="https://github.com/qtremors/tremors-music/blob/HEAD/README.md">Documentation</a><a href="https://github.com/qtremors/tremors-music/blob/HEAD/DEVELOPMENT.md">Development</a><a href="https://github.com/qtremors/tremors-music/blob/HEAD/RELEASES.md">Release notes</a><a href="https://github.com/qtremors/tremors-music/blob/HEAD/CHANGELOG.md">Changelog</a><a href="https://github.com/qtremors/tremors-music/blob/HEAD/PRIVACY.md">Privacy</a><a href="https://github.com/qtremors/tremors-music/blob/HEAD/LICENSE.md">License</a><a href="https://github.com/qtremors/tremors-music/issues">Support</a></div>
+      <a class="brand" href="#main"><img src="assets/logo-96.webp" alt="" width="26" height="26" loading="lazy" /><span>Mixdio</span></a>
+      <div class="footer-links">
+        <a href="https://github.com/qtremors/mixdio">Source code</a>
+        <a href="https://github.com/qtremors/mixdio/blob/HEAD/README.md">Guide</a>
+        <a href="https://github.com/qtremors/mixdio/blob/HEAD/RELEASES.md">Release notes</a>
+        <a href="https://github.com/qtremors/mixdio/blob/HEAD/DEVELOPMENT.md">Development</a>
+        <a href="https://github.com/qtremors/mixdio/blob/HEAD/PRIVACY.md">Privacy</a>
+        <a href="https://github.com/qtremors/mixdio/blob/HEAD/LICENSE.md">License</a>
+      </div>
     </footer>
   </body>
 </html>

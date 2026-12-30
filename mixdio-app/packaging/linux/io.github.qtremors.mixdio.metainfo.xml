@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>io.github.qtremors.mixdio</id>
+  <name>Mixdio</name>
+  <summary>Play and organize your music library</summary>
+  <developer id="io.github.qtremors">
+    <name>Tremors</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <description>
+    <p>Mixdio is a native music player with word by word lyrics, smart mixes, batch tag editing, and a parametric equalizer. It has no accounts or ads and makes no network requests.</p>
+    <ul>
+      <li>Albums, artists, genres, folders, playlists, and smart mixes</li>
+      <li>FLAC, ALAC, WAV, WavPack, Monkey's Audio, DSD, Opus, Ogg Vorbis, MP3, AAC, and CUE sheets</li>
+      <li>Gapless playback, crossfade, ReplayGain, and an equalizer</li>
+      <li>Synchronized lyrics, line by line and word by word</li>
+      <li>Tag editing for one file or many</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">mixdio.desktop</launchable>
+  <url type="homepage">https://qtremors.github.io/mixdio/</url>
+  <url type="bugtracker">https://github.com/qtremors/mixdio/issues</url>
+  <url type="vcs-browser">https://github.com/qtremors/mixdio</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Home</caption>
+      <image>https://qtremors.github.io/mixdio/assets/screens/home.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>An album</caption>
+      <image>https://qtremors.github.io/mixdio/assets/screens/album.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>All songs</caption>
+      <image>https://qtremors.github.io/mixdio/assets/screens/songs.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>A playlist with a cover made of its albums</caption>
+      <image>https://qtremors.github.io/mixdio/assets/screens/playlist.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>Artwork and lyrics in fullscreen</caption>
+      <image>https://qtremors.github.io/mixdio/assets/screens/playing.webp</image>
+    </screenshot>
+  </screenshots>
+  <provides>
+    <binary>mixdio</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <requires>
+    <display_length compare="ge">760</display_length>
+  </requires>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

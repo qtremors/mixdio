@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2025-2026 Tremors and contributors
+
+//! Desktop state and entry point, with worker, playback, browsing, and view modules.
+
+mod actions;
+mod assets;
+mod audio_settings;
+mod backup;
+mod batch;
+mod browsing;
+mod button;
+mod columns;
+mod covers;
+#[cfg(any(windows, target_os = "linux"))]
+mod devices;
+mod dialogs;
+mod discarding;
+mod drafts;
+mod dragging;
+mod file_tasks;
+mod folders;
+mod glide;
+mod inputs;
+mod keys;
+mod listening;
+mod lyric_editor;
+mod menus;
+mod metadata;
+mod mini;
+mod motion;
+mod navigation;
+mod opening;
+mod panels;
+mod playback;
+mod popup;
+mod position;
+mod queue_tools;
+mod runtime;
+mod scrolling;
+mod selection;
+mod slider;
+mod theme;
+mod timer;
+mod typing;
+mod undo;
+mod views;
+mod warnings;
+mod window_state;
+
+use actions::{Act, Place, Target};
+use button::Button;
+use dragging::Drag;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{
+    ActiveTheme, Disableable, FocusTrapElement, Icon, Selectable, Theme, ThemeMode,
+    checkbox::Checkbox,
+    input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu, PopupMenu, PopupMenuItem},
+    scroll::{ScrollableElement, Scrollbar},
+    slider::{SliderEvent, SliderState, SliderValue},
+    switch::Switch,
+};
+use gpui_kit::{prelude::*, *};
+use keys::*;
+use menus::MenuOf;
+use mixdio_core::{
+    browsing::{
+        BrowsePage as Page, BrowseRow as Row, add_headings, artist_albums, build_rows, song_index,
+        visible_songs,
+    },
+    lyrics::{active_line, parse_lrc},
+    model::{Snapshot, Song, count_label, duration_label, grouped, total_label},
+    playback::{self as audio, AudioCommand, AudioEvent, AudioHandle},
+    queue::Queue,
+    service::{self, FileProgress, LibraryCommand, LibraryEvent, LibraryHandle, Task},
+    settings::{AppPaths, Preferences, RepeatMode},
+    signal::{self, Signal},
+    views::{Column, Layout, PageView, SortKey, ViewKind},
+};
+use runtime::Arrival;
+use slider::Slider;
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::Ordering, mpsc},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SettingsTab {
+    #[default]
+    AudioOutput,
+    DspEq,
+    Playback,
+    Library,
+    Appearance,
+    Backup,
+    About,
+}
+
+impl SettingsTab {
+    const ALL: [Self; 7] = [
+        Self::AudioOutput,
+        Self::DspEq,
+        Self::Playback,
+        Self::Library,
+        Self::Appearance,
+        Self::Backup,
+        Self::About,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::AudioOutput => "Audio Output",
+            Self::DspEq => "Equalizer",
+            Self::Playback => "Playback",
+            Self::Library => "Library",
+            Self::Appearance => "Appearance",
+            Self::Backup => "Backup",
+            Self::About => "About",
+        }
+    }
+}
+
+/// The covers to choose from: which kind, and which of their countless variations.
+#[derive(Clone, Copy)]
+struct CoverChoices {
+    albums: bool,
+    variation: u32,
+}
+
+#[derive(Clone)]
+enum Overlay {
+    RestoreBackup,
+    SleepTimer,
+    SignalPath,
+    /// Create a smart mix, or edit the one with this id.
+    SmartMix(Option<String>),
+    SaveQueue,
+    ClearListening,
+    Shortcuts,
+    CloseUnsaved,
+    DiscardEdits(Page, bool),
+    CreatePlaylist,
+    RenamePlaylist(i64),
+    /// Choose a cover for a collection.
+    Cover(Page, CoverChoices),
+    AddToPlaylist(Vec<i64>),
+    DeletePlaylist(i64),
+    /// Move the files of these tracks to the trash.
+    Discard(Vec<Arc<Song>>),
+    RemoveFolder(PathBuf),
+    Reset(bool),
+    Details(Box<Song>),
+    RelocateFolder(PathBuf),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::ui) enum RightDrawer {
+    Queue,
+    Lyrics,
+}
+
+/// Which lyrics are shown, to notice when others are needed.
+#[derive(PartialEq, Eq)]
+struct LyricsSource {
+    song: i64,
+    /// Times of the music file and of the lyrics beside it, which change with an edit.
+    file: (u64, u64),
+    exist: bool,
+}
+
+struct MusicApp {
+    /// Wakes the interface. See `runtime::clock`.
+    signal: Signal,
+    panels: panels::Panels,
+    cells: panels::Cells,
+    backup_review: Option<backup::BackupReview>,
+    selection: selection::Selection,
+    popup: Option<popup::Popup>,
+    /// The mouse button is down where the open menu came from, which only closes it.
+    popup_closing: bool,
+    metadata: Option<metadata::MetadataEditor>,
+    batch_editor: Option<batch::Editor>,
+    lyric_editor: Option<lyric_editor::Editor>,
+    file_tx: signal::Sender<(file_tasks::FileTask, Option<PathBuf>)>,
+    file_rx: mpsc::Receiver<(file_tasks::FileTask, Option<PathBuf>)>,
+    picking_file: bool,
+    folders: folders::Folders,
+    sleep_timer: Option<mixdio_core::sleep_timer::SleepTimer>,
+    timer_finish_track: bool,
+    timer_fade: bool,
+    timer_label: String,
+    typed: typing::Typed,
+    timer_gain: f32,
+    page_revision: usize,
+    paths: AppPaths,
+    library: LibraryHandle,
+    audio: AudioHandle,
+    signal_path: Option<audio::SignalPath>,
+    #[cfg(any(windows, target_os = "linux"))]
+    devices: devices::Devices,
+    settings_tab: SettingsTab,
+    /// Work on many music files, while there is some.
+    file_work: Option<FileProgress>,
+    scan_progress: mixdio_core::scanner::ScanProgress,
+    tracker: mixdio_core::listening::Tracker,
+    listening_period: mixdio_core::listening::Period,
+    listening_report: Option<Arc<mixdio_core::listening::Report>>,
+    checkup: Option<Vec<mixdio_core::checkup::Finding>>,
+    undo: Option<undo::Undo>,
+    snapshot: Arc<Snapshot>,
+    snapshot_revision: u64,
+    initialized: bool,
+    preferences: Preferences,
+    loaded: bool,
+    page: Page,
+    rows: Vec<Row>,
+    row_summary: browsing::RowSummary,
+    artist_collections: Vec<Row>,
+    show_artist_albums: bool,
+    gallery_columns: usize,
+    page_scroll: ScrollHandle,
+    saved_scroll: Vec<(Page, scrolling::PageScroll)>,
+    home_scroll: std::collections::HashMap<&'static str, ScrollHandle>,
+    overlay_focus: FocusHandle,
+    overlay_return_focus: Option<FocusHandle>,
+    overlay_scroll: ScrollHandle,
+    table_scroll: UniformListScrollHandle,
+    gallery_scroll: UniformListScrollHandle,
+    query: String,
+    search: Entity<InputState>,
+    /// Narrows the current page without leaving it.
+    filter: String,
+    filter_input: Entity<InputState>,
+    filter_open: bool,
+    playlist_name: Entity<InputState>,
+    smart_name: Entity<InputState>,
+    smart_query: Entity<InputState>,
+    seek: Entity<SliderState>,
+    volume: Entity<SliderState>,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+    queue: Queue,
+    generation: u64,
+    prepared_next: Option<audio::Track>,
+    next_token: u64,
+    /// How many tracks may be passed over because they cannot be played.
+    may_skip: usize,
+    sound: audio_settings::Controls,
+    is_playing: bool,
+    loading: bool,
+    ended: bool,
+    position: f64,
+    duration: f64,
+    seeking: bool,
+    scanning: bool,
+    status: String,
+    status_seen: (String, Instant),
+    status_error: Option<String>,
+    /// The library could not be opened, so nothing in it can be shown or saved.
+    library_failed: Option<views::LibraryFailure>,
+    warnings: warnings::Warnings,
+    arrival: Arrival,
+    metadata_error: Option<String>,
+    lyric_error: Option<String>,
+    overlay: Option<Overlay>,
+    history: Vec<Page>,
+    /// Pages left with Back.
+    future: Vec<Page>,
+    window_title: String,
+    placement: Option<window_state::Placement>,
+    saved_at: Instant,
+    /// Playback position shown by the last repaint it caused.
+    painted_position: f64,
+    /// When unsaved preference changes began, such as while a volume key repeats.
+    preferences_changed: Option<Instant>,
+    /// Files on their way from outside the library to the queue.
+    opening: opening::Opening,
+    main_window: AnyWindowHandle,
+    mini: Option<mini::Open>,
+    mini_opening: bool,
+    mini_placement: Option<window_state::Placement>,
+    /// Whether the window is out of sight, so its artwork is not kept in memory.
+    resting: bool,
+    /// The icon in the notification area, while closing the window keeps the music playing.
+    #[cfg(windows)]
+    tray: Option<crate::native::Tray>,
+    muted: bool,
+    immersive: bool,
+    right_drawer: Option<RightDrawer>,
+    /// What the side panel shows, also while it slides away.
+    drawer_content: RightDrawer,
+    drawer_motion: motion::Presence,
+    sidebar_motion: motion::Presence,
+    sidebar_scroll: ScrollHandle,
+    /// The shade behind a dialog.
+    shade: motion::Presence,
+    notice_motion: motion::Presence,
+    /// Text of the last notice, for as long as it fades away.
+    notice_text: String,
+    artwork: motion::Artwork,
+    /// Light behind the fullscreen view, in the color of the artwork.
+    glow: motion::Blend,
+    /// When the lyrics last moved towards the current line.
+    lyric_step: Option<Instant>,
+    drawer_scroll: ScrollHandle,
+    /// Lyric line last followed by the side panel.
+    drawer_line: Option<usize>,
+    drawer_queue_scroll: UniformListScrollHandle,
+    drawer_position: Option<usize>,
+    /// Colors of covers, or nothing while a cover is being analysed.
+    cover_palette_cache: std::collections::HashMap<PathBuf, Option<theme::CoverColor>>,
+    /// Color of the playing artwork, kept until that of the next one is known.
+    playing_tint: Option<Hsla>,
+    dock_color: motion::Blend,
+    lyrics_scroll: ListState,
+    lyric_plain_lines: Arc<Vec<String>>,
+    lyrics_source: Option<LyricsSource>,
+    /// The library was asked for the lyrics and did not answer yet.
+    lyrics_awaited: bool,
+    lyric_follow: bool,
+    /// Whether timing and editing controls are shown with the lyrics.
+    lyric_tools: bool,
+    lyric_index: Option<usize>,
+    lyric_lines: Arc<Vec<mixdio_core::lyrics::LyricLine>>,
+    media: Option<crate::media::Controls>,
+    media_rx: mpsc::Receiver<crate::media::Event>,
+    media_revision: Option<u64>,
+}
+
+fn cover_element(cover: Option<PathBuf>, size: f32, cx: &App) -> AnyElement {
+    let large = size >= 48.;
+    if let Some(path) = cover {
+        covers::cover_image(path, size)
+            .size(px(size))
+            .flex_shrink_0()
+            .when(large, |d| d.rounded_xl())
+            .when(!large, |d| d.rounded_lg())
+            .into_any_element()
+    } else {
+        div()
+            .size(px(size))
+            .flex_shrink_0()
+            .when(large, |d| d.rounded_xl())
+            .when(!large, |d| d.rounded_lg())
+            .bg(cx.theme().muted)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(cx.theme().muted_foreground)
+            .child(Icon::new(IconName::Music))
+            .into_any_element()
+    }
+}
+
+fn collection_artwork(cover: Option<PathBuf>, size: f32, round: bool, cx: &App) -> AnyElement {
+    let light = cx.theme().mode == ThemeMode::Light;
+    let artwork = div()
+        .w_full()
+        .aspect_ratio(1.)
+        .overflow_hidden()
+        .bg(cx.theme().muted)
+        .shadow(theme::StudioPalette::artwork_shadow(light))
+        .when(round, |d| d.rounded_full())
+        .when(!round, |d| d.rounded_2xl());
+    match cover {
+        Some(path) => artwork
+            .child(
+                covers::cover_image(path, size)
+                    .size_full()
+                    .when(round, |image| image.rounded_full())
+                    .when(!round, |image| image.rounded_2xl()),
+            )
+            .into_any_element(),
+        None => artwork
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(cx.theme().muted_foreground)
+            .child(
+                Icon::new(if round {
+                    IconName::Users
+                } else {
+                    IconName::Music
+                })
+                .size(px((size * 0.45).clamp(16., 48.))),
+            )
+            .into_any_element(),
+    }
+}
+
+fn register_bundled_fonts(cx: &App) {
+    use std::borrow::Cow;
+    let fonts: Vec<Cow<'static, [u8]>> = vec![
+        Cow::Borrowed(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/fonts/Manrope-Regular.ttf"
+        ))),
+        Cow::Borrowed(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/fonts/Manrope-Medium.ttf"
+        ))),
+        Cow::Borrowed(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/fonts/Manrope-SemiBold.ttf"
+        ))),
+        Cow::Borrowed(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/fonts/Manrope-Bold.ttf"
+        ))),
+        Cow::Borrowed(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/fonts/Manrope-ExtraBold.ttf"
+        ))),
+        Cow::Borrowed(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/fonts/JetBrainsMono-Regular.ttf"
+        ))),
+        Cow::Borrowed(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/fonts/JetBrainsMono-Medium.ttf"
+        ))),
+    ];
+    if let Err(err) = cx.text_system().add_fonts(fonts) {
+        log::warn!("Could not register bundled fonts: {err:#}");
+    }
+}
+
+/// Show the app. Other copies pass on what they were asked to do through `requests`.
+pub fn run(
+    requests: Option<mpsc::Receiver<crate::launch::Request>>,
+    signal: Signal,
+) -> anyhow::Result<()> {
+    let paths = AppPaths::discover()?;
+    let arrival = Arrival::of(&paths);
+    let startup_error = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let window_error = startup_error.clone();
+    gpui_kit::application()
+        .with_assets(assets::AppAssets)
+        .run(move |cx| {
+            register_bundled_fonts(cx);
+            gpui_kit::init(cx);
+            Theme::change(ThemeMode::Dark, None, cx);
+            keys::bind(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            let bounds = window_state::initial_bounds(&paths.data, cx);
+            if let Err(error) = gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(bounds),
+                    window_min_size: Some(size(
+                        px(window_state::MINIMUM.0),
+                        px(window_state::MINIMUM.1),
+                    )),
+                    ..window_state::identity()
+                },
+                cx,
+                move |window, cx| {
+                    cx.new(|cx| MusicApp::new(paths, arrival, requests, signal, window, cx))
+                },
+            ) {
+                *window_error.borrow_mut() = Some(error.context("Could not open Mixdio"));
+                cx.quit();
+                return;
+            }
+            cx.activate(true);
+        });
+    match startup_error.borrow_mut().take() {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}

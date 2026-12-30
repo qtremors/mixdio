@@ -1,0 +1,43 @@
+[package]
+name = "mixdio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A local-first native Windows and Linux music player built with Rust and GPUI"
+
+[dependencies]
+mixdio-core = { path = "../core" }
+anyhow.workspace = true
+log.workspace = true
+gpui-kit = "=0.7.0"
+image = { version = "0.25", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.17.2", default-features = false }
+raw-window-handle = "0.6"
+souvlaki = { version = "0.8.3", default-features = false }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(not(windows))'.dependencies]
+url = "2.5"
+zbus = "5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
+
+[build-dependencies]
+embed-resource = "3.0"

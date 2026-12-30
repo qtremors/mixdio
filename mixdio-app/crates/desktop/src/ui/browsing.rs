@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2025-2026 Tremors and contributors
+
+//! Derive visible rows from library snapshots and queue state.
+
+use super::*;
+
+impl MusicApp {
+    pub(in crate::ui) fn visible_songs(&self) -> Vec<Arc<Song>> {
+        visible_songs(&self.rows)
+    }
+
+    pub(in crate::ui) fn showing_artist_albums(&self) -> bool {
+        matches!(self.page, Page::Artist(_)) && self.show_artist_albums
+    }
+
+    pub(in crate::ui) fn view_kind(&self) -> Option<ViewKind> {
+        if self.showing_artist_albums() {
+            Some(ViewKind::ArtistAlbums)
+        } else {
+            ViewKind::of(&self.page)
+        }
+    }
+
+    /// Layout and order of the current page.
+    pub(in crate::ui) fn view(&self) -> PageView {
+        self.preferences
+            .view(self.view_kind().unwrap_or(ViewKind::Songs))
+    }
+
+    /// Entries of the current page: an artist's page has albums beside its tracks.
+    pub(in crate::ui) fn listed(&self) -> &[Row] {
+        if self.showing_artist_albums() {
+            &self.artist_collections
+        } else {
+            &self.rows
+        }
+    }
+
+    pub(in crate::ui) fn change_view(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut PageView),
+    ) {
+        let Some(kind) = self.view_kind() else {
+            return;
+        };
+        let mut view = self.preferences.view(kind);
+        edit(&mut view);
+        self.preferences.views.set(kind, view);
+        self.save_preferences_soon();
+        // Another order or layout puts something else in this place, so start from the top.
+        self.table_scroll = UniformListScrollHandle::new();
+        self.gallery_scroll = UniformListScrollHandle::new();
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// Whether dragging and move buttons match the stored order of a playlist or the queue.
+    pub(in crate::ui) fn can_reorder(&self) -> bool {
+        let view = self.view();
+        match self.page {
+            Page::Queue => self.filter.trim().is_empty(),
+            Page::Playlist(_) => {
+                view.sort == SortKey::Default && !view.descending && self.filter.trim().is_empty()
+            }
+            _ => false,
+        }
+    }
+
+    /// React to a queue change. Other pages list the library, so only the queue page rebuilds.
+    pub(in crate::ui) fn queue_changed(&mut self) {
+        if self.page == Page::Queue {
+            self.rebuild();
+        } else {
+            self.sync_preload();
+        }
+    }
+
+    pub(in crate::ui) fn rebuild(&mut self) {
+        self.sync_preload();
+        self.artist_collections = if let Page::Artist(artist) = &self.page {
+            artist_albums(
+                &self.snapshot,
+                artist,
+                self.preferences.view(ViewKind::ArtistAlbums),
+            )
+        } else {
+            Vec::new()
+        };
+        let query = if self.page == Page::Search {
+            &self.query
+        } else {
+            &self.filter
+        };
+        let wanted = mixdio_core::text::fold(query.trim());
+        self.artist_collections.retain(
+            |row| matches!(row, Row::Group { title, .. } if mixdio_core::text::contains_folded(title, &wanted)),
+        );
+        self.rows = build_rows(
+            &self.snapshot,
+            &self.page,
+            query,
+            &self.queue,
+            &self.preferences,
+        );
+        self.row_summary = RowSummary::new(&self.rows);
+        if let Some(kind) = ViewKind::of(&self.page) {
+            let view = self.preferences.view(kind);
+            // Cards fill whole lines, which leaves no room for titles between them.
+            if !view.layout.is_grid() {
+                let rows = std::mem::take(&mut self.rows);
+                self.rows = add_headings(rows, &self.page, view.sort);
+            }
+        }
+        self.sync_selection();
+    }
+}
+
+/// Totals shown in page headers, computed when rows change rather than on every frame.
+#[derive(Default)]
+pub(super) struct RowSummary {
+    pub count: usize,
+    pub duration: f64,
+    pub cover: Option<PathBuf>,
+    /// Genre, year, and format of the first track.
+    pub first: Option<(String, Option<u32>, String)>,
+    /// Whether every track has the cover, or the format, of the first one. The page of an album
+    /// says these once then, and not on every row.
+    pub one_cover: bool,
+    pub one_format: bool,
+}
+
+impl RowSummary {
+    fn new(rows: &[Row]) -> Self {
+        let mut summary = Self {
+            one_cover: true,
+            one_format: true,
+            ..Self::default()
+        };
+        let mut first_cover = None;
+        for row in rows {
+            let Row::Song { song, .. } = row else {
+                continue;
+            };
+            let format = song.format_badge();
+            match &summary.first {
+                None => {
+                    first_cover = Some(&song.cover);
+                    summary.first = Some((song.genre.clone(), song.year, format));
+                }
+                Some(first) => {
+                    summary.one_format &= first.2 == format;
+                    summary.one_cover &= first_cover == Some(&song.cover);
+                }
+            }
+            if summary.cover.is_none() {
+                summary.cover.clone_from(&song.cover);
+            }
+            summary.count += 1;
+            summary.duration += song.duration;
+        }
+        summary
+    }
+}

@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2025-2026 Tremors and contributors
+
+//! Settings, one tab for each subject.
+
+mod about;
+mod appearance;
+mod audio_output;
+mod backup;
+mod equalizer;
+mod library;
+mod playback;
+mod shortcuts;
+mod sound;
+
+use super::{
+    controls::*,
+    scroll_area::{page_area, scrolled},
+    *,
+};
+pub(super) use shortcuts::shortcut_list;
+
+impl MusicApp {
+    pub(in crate::ui) fn render_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let tabs = SettingsTab::ALL;
+        let strip = segments(
+            "settings-tab",
+            &tabs.map(SettingsTab::label),
+            tabs.iter().position(|tab| *tab == self.settings_tab),
+            move |this, index, _, _| {
+                this.settings_tab = tabs[index];
+                this.page_scroll.set_offset(point(px(0.), px(0.)));
+                this.refresh_page_facts();
+            },
+            cx,
+        );
+        let tabs = div()
+            .flex_shrink_0()
+            .px_8()
+            .pb_4()
+            .flex()
+            .items_center()
+            .child(strip);
+
+        let body = match self.settings_tab {
+            SettingsTab::AudioOutput => self.render_settings_audio_output(cx),
+            SettingsTab::DspEq => self.render_settings_sound(cx),
+            SettingsTab::Playback => self.render_settings_playback(cx),
+            SettingsTab::Library => self.render_settings_library(cx),
+            SettingsTab::Appearance => self.render_settings_appearance(cx),
+            SettingsTab::Backup => self.render_settings_backup(cx),
+            SettingsTab::About => self.render_settings_about(cx),
+        };
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(tabs)
+            .child(scrolled(
+                page_area("settings-content").child(
+                    div()
+                        .w_full()
+                        .max_w(px(860.))
+                        .flex()
+                        .flex_col()
+                        .gap_5()
+                        .child(motion::unveil(
+                            div().child(body),
+                            ("settings-enter", self.settings_tab as usize),
+                            cx.theme().background,
+                            self.preferences.reduce_motion,
+                        )),
+                ),
+                &self.page_scroll,
+            ))
+            .into_any_element()
+    }
+}
